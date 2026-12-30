@@ -42,7 +42,7 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
     v    = workspace.q
     y    = workspace.preconditioned
     z    = workspace.correction
-    s    = workspace.svec        # NOT workspace.solution - that IS x
+    s    = workspace.svec
     t    = workspace.t
 
     _start_residual!(hierarchy, r, A, x, b, start)
@@ -66,7 +66,7 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
     _fill_amg!(hierarchy, p, zero(T))
     _fill_amg!(hierarchy, v, zero(T))
     rho = one(T); alpha = one(T); omega = one(T)
-    rhatnorm = rnorm                        # rhat == r here; refreshed at every reset
+    rhatnorm = sqrt(_dot(r, r))             # unscaled, as `rho`; rhat == r here, and at every reset
 
     best_rnorm = rnorm
     stall = 0
@@ -78,18 +78,18 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
     true_checked = false
     while k < itmax
         k += 1
-        rho_new = _dot(rhat, r)
+        rr, rho_new = dot2(r, r, rhat)
         # Floor scales like `rho_new` itself (||rhat||*||r||), NOT like ||b||: a warm
         # start has ||r|| << ||b||, so an ||b||-scaled floor trips on iteration 1 and
         # returns `x` untouched with `iterations = 0` - a silent no-op solve.
-        if !isfinite(rho_new) || abs(rho_new) <= eps(T)*rhatnorm*rnorm
+        if !isfinite(rho_new) || abs(rho_new) <= eps(T)*rhatnorm*sqrt(rr)
             if restarts < max_restarts && isfinite(rnorm)
                 restarts += 1
                 _copy_amg!(hierarchy, rhat, r)
                 _fill_amg!(hierarchy, p, zero(T))
                 _fill_amg!(hierarchy, v, zero(T))
                 rho = one(T); alpha = one(T); omega = one(T)
-                rhatnorm = rnorm
+                rhatnorm = sqrt(_dot(r, r))
                 k -= 1
                 continue
             end
@@ -171,7 +171,7 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
                 _fill_amg!(hierarchy, p, zero(T))
                 _fill_amg!(hierarchy, v, zero(T))
                 rho = one(T); alpha = one(T); omega = one(T)
-                rhatnorm = rnorm
+                rhatnorm = sqrt(_dot(r, r))
                 best_rnorm = rnorm
                 stall = 0
                 continue

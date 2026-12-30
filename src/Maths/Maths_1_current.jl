@@ -100,9 +100,10 @@ _visit(v, W::StateField) = _visit(v, W.fields)
 _visit(v, x::Grad) = _read!(v, track(x.result))
 _visit(v, x::FaceView) = isnothing(maker(x.result)) ? _visit(v, (x.field, x.flux, x.scheme, x.grad, x.bcs)) : _read!(v, track(x.result))
 _visit(v, e::Equation) = _read!(v, e.state.track)
-_visit(v, bc::AbstractBoundary) = (prepares(bc) && _read!(v, v.region.prepared); _visit_parts(v, bc))
+_visit(v, bc::AbstractBoundary) = (prepares(bc) && _read!(v, v.region.prepared); _visit_fields(v, bc)) # a function it is given may be isbits
 _visit(v, @nospecialize(x)) = _visit_parts(v, x)
-_visit_parts(v, @nospecialize(x)) = isbits(x) || for k ∈ 1:nfields(x) isdefined(x, k) && _visit(v, getfield(x, k)) end
+_visit_parts(v, @nospecialize(x)) = isbits(x) || _visit_fields(v, x)
+_visit_fields(v, @nospecialize(x)) = for k ∈ 1:nfields(x) isdefined(x, k) && _visit(v, getfield(x, k)) end
 
 # what x reads, made current, with the ghost cells of what it reads across faces
 function refresh_reads!(r::Region, x)

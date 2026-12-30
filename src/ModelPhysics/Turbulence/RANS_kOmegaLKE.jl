@@ -59,9 +59,9 @@ end
     solve!(Time(rho, kl) + Divergence(mdotf, kl) - Laplacian(rho*(nu + sigma_kl*sqrt(max(kl, 0))*y), kl) + Si(rho*2*nu/y^2, kl) == rho*PL;
         relaxation=MatrixRelaxation())
     νt = stored(γ*max(k, 0)/max(omega, ϵ))
-    CD = max(sigma_d/max(omega, ϵ)^2*(grad(k; limited=false) ⋅ grad(omega; limited=false)), 0)
-    solve!(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(rho*(nu + sigma_omega*νt), omega) + Si(rho*Comega2*omega, omega) - Si(rho*CD, omega) ==
-        rho*Comega1*(S2 - 2/3*divU*omega); relaxation=MatrixRelaxation())
+    CD = sigma_d/max(omega, ϵ)*max(grad(k; limited=false) ⋅ grad(omega; limited=false), 0) # a source, so it stays off the diagonal
+    solve!(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(rho*(nu + sigma_omega*νt), omega) + Si(rho*Comega2*omega, omega) ==
+        rho*(Comega1*(S2 - 2/3*divU*omega) + CD); relaxation=MatrixRelaxation())
     P = damped_production.(k, omega, nu, γ, S2, Cmu, Cv) - 2/3*divU*k
     solve!(Time(rho, k) + Divergence(mdotf, k) - Laplacian(rho*(nu + sigma_k*νt), k) + Si(rho*Cmu*γ*omega, k) == Production(rho, P); relaxation=MatrixRelaxation())
 end

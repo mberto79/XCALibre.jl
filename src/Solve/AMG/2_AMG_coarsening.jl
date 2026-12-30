@@ -135,7 +135,7 @@ function _smooth_prolongation(A, P, strong, weight)
     Af = _sa_filtered_matrix(A, strong)
     T = eltype(nonzeros(Af))
     d = diag(Af)
-    Dinv = T[abs(d[i]) > eps(T) ? one(T) / d[i] : zero(T) for i in eachindex(d)]
+    Dinv = T[iszero(a) ? zero(T) : inv(a) for a in d]
     DinvA = Diagonal(Dinv) * Af
     rho = T(11//10) * _spectral_radius_DinvA(DinvA, T) # margin: power iteration approaches rho from below
     omega = T(weight) / max(rho, eps(T))
@@ -355,10 +355,8 @@ function _rs_direct_interpolation(A, strong, splitting)
             alpha = sum_all_neg / sum_strong_neg
         end
 
-        real_diag = real(diag)
-        atol = eps(real_diag + one(real_diag))
-        neg_coeff = isapprox(real_diag, 0; atol=atol) ? zero(T) : alpha / diag
-        pos_coeff = isapprox(real_diag, 0; atol=atol) ? zero(T) : beta / diag
+        neg_coeff = iszero(diag) ? zero(T) : alpha / diag
+        pos_coeff = iszero(diag) ? zero(T) : beta / diag
         row_sum = zero(T)
         row_offset = length(V)
         for (idx, j) in pairs(strong_c)

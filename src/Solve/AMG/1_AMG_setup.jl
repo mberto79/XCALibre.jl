@@ -134,6 +134,7 @@ function _allocate_level(A, P, R, level_id, aggregate_ids, backend, smoother)
     x = KernelAbstractions.zeros(backend, T, n)
     tmp = KernelAbstractions.zeros(backend, T, n)
     direction = KernelAbstractions.zeros(backend, T, n)
+    product = KernelAbstractions.zeros(backend, T, n)
     lambda = _lambda_bound!(similar(invdiag), A, invdiag)
     has_transfer = _m(P) > 0 && _n(P) > 0 && length(_nzval(P)) > 0
     aggregate = _amg_backend_array(backend, convert(Vector{eltype(_colval(A))}, aggregate_ids))
@@ -149,6 +150,7 @@ function _allocate_level(A, P, R, level_id, aggregate_ids, backend, smoother)
         x,
         tmp,
         direction,
+        product,
         aggregate,
         lambda,
         level_id,
@@ -172,6 +174,7 @@ function _level_to_storage(level::AMGLevel, ::Type{TS}) where {TS}
         convert(Vector{TS}, level.x),
         convert(Vector{TS}, level.tmp),
         convert(Vector{TS}, level.direction),
+        convert(Vector{TS}, level.product),
         level.aggregate_ids,
         TS(level.lambda_max),
         level.level_id,
@@ -514,17 +517,21 @@ end
 function refresh_hierarchy!(hierarchy::AMGHierarchy, solver::AMG)
     levels = hierarchy.host_levels
     transfer = hierarchy.transfer_csc
-    # On device backends the finest level is refreshed on-device; skip host recompute
-    skip_finest_host = !(hierarchy.backend isa CPU)
+    T = eltype(_nzval(levels[1].A))
+    if !(hierarchy.backend isa CPU) # the new finest values are on the device, in its storage precision
+        nzval = _nzval(hierarchy.levels[1].A)
+        _cpu_copyto!(_nzval(levels[1].A), nzval)
+        T = eltype(nzval)
+    end
     for level_index in 1:(length(levels) - 1)
         level = levels[level_index]
-        (skip_finest_host && level_index == 1) || _refresh_level!(level)
+        _refresh_level!(level)
         coarse_level = levels[level_index + 1]
         xfer = level_index <= length(transfer) ? transfer[level_index] : nothing
         isnothing(xfer) || _refresh_coarse_level!(coarse_level.A, level, xfer)
     end
     _refresh_level!(levels[end])
-    _refresh_coarse_cpu!(hierarchy.coarse_cpu, levels[end].A)
+    _refresh_coarse_cpu!(hierarchy.coarse_cpu, levels[end].A, T)
     hierarchy.nnz = length(_nzval(levels[1].A))
     hierarchy.nrows = _m(levels[1].A)
     hierarchy.operator_complexity, hierarchy.grid_complexity = _hierarchy_complexities(levels)
@@ -584,8 +591,7 @@ function _sync_device_levels_numeric!(hierarchy::AMGHierarchy)
     hierarchy.backend isa CPU && return hierarchy
     backend = hierarchy.backend
     for k in eachindex(hierarchy.levels)
-        # Finest level already refreshed on-device; host level 1 is intentionally stale
-        k == 1 && continue
+        k == 1 && continue # the finest level was refreshed on the device
         dev = hierarchy.levels[k]
         host = hierarchy.host_levels[k]
         if length(_nzval(dev.A)) != length(host.A.nzval)

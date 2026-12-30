@@ -17,13 +17,12 @@ update_mesh_format(mesh, integer, float) = begin
     
     # PROCESSING BOUNDARIES
     
+    # the faces of the boundaries follow one another, none for an empty group
+    nbfaces = 0
     for (i, b) ∈ enumerate(mesh.boundaries)
-        IDs_range = minimum(integer.(b.facesID)):maximum(integer.(b.facesID))
-        boundaries[i] = Mesh.Boundary(b.name, IDs_range)
+        boundaries[i] = Mesh.Boundary(b.name, UnitRange{integer}(nbfaces + 1, nbfaces + length(b.facesID)))
+        nbfaces += length(b.facesID)
     end
-    
-    # Total boundary faces calculation
-    nbfaces = maximum(mesh.boundaries[end].facesID)
     
     # Boundary cellsID
     boundary_cellsID = zeros(integer, nbfaces)

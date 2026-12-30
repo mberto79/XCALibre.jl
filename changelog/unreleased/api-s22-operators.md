@@ -10,3 +10,10 @@
 * changed: `Zerogradient` states an outlet: the face takes the value of the cell. At walls use `Wall`, `Slip`, `Symmetry` or `Neumann(patch, 0)`, more accurate on cells oblique to the boundary.
 * fixed: Viscous dissipation is no longer set to zero in the cells beside `Slip` and `Symmetry` patches.
 * added: `Schemes(gradient=LsqMidpoint())`, the midpoint gradient from a least-squares start in one pass. It costs less than `Midpoint()`, which is unchanged, and is exact for linear fields.
+* changed: `Cg()` and `Bicgstab()` do all the work on a cell in one pass, and the components of a vector are solved together with one matrix. The iterates are the same.
+* changed: The explicit flux of a face is evaluated once for its two cells, and a multigrid cycle takes one matrix product less on its finest level.
+* fixed: An equation written with its rate on the other side, `-Time(φ) + ... == S`, was solved with the wrong sign of the rate.
+* fixed: A scalar carried back into the domain through an `Outlet` has the value of the cell; it was zero with upwind schemes.
+* fixed: `HeatConduction` with a heat capacity that follows the temperature and several passes in a time step: it conserves `ρcₚ ∂T/∂t`.
+* fixed: A value made from a field whose condition is a function of time is made again as time moves, also when nothing else changed.
+* fixed: Functions of a value as conditions of tensor components, implicit vector sources given as formulas on 2D meshes, and least-squares gradients beside `Empty` patches.

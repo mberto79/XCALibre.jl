@@ -51,6 +51,12 @@ end
 geometry(region, name) = nothing
 # a cell field, or a face field `F`, that `make!(φ)` fills from the mesh alone, now and after each change of its geometry
 made_with_geometry(make!, region, name; F=ScalarField) = _cached(() -> (φ = F(mesh(region)); made_by!(() -> make!(φ), region, φ)), region, :geometry, name)
+# the length of a cell, in the plane of a one-cell-thick mesh; any field's conditions name its Empty patches
+function geometry(r, ::Val{:cell_length})
+    all = Simulate.region_boundaries(r)
+    bcs = isnothing(all) || isempty(all) ? () : first(all)
+    made_with_geometry(Δ -> Calculate.cell_length!(Δ, mesh(r), bcs), r, :cell_length)
+end
 # between the two cells of a face, across a connection too
 function geometry(r, ::Val{:delta})
     m = mesh(r)

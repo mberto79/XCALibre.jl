@@ -155,9 +155,9 @@ _set_components!(x, fields) = foreach(((k, φ),) -> set_component!(x, φ.values,
 function _assemble_row!((; matrix, b), mesh, k, e, unknowns, reference)
     N, time = length(unknowns), e.clock.time
     _assemble!(e, (), unknowns)
-    apply_boundary_conditions!(mesh, e.eqn, e.bcs, nothing, time)
+    apply_boundary_conditions!(mesh, e.eqn, e.bcs, time)
     setReference!(e.method.seam, reference, 1)
-    _relax_matrix!(e, e.unknown, nothing)
+    _relax_matrix!(e.method.relaxation, e)
     set_block!(matrix, _nzval(_A(e.eqn)), k, k)
     set_component!(b, _b(e.eqn), k, N)
     for c ∈ e.couplings
@@ -165,7 +165,7 @@ function _assemble_row!((; matrix, b), mesh, k, e, unknowns, reference)
         foreach(refresh!, c.gradients)
         eqn = ModelEquation(ScalarModel(), Model{length(c.terms),0}(c.terms, ()), e.eqn.equation, (), ())
         discretise!(mesh, eqn, (); e.clock)
-        apply_boundary_conditions!(mesh, eqn, c.bcs, nothing, time)
+        apply_boundary_conditions!(mesh, eqn, c.bcs, time)
         set_block!(matrix, _nzval(_A(eqn)), k, findfirst(φ -> φ === c.φ, unknowns))
         add_component!(b, _b(eqn), k, N)
     end

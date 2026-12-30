@@ -14,7 +14,6 @@ using SparseMatricesCSR
 using Statistics
 
 using XCALibre.Multithread
-using XCALibre.Multithread: stash!
 using XCALibre.Mesh
 using XCALibre.Mesh: orthogonal_coefficient, to_owner, to_partner, displacement, across, local_index, turns, weight_delta_e, owner_cells, check_face_groups, has_facegroup
 using XCALibre.Fields

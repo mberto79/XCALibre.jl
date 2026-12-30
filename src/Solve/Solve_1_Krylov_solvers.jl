@@ -178,5 +178,6 @@ end
 
 @kernel function _fallback_shadow_at!(c)
     i = @index(Global)
-    @inbounds c[i] = convert(eltype(c), 0.5f0 + Float32((i*40503) & 65535)/65536f0)
+    @inbounds c[i] = convert(eltype(c), _shadow_value(i))
 end
+@inline _shadow_value(i) = 0.5f0 + Float32((i*40503) & 65535)/65536f0

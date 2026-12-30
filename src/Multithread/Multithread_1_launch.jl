@@ -1,5 +1,5 @@
 export KernelView, LaunchSettings, LAUNCH, launch_settings, with_launch
-export launch!, foreach_cell, foreach_face, check_kernel_args, wait_device, device_time, sum2, dot2
+export launch!, foreach_cell, foreach_face, check_kernel_args, wait_device, device_time, foreach_sum, sum2, dot2
 
 """
     KernelView()
@@ -203,6 +203,29 @@ _foreach_launch(f, arr, backend, s) = _foreach!(backend)(f; workgroupsize=s.gpu,
     i = @index(Global)
     @inline func(i)
 end
+
+"""
+    foreach_sum(f, zero, field)
+
+Calls `f(i)` once for every index of `field`, as `foreach_cell` does, and returns the sum of what it returns, of the type of
+`zero` (a number or a static vector): work on the cells and the sums over them in one pass and, on a GPU, one synchronisation.
+On the CPU the sum repeats from run to run on the same threads.
+"""
+function foreach_sum(f::F, zero, field) where F
+    fk = Adapt.adapt(KernelView(), f)
+    check_kernel_args((fk,))
+    a = kernel_index_array(field)
+    _foreach_sum(Broadcast.BroadcastStyle(typeof(a)), fk, zero, length(a))
+end
+_foreach_sum(::Broadcast.DefaultArrayStyle, f::F, z::T, n) where {F,T} = _reduce_chunks(n, T, 2048) do r
+    s = z
+    for i ∈ r
+        s += @inline f(i)
+    end
+    s
+end
+_foreach_sum(style, f::F, z, n) where F = n == 0 ? z :
+    mapreduce(identity, +, Broadcast.instantiate(Broadcast.Broadcasted(style, f, (Base.OneTo(n),))); init=z)
 
 """
     sum2(f, g, a, b)

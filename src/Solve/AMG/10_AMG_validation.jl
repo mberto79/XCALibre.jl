@@ -54,9 +54,8 @@ function host_reference_vcycle(operators, Ps, omegas, invdiags, coarse_solve, b,
         else
             x .+= c
         end
-        post_rhs = l == 1 ? rhss[l] : r_pre                  # invariant 1: rhs aliasing
         for _ in 1:post
-            host_jacobi_sweep!(tmp, x, post_rhs, Al, invdiags[l], omegas[l]); x, tmp = tmp, x
+            host_jacobi_sweep!(tmp, x, rhss[l], Al, invdiags[l], omegas[l]); x, tmp = tmp, x
         end
         xs[l] = x
     end

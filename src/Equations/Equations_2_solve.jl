@@ -10,10 +10,10 @@ Assembles and solves the bound equation `eqn` in this order: (pre-solve copies),
 assembly (with the explicit face fluxes of its terms), boundary conditions, reference value, matrix
 relaxation, cell constraints, preconditioner, linear solve; then the bounds and limits of the unknown. A
 pressure equation bound with `correctors = n` runs the sequence `n + 1` times, refreshing its gradient before
-each pass. A vector unknown is solved component by component.
+each pass. The components of a vector unknown share one matrix.
 
 `source` is an extra explicit source of this solve of a vector unknown only, added at assembly and
-removed from the right-hand side after the last component: `solve!(U_eqn, -∇p)`. `reference` anchors cell 1
+removed from the right-hand side after the solve: `solve!(U_eqn, -∇p)`. `reference` anchors cell 1
 to that value: its diagonal is doubled and diagonal × `reference` added to its right-hand side.
 
 Returns the `SolveStats` of the solve: a tuple with one per solved component for a vector unknown (x
@@ -70,15 +70,15 @@ function _pass!(e, extra, reference, renew)
     stats
 end
 
-# the system that a scalar equation solves, with its conditions, reference value and relaxation
-assemble_system!(e::Equation{<:AbstractScalarField}, extra=(); kw...) =
-    (_assemble!(e, extra); _component_system!(e, e.unknown, nothing, true; kw...))
+# the system that an equation solves, with its conditions, reference value and relaxation
+assemble_system!(e::Equation, extra=(); kw...) =
+    (_assemble!(e, extra); _condition!(e; kw...))
 
 function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     t0 = device_time(e.unknown)
     U = e.unknown
-    _assemble!(e, extra)
-    results = _finish_components(e.method.seam, e, _components!(e, U, Val(length(e.stats))))
+    assemble_system!(e, extra)
+    results = solve_components!(solve_system!, mesh(e), e.method.seam, e.method.setup, U, Val(length(e.stats)))
     _remove_turned!(e)
     foreach(s -> _remove_source!(e, s), extra)
     seconds = device_time(U) - t0
@@ -88,34 +88,23 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     stats
 end
 
-# what the solve of each component took on its right-hand side for the others beyond a connection that turns
+# what the solve took on its right-hand side beyond a connection that turns
 _remove_turned!(e) = _remove_turned!(turned_pairs(e.eqn.equation), e)
 _remove_turned!(::Nothing, e) = nothing
-_remove_turned!((; rest), e) =
-    foreach((b, r) -> pair_sum!(s -> -r[_own_face(s)], b, mesh(e)), arrays(rhs(e)), rest)
+_remove_turned!((; rest), e) = pair_sum!(s -> -rest[_own_face(s)], rhs(e), mesh(e))
 
-_component!(e, φ, dir, first) = (_component_system!(e, φ, dir, first); _component_solve!(e.method.seam, e, φ, dir))
-
-# the assembled matrix and right-hand side with what each component adds: conditions, reference value and relaxation
-function _component_system!(e, φ, dir, first; reference=nothing, relaxation=e.method.relaxation)
+# conditions, reference value and relaxation, in the assembled matrix and right-hand side
+function _condition!(e; reference=nothing, relaxation=e.method.relaxation)
     m = mesh(e)
-    first || unstash!(e.eqn.equation.assembled, _nzval(_A(e.eqn)))
-    apply_boundary_conditions!(m, e.eqn, e.bcs, dir, e.clock.time)
+    apply_boundary_conditions!(m, e.eqn, e.bcs, e.clock.time)
     setReference!(e.method.seam, reference, 1)
-    _relax_matrix!(relaxation, e, φ, dir)
+    _relax_matrix!(relaxation, e)
     cell_constraints!(e.eqn, e.bcs, m, e.clock.time)
-    first && _update_preconditioner!(e)
+    _update_preconditioner!(e)
 end
 
-# the z component of a 2D mesh is not solved and has no statistics
-_components!(e, U, ::Val{2}) = (_component!(e, U.x, XDir(), true), _component!(e, U.y, YDir(), false))
-_components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.z, ZDir(), false))
-
-# (initial, final residual, iterations, converged) of each component; distributed seams (extended in
-# Distribute) return local residual sums, reduced with one all-reduce for all components
-_component_solve!(seam, e, φ, dir) = _linear_solve!(e, φ, dir)
+# (initial, final residual, iterations, converged)
 _linear_solve!(e, φ, dir, solve! = solve_system!; setup=e.method.setup, kwargs...) = solve!(mesh(e), e.method.seam, setup, φ, dir; kwargs...)
-_finish_components(seam, e, results) = results
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.method.seam, e)
 _update_preconditioner!(eqn::ModelEquation, e) = update_preconditioner!(eqn.preconditioner, mesh(e))
@@ -134,7 +123,7 @@ function _assemble!(e, extra, solved=())
     _need_matrix(e)
     m = mesh(e)
     _refresh!(e, m)
-    discretise!(m, e.eqn, e.levels.old; rho_prev=e.levels.coefficient, e.clock, extra)
+    discretise!(m, e.eqn, e.levels.old; rho_prev=e.levels.coefficient, e.clock, extra, face_values=e.method.sources)
     foreach(c -> _is_block(c, solved) || _lag!(e, c, m), e.couplings)
 end
 # what its terms and sources read, made from the current fields
@@ -150,13 +139,11 @@ end
 Applies the matrix relaxation of `eqn` (`DiagonalDominance()` or `MatrixRelaxation()`) to its assembled
 scalar matrix; equations with `FieldRelaxation()` or none are not changed.
 """
-relax_matrix!(e::Equation{<:AbstractScalarField}) = _relax_matrix!(e, e.unknown, nothing)
+relax_matrix!(e::Equation{<:AbstractScalarField}) = _relax_matrix!(e.method.relaxation, e)
 
-_relax_matrix!(e, φ, dir) = _relax_matrix!(e.method.relaxation, e, φ, dir)
-_relax_matrix!(::DiagonalDominance, e, φ, dir) =
-    implicit_relaxation_diagdom!(e.eqn, φ.values, e.method.setup.relax, dir)
-_relax_matrix!(::MatrixRelaxation, e, φ, dir) = implicit_relaxation!(e.eqn, φ.values, e.method.setup.relax, dir)
-_relax_matrix!(::Union{FieldRelaxation,Nothing}, e, φ, dir) = nothing
+_relax_matrix!(::DiagonalDominance, e) = implicit_relaxation_diagdom!(e.eqn, get_values(e.unknown, nothing), e.method.setup.relax)
+_relax_matrix!(::MatrixRelaxation, e) = implicit_relaxation!(e.eqn, get_values(e.unknown, nothing), e.method.setup.relax)
+_relax_matrix!(::Union{FieldRelaxation,Nothing}, e) = nothing
 
 """
     linsolve!(eqn)
@@ -190,14 +177,13 @@ function _relax!(r::FieldRelaxation, e, final)
 end
 
 # keeps the unknown of `e` within one of its bounds after a solve
-apply_bound!(::NeighbourAverage, e) = bound!(mesh(e), e.unknown, _bound_work(e))
+apply_bound!(::NeighbourAverage, e) = bound!(mesh(e), e.unknown, _has_matrix(e) ? e.eqn.equation.R : e.method.residual.values)
 apply_bound!(::FluxCorrected, e) = nothing # kept by its fluxes
 apply_bound!((lo, hi)::Tuple{Any,Any}, e) =
     (φ = e.unknown; @. φ = clamp(φ, $(_limit_value(lo)), $(_limit_value(hi))); nothing)
-_bound_work(e) = _has_matrix(e) ? (e.eqn.equation.Fx, e.eqn.equation.R) : (e.method.residual.values, e.method.fluxes.values)
 # a limit is a number or a formula of cell fields
 _limit_value(x) = x
-_limit_value(x::Formula) = Base.broadcasted(x.f, map(φ -> φ.values, x.fields)...)
+_limit_value(x::Formula) = Base.broadcastable(x)
 
 function _remove_source!(e::Equation{<:AbstractVectorField}, s)
     (; bx, by, bz) = e.eqn.equation
@@ -221,19 +207,17 @@ _stats(result, e, t0) = SolveStats(result..., device_time(e.unknown) - t0)
 # NEW SECTION: bounds
 
 """
-    bound!(mesh, field, work=(similar(field.values), similar(field.values)))
+    bound!(mesh, field, average=similar(field.values))
 
 Replaces the negative values of `field` on `mesh` by the average of the positive values of their neighbours, those
-across a connection included, then exchanges ghost cells. `work` holds the sums and counts of the neighbours.
+across a connection included, then exchanges ghost cells. `average` holds that of the neighbours.
 """
-function bound!(mesh, field, work=(similar(field.values), similar(field.values)))
+function bound!(mesh, field, average=similar(field.values))
     small = eps(eltype(field.values))
-    # the neighbours are read before any cell changes, so the result does not depend on the order of the cells
-    neighbour_sum!((d, i, j) -> (max(field[j], small), one(small)), work, mesh)
-    total, count = work
-    foreach_cell(field) do i
-        average = total[i]/max(count[i], one(small))
-        field[i] = max(ifelse(signbit(field[i]), average, field[i]), small)
+    if foreach_sum(i -> @inbounds(Int32(field[i] < small)), Int32(0), field) > 0
+        # the neighbours are read before any cell changes, so the result does not depend on the order of the cells
+        neighbour_sum!((d, i, j) -> SVector(max(field[j], small), one(small)), average, mesh; init=x -> zero(SVector{2,typeof(x)}), last=(s, i) -> s[1]/max(s[2], one(small)))
+        foreach_cell(i -> @inbounds(field[i] = max(ifelse(signbit(field[i]), average[i], field[i]), small)), field)
     end
     exchange!(mesh, field) # a ghost sees only part of its neighbours
 end

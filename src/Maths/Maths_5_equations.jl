@@ -139,7 +139,7 @@ end
 function _keep_current!(r, e, d, posed=d; explicit)
     foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(g, r, g.result, g.field, g.bcs), e.gradients)
     e.unknown isa Union{ScalarField,VectorField} && !explicit && _predicted!(r, e)
-    reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), e.eqn.model.sources, e.bcs)).tracks
+    reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), e.eqn.model.sources, e.bcs, e.bounds)).tracks
     kept = Tuple((k.flux, t.flux) for (k, t) ∈ zip(posed.terms, d.terms) if k.flux !== t.flux)
     e.state.prepare = () -> (_current_reads!(r, reads, d.terms); foreach(((k, Γ),) -> k .= Γ, kept))
 end

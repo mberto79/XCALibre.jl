@@ -9,12 +9,12 @@ struct LSQGeometry{T} # G⁻¹ per cell, a SymmetricTensorField
 end
 Adapt.@adapt_structure LSQGeometry
 
-# `open`: the faces of boundary conditions that leave the value open, not fitted
-_lsq_geometry(mesh, region, open=()) = (g = LSQGeometry(SymmetricTensorField(mesh)); on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh, open)); g)
+# `skip`: the faces that the fit leaves out
+_lsq_geometry(mesh, region, skip=()) = (g = LSQGeometry(SymmetricTensorField(mesh)); on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh, skip)); g)
 
-function _lsq_geometry!(G, mesh, open)
+function _lsq_geometry!(G, mesh, skip)
     (; cells, faces) = mesh
-    boundary(f, s, i, j) = (S = lsq_square(faces.centre[f] - cells.centre[i]); _in(f, open) ? zero(S) : S)
+    boundary(f, s, i, j) = (S = lsq_square(faces.centre[f] - cells.centre[i]); _in(f, skip) ? zero(S) : S)
     pair(side) = to_side(side, lsq_square(side.face.dPN))
     surface_sum!((f, s, i, j) -> lsq_square(cells.centre[j] - cells.centre[i]), G, mesh; boundary, pair, last=(S, i) -> lsq_inverse(S))
 end

@@ -273,7 +273,7 @@ if TB.name === :mpi
         # launches, one copy per thread, Courant 176 bytes);
         # halo and solve terms scale per neighbour
         np = max(1, length(m.procs))
-        dtc = TimeStepControl((ConvectiveCo(),), model; dt=sim.region.clock.dt)
+        dtc = TimeStepControl((ConvectiveCo(sim.region),), model; dt=sim.region.clock.dt)
         dtc.courant.read = true
         a = (halo=alloc(() -> exchange!(m, U)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
             flux=alloc(() -> add_flux!(flux, p_eqn)),

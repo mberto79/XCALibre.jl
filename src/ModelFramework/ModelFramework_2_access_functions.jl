@@ -42,6 +42,8 @@ end
 @inline _A(eqn::ModelEquation{T,M,E,S,P}) where {T<:VectorModel,M,E,S,P} = begin
     eqn.equation.A
 end
+@inline _b(eqn::ModelEquation{<:VectorModel}) = ((; bx, by, bz) = eqn.equation; Columns((bx, by, bz)))
+@inline _b(eqn::ModelEquation{<:VectorModel}, ::Nothing) = _b(eqn)
 @inline function _b(eqn::ModelEquation{<:VectorModel}, c::Direction)
     (; bx, by, bz) = eqn.equation
     (bx, by, bz)[c.value]
@@ -68,4 +70,5 @@ end
 KernelAbstractions.get_backend(A::SparseMatricesCSR.SparseMatrixCSR) = CPU()
 
 @inline get_values(phi::ScalarField, component::Nothing) = phi.values
+@inline get_values(psi::VectorField, ::Nothing) = Columns(psi, Val(3))
 @inline get_values(psi::VectorField, component::Direction) = (psi.x, psi.y, psi.z)[component.value].values

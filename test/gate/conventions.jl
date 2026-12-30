@@ -2,7 +2,7 @@
 # in-memory test meshes; test_scheme passes every built-in scheme and catches broken ones; the docs templates run as a
 # user runs them; components() against subtypes and describe(T) on every built-in kind. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
 include(joinpath(@__DIR__, "common.jl"))
-using XCALibre.ModelFramework: ModelEquation, VectorEquation, XDir, get_sparse_fields
+using XCALibre.ModelFramework: ModelEquation, VectorEquation, get_sparse_fields
 using XCALibre.Discretise: discretise!, apply_boundary_conditions!
 import XCALibre.Discretise: ConvectionScheme, face_weights, face_correction, has_correction
 import XCALibre.Driver: ConvectiveCo
@@ -197,7 +197,7 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     function matrix(s)
         eqn = ModelEquation(Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh)), VectorEquation(mesh))
         discretise!(mesh, eqn, (U,))
-        apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
+        apply_boundary_conditions!(mesh, eqn, BCs.U, 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
     @test matrix(QUICK()) == matrix(Upwind())

@@ -76,9 +76,9 @@ end
 end
 
 # partials one cache line apart, summed in chunk order: deterministic for a fixed thread count
-function _reduce_chunks(f, n, ::Type{T}) where T
+function _reduce_chunks(f, n, ::Type{T}, least=_MIN_THREADED_WORK) where T
     k = Threads.nthreads()
-    (k == 1 || n < _MIN_THREADED_WORK) && return f(1:n)
+    (k == 1 || n < least) && return f(1:n)
     stride = max(1, 64 ÷ sizeof(T))
     partials = Vector{T}(undef, stride*k)
     _each_chunk_task(k) do c

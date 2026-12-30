@@ -9,18 +9,18 @@ target_courant(::CourantCriterion, mode) = mode.max_courant
 
 contract(::Type{<:CourantCriterion}) = (required=(courant_rate!,), optional=(target_courant,))
 
-# NEW SECTION: convective Courant number |U|/Δx, Δx = V^(1/d)
+# NEW SECTION: convective Courant number |U|/Δx, Δx the length of the cell
 
-struct ConvectiveCo <: CourantCriterion end
-
-function courant_rate!(rate, ::ConvectiveCo, model)
-    mesh, U = model.domain, model.flow.U
-    V, dim = mesh.cells.volume, Val(_mesh_dim(mesh))
-    @. rate = norm(U)/_cell_length(V, dim)
+struct ConvectiveCo{L} <: CourantCriterion
+    length::L # in the cells
 end
+ConvectiveCo(r::Region) = ConvectiveCo(Maths.geometry(r, Val(:cell_length)))
+Maths.apply(self, ::Type{ConvectiveCo}) = ConvectiveCo(self.region)
 
-@inline _cell_length(volume, ::Val{2}) = sqrt(volume)
-@inline _cell_length(volume, ::Val{3}) = volume^(one(volume)/typeof(volume)(3))
+function courant_rate!(rate, c::ConvectiveCo, model)
+    (; U) = model.flow
+    @. rate = norm(U)/c.length
+end
 
 # NEW SECTION: face-flux Courant number ½ w Σ|F_f|/V, |U|/Δx for a uniform flow through a uniform cell
 
@@ -91,7 +91,7 @@ export Courant
     Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
 
 Monitor of the maximum and volume-mean cell Courant numbers of the algorithm's Courant criteria, as its time-step
-control computes them (`|U| Δt / Δx` with `Δx = V^(1/d)` for the convective one). Columns `max` and `mean`, then
+control computes them (`|U| Δt / Δx` for the convective one, `Δx = V^(1/d)`, the length in the plane between `Empty` patches). Columns `max` and `mean`, then
 `<kind>_max` and `<kind>_mean` for each further criterion (`interface_max` of a `VOF` flow, `phase_max` of a `DriftFlux` one); series
 `postProcessing/courant.csv`. On by default in a transient run that writes output (`output` not `nothing`) of an
 algorithm with Courant criteria.

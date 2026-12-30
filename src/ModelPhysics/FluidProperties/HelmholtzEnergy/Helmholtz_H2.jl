@@ -23,7 +23,7 @@ function d2_alpha_0_d_tau2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) wh
     (; T_c, a_coeffs, k_coeffs) = constants
     sum_val = zero(F)
     for i in 4:lastindex(a_coeffs)
-        sum_val += (a_coeffs[i] * ( k_coeffs[i]/T_c )^2) * (exp( (k_coeffs[i]*τ)/T_c )/((exp( (k_coeffs[i]*τ)/T_c ) - one(F))^2))
+        sum_val += a_coeffs[i] * (k_coeffs[i]/T_c)^2 / (4*sinh((k_coeffs[i]*τ)/(2*T_c))^2) # eˣ/(eˣ - 1)², finite at any temperature
     end
     return -((a_coeffs[1] - one(F))/(τ^2)) - sum_val
 end
@@ -232,7 +232,7 @@ helmholtz_constants(::H2, ::Type{F}) where F<:Real = HelmholtzFluidConstants(
         F(-0.171), F(-0.2245), F(-0.1304), F(-0.2785), F(-0.3967)], # β
 
         [zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F),
-        (0.7164), F(1.3444), F(1.4517), F(0.7204), F(1.5445)], # γ
+        F(0.7164), F(1.3444), F(1.4517), F(0.7204), F(1.5445)], # γ
 
         [zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F),
         F(1.506), F(0.156), F(1.736), F(0.67), F(1.662)], # D
@@ -261,7 +261,7 @@ helmholtz_constants(::H2_para, ::Type{F}) where F<:Real = HelmholtzFluidConstant
         F(15.538e3),    # rho_c, multiplied by e3 for convenience
         F(8.314472),    # R_univ
         F(2.01588e-3),  # M_H2, multiplied by e-3 for convenience
-        F(49.7175),     # T_ref
+        F(49.407),      # T_ref = 1.5 T_c
         
         F[2.5, -1.4485891134, 1.884521239, 4.30256, 13.0289,
         -47.7365, 50.0013, -18.6261, 0.993973, 0.536078], # a_coeffs

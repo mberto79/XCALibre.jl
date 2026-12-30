@@ -21,7 +21,6 @@ using XCALibre.TimeIntegration
 using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair, BoundaryFace, has_cell_source, has_cell_constraint, has_cell_value
 using XCALibre.ModelFramework: _A, _nzval, _rowptr, _colval
-using XCALibre.Multithread: unstash!
 using XCALibre.Solve
 using XCALibre.Calculate
 using XCALibre.Equations

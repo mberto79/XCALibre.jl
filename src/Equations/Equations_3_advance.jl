@@ -54,15 +54,12 @@ end
     fold_terms(_with_patch_flux, _each(zero, φP), terms, c, face, step)
 @inline _with_patch_flux(F, t, c, face, step) = _add_flux(F, patch_flux(t, c, face, step))
 
-# a φ_P - b of the row a boundary law gives, each component of a vector with its own; what a bounded scheme takes off
-# that row is no face flux
-@inline function law_flux(terms, φP::Number, bc, r, face, i=nothing)
-    a, b = _sum_terms(zero(φP), zero(φP), bc, r, terms, face, i)
+# a φ_P - b of the row a boundary law gives; what a bounded scheme takes off that row is no face flux
+@inline function law_flux(terms, φP, bc, r, face)
+    a, b = _sum_terms(zero(eltype(φP)), zero(φP), bc, r, terms, face)
     fold_terms(_with_bounded_part, a, terms, face)*φP - b
 end
 @inline _with_bounded_part(a, t, face) = a + _bounded_part(t, face)
-@inline law_flux(terms, φP::SVector, bc, r, face) =
-    SVector(map(d -> law_flux(terms, φP[d.value], bc, r, face, d), (XDir(), YDir(), ZDir())))
 
 # the diagonal of a bounded scheme, -φ_P Σ_f ϕ_f
 _bounded_sum!(R, term, mesh) = nothing

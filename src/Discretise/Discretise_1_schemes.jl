@@ -1,10 +1,16 @@
 export face_coeffs, cell_coeffs, nonorthogonal_flux
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
-# face_coeffs -> (a_P, a_N, b), the flux out of P through an interior face being a_P φ_P + a_N φ_N - b (b may be `nothing`)
+# face_coeffs -> (a_P, a_N, b), the flux out of P through an interior face being a_P φ_P + a_N φ_N - b (b may be `nothing`): the part of the row
+# (row_coeffs) and the explicit flux of the face (face_source), one value for the two cells, which the assembly may keep per face
+@inline function face_coeffs(term, face, P, N, gDiff)
+    aP, aN, b = row_coeffs(term, face, P, N, gDiff)
+    aP, aN, _add_flux(b, scaled(orientation(face), face_source(term, from_owner(face))))
+end
+@inline face_source(term, face) = nothing
 # cell_coeffs -> (a, b), the term's part of the cell itself being a φ_P - b
 # TIME: one operator for every scheme; `prev` is the source array of a scheme that keeps a rate
-@inline face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Time,Si}}, face, P, N, gDiff) = (z = zero(eltype(gDiff)); (z, z, nothing))
+@inline row_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Time,Si}}, face, P, N, gDiff) = (z = zero(eltype(gDiff)); (z, z, nothing))
 @inline function cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Time}, cells, cID, prev, step, rho_prev)
     s = ddt_scheme(term.type)
     vol = cells.volume[cID]
@@ -38,12 +44,11 @@ end
 
 # LAPLACIAN
 
-# the explicit flux is evaluated in the owner's orientation, so the two cells of a face add exactly opposite values
-@inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face, P, N, gDiff)
-    ns = orientation(face)
+@inline function row_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face, P, N, gDiff)
     a = term.sign*term.flux[getfield(face, :fID)]*conductance(face, gDiff)
-    -a, a, scaled(-term.sign, scaled(ns, _explicit_sum(term.grad, term, from_owner(face), ns > 0)))
+    -a, a, nothing
 end
+@inline face_source(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face) = scaled(-term.sign, _explicit_sum(term.grad, term, face, true))
 @inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Laplacian,Divergence,FaceFlux}}, cells, cID, prev, step, rho_prev) =
     (z = zero(step.dt); (z, z))
 
@@ -313,13 +318,16 @@ end
 @inline _cell_property(c, ::Val{:∇φ_neighbour}) = getfield(c, :∇φ)[getfield(c, :N)]
 
 
-@inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Divergence}, face, P, N, gDiff)
+@inline function row_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Divergence}, face, P, N, gDiff)
     s = term.type.scheme
     flux = term.flux[getfield(face, :fID)]*orientation(face)
     ϕ = term.sign*flux
     wP, wN = face_weights(s, face, flux)
-    b = has_correction(s) ? -ϕ*face_correction(s, face, flux, CellPair(term.phi, term.grad, P, N)) : nothing
-    ϕ*wP - (bounded(s) ? ϕ : zero(ϕ)), ϕ*wN, b
+    ϕ*wP - (bounded(s) ? ϕ : zero(ϕ)), ϕ*wN, nothing
+end
+@inline function face_source(term::Operator{<:Any,<:Any,<:Any,<:Divergence}, face)
+    s, flux = term.type.scheme, term.flux[face.id]
+    has_correction(s) ? -(term.sign*flux)*face_correction(s, face, flux, CellPair(term.phi, term.grad, face.P, face.N)) : nothing
 end
 
 # Γ_f A_f ∂φ/∂n out of the owner of an interior face, the difference of the two cells and the explicit parts
@@ -341,17 +349,42 @@ end
 
 # a given face flux
 @inline face_flux(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, gDiff) = t.sign*t.flux[face.id]
-@inline face_coeffs(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, P, N, gDiff) =
-    (z = zero(eltype(gDiff)); (z, z, -(t.sign*orientation(face))*t.flux[getfield(face, :fID)]))
+@inline row_coeffs(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, P, N, gDiff) = (z = zero(eltype(gDiff)); (z, z, nothing))
+@inline face_source(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face) = -t.sign*t.flux[face.id]
 
 # a deferred term gives its flux and cell part at the current values, a φ - b evaluated, to the right-hand side
-@inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, face, P, N, gDiff)
-    aP, aN, b = face_coeffs(unmarked(term), face, P, N, gDiff)
-    zero(aP), zero(aN), _add_flux(-(aP*term.phi[P] + aN*term.phi[N]), b)
+@inline function row_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, face, P, N, gDiff)
+    aP, aN, _ = row_coeffs(unmarked(term), face, P, N, gDiff)
+    zero(aP), zero(aN), -(aP*term.phi[P] + aN*term.phi[N])
 end
+@inline face_source(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, face) = face_source(unmarked(term), face)
 @inline function cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, cells, cID, prev, step, rho_prev)
     a, b = cell_coeffs(unmarked(term), cells, cID, prev, step, rho_prev)
     zero(a), b .- a*term.phi[cID]
+end
+
+# the explicit fluxes of `terms` through the interior faces, out of the owner: evaluated where they are read, or the values kept of them
+struct FaceSource{T,FS,CS}
+    terms::T
+    faces::FS
+    cells::CS
+end
+Adapt.@adapt_structure FaceSource
+Base.@propagate_inbounds Base.getindex(s::FaceSource, f) = _face_source(s.terms, OrientedFace(s.faces, s.cells, f, Int8(1)))
+@inline _face_source(::Tuple{}, face) = nothing
+@inline _face_source(terms::Tuple, face) = _add_flux(face_source(first(terms), face), _face_source(Base.tail(terms), face))
+# whether a term makes one from its unknown, worth the loop that keeps it
+makes_face_source(t) = false
+makes_face_source(t::Operator{<:Any,<:Any,<:Any,<:Laplacian}) = !(t.grad isa Union{Nothing,Tuple{}})
+makes_face_source(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = has_correction(t.type.scheme)
+makes_face_source(t::Operator{<:Any,<:Any,<:Any,<:Deferred}) = makes_face_source(unmarked(t))
+kept(s::FaceSource, ::Nothing, nb) = s
+function kept(s::FaceSource, values, nb)
+    foreach_face(view(s.faces.area, nb+1:length(s.faces.area))) do i
+        @inbounds values[nb+i] = s[nb+i]
+        nothing
+    end
+    values
 end
 
 """

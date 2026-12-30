@@ -29,13 +29,14 @@ owned(e::Equation, x) = owned(mesh(e), x)
 
 # the matrix solve of an equation: its solver and settings, its relaxation, and its passes for the non-orthogonal
 # correction, each with the gradient `grad` of the solution so far
-struct LinearSolve{D,S,R,G,C,Y}
+struct LinearSolve{D,S,R,G,C,F,Y}
     seam::D         # the ModelEquation (serial) or its DistributedEqn (distributed mesh)
     setup::S        # SolverSetup
     relaxation::R
     correctors::Int
     grad::G         # gradient of a pressure equation
     correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
+    sources::F      # the explicit fluxes of its terms at the faces while it is assembled (`nothing` without)
     reference::Y    # copy of the unknown before each pass, read where a condition lags its value (`nothing` without)
     fixed # the conditions of the velocity, which fix the flux of a pressure equation; untyped, as Configuration.boundaries
 end
@@ -145,6 +146,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     unknown = _unknown(model, name)
     unknown isa AbstractTensorField && return _component_equations(model, unknown; name, region, mesh, bcs, schemes, solver, integrator, time,
         relaxation, storage, preconditioner, bindings, bounds, clock, petsc_options)
+    model = _rate_positive(model, unknown)
     own, others = _split_terms(model.terms, unknown)
     bcs = _conditions(bcs, unknown, mesh, name)
     check_cell_sources(bcs, model.sources, mesh, name)
@@ -182,7 +184,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     F = float_type(mesh)
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
         NTuple{N,SolveStats{F}}[], NaN, Track(), -1, () -> nothing)
-    method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
+    method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction, _source_values(terms, unknown, region, mesh),
             _reference(bcs, unknown, mesh), _flux_conditions(velocity, region)) : stepper(integrator, bounds, terms, unknown, region, mesh)
     levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
         ((), _start_density(time_term, region, name, rho_old)))...)
@@ -191,6 +193,8 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     e
 end
 
+# face values to share where the faces of the terms have an explicit flux of some work
+_source_values(terms, φ, region, mesh) = any(makes_face_source, terms) ? face_work(region, φ, mesh) : nothing
 _flux_conditions(::Nothing, region) = ()
 _flux_conditions(bcs::Tuple, region) = bcs
 _flux_conditions(U::AbstractField, region) = region_boundaries(region)[registered_name(region, U)]
@@ -324,6 +328,9 @@ function _unknown(model, name)
     phi
 end
 
+# `-Time(φ) + ... == S` is the equation with every sign turned: sources of the case and explicit schemes add to the rate of the unknown
+_rate_positive(model::Model{TN,SN}, φ) where {TN,SN} = any(t -> _kind(t) === :Time && t.phi === φ && t.sign < 0, model.terms) ?
+    Model{TN,SN}(map(ModelFramework._flip, model.terms), map(ModelFramework._flip, model.sources)) : model
 # the terms on the unknown and the marked ones on other fields; `Implicit` is what an own term is anyway
 _split_terms(::Tuple{}, phi) = ((), ())
 function _split_terms(terms::Tuple, phi)
@@ -351,7 +358,7 @@ _kind(x) = nameof(typeof(x))
 # the bound term; `b` holds the common keywords, the cell gradient ∇φ of the unknown, that without its limiter, `raw`, and the face store of a correction
 _bind_term(t::Operator, schemes, b) = @set t.flux = _flux(t.flux, b)
 _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Deferred}, schemes, b) = _mark(Deferred, _bind_term(unmarked(t), schemes, b))
-_bind_term(t::Operator{<:Union{AbstractVectorField,AbstractTensorField},<:AbstractVectorField,<:Any,Si}, schemes, b) =
+_bind_term(t::Operator{<:Union{AbstractVectorField,AbstractTensorField,Formula},<:AbstractVectorField,<:Any,Si}, schemes, b) =
     Operator(SolvedPart{b.solved}(_flux(t.flux, b)), t.phi, t.sign, t.type)
 function _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Unbound}, schemes, b)
     op = _lower(t.type, _flux(t.flux, b), t.phi, schemes, b)
@@ -544,7 +551,9 @@ function _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
     # rebuilt before each solve: the equations of a region share its vectors
     work(make, key) = pooled(make, preconditioner isa Own ? nothing : region, (Preconditioner, key...))
     P = preconditioner isa Union{Nothing,Own} ? set_preconditioner(solver, eqn; work) : preconditioner.eqn.preconditioner
-    ModelEquation(eqn.type, eqn.model, eqn.equation, _shared_workspace(region, solver, eqn, _first_dir(unknown)...), P)
+    ModelEquation(eqn.type, eqn.model, eqn.equation, Solve.iterates_here(solver) ?
+        Solve.iteration(solver, eqn, _solved(unknown, mesh), (make, key) -> pooled(make, region, key)) :
+        _shared_workspace(region, solver, eqn, _first_dir(unknown)...), P)
 end
 
 # one Krylov workspace per solver type, array type and size in a region: its equations solve one at a time and start

@@ -15,8 +15,8 @@ using XCALibre.Fields
 import XCALibre.Fields as Fields
 using XCALibre.Fields: parts, arrays
 using XCALibre.Multithread
-using XCALibre.Multithread: Stash, stash!, unstash!
 using XCALibre.ModelFramework
+using XCALibre.ModelFramework: Columns
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.ModelPhysics

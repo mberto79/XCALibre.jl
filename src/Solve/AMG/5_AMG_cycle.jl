@@ -5,7 +5,7 @@
     @inbounds for p in rowptr[i]:(rowptr[i + 1] - 1)
         if colval[p] == i
             aii = nzval[p]
-            value = abs(aii) > eps(T) ? b[i] / aii : zero(T)
+            value = iszero(aii) ? zero(T) : b[i] / aii
             break
         end
     end
@@ -148,7 +148,7 @@ end
 function _apply_coarse_direct!(x, sc::AMGSmootherCoarse, b)
     level = sc.hierarchy.levels[end]
     _fill_amg!(sc.hierarchy, level.x, zero(eltype(level.x)))  # x init 0 => residual-form smoother is a fixed linear operator
-    _apply_level_smoother_impl!(sc.hierarchy, sc.smoother, level, b, sc.loops, true)
+    _apply_level_smoother_impl!(sc.hierarchy, sc.smoother, level, b, sc.loops, b)
     sc.calls += 1
     return level.x
 end
@@ -196,32 +196,29 @@ function _cycle!(hierarchy::AMGHierarchy, solver::AMG, level_index, rhs)
         return _coarse_solve!(hierarchy, solver, level, rhs)
     end
 
-    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _pre_sweeps(solver.sweeps, level_index), true)
-    _residual!(hierarchy, level.rhs, level.A, level.x, rhs)
+    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _pre_sweeps(solver.sweeps, level_index), rhs)
+    _residual!(hierarchy, level.tmp, level.A, level.x, rhs) # not into level.rhs, which is `rhs` below the finest level
 
     coarse_level = levels[level_index + 1]
-    _restrict!(hierarchy, coarse_level.rhs, level.R, level.rhs)
+    _restrict!(hierarchy, coarse_level.rhs, level.R, level.tmp)
     _cycle!(hierarchy, solver, level_index + 1, coarse_level.rhs)
 
-    _apply_coarse_correction!(hierarchy, solver, level, coarse_level)
-    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _post_sweeps(solver.sweeps, level_index))
+    residual = _apply_coarse_correction!(hierarchy, solver, level, coarse_level)
+    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _post_sweeps(solver.sweeps, level_index), residual)
     return level.x
 end
 
-# scale_correction makes preconditioner nonlinear; amg_cg_solve! uses flexible PR+ beta to handle it
+# scale_correction makes preconditioner nonlinear; amg_cg_solve! uses flexible PR+ beta to handle it. The residual of the corrected x, which
+# the step gives, else nothing
 function _apply_coarse_correction!(hierarchy::AMGHierarchy, solver::AMG, level::AMGLevel, coarse_level::AMGLevel)
     if !scales_correction(solver.native)
         _prolongate_add!(hierarchy, level.x, level.P, coarse_level.x, level.tmp)
-        return level.x
+        return nothing
     end
-    c = level.tmp
-    Ac = level.direction
+    r, c, Ac = level.tmp, level.direction, level.product
     _matvec!(hierarchy, c, level.P, coarse_level.x)
-    _matvec!(hierarchy, Ac, level.A, c)
-    T = eltype(level.x)
-    sf = _amg_scale_factor(T.(dot2(level.rhs, c, Ac))...)
-    _amg_axpy!(hierarchy, level.x, sf, c)
-    return level.x
+    launch!(_amg_correct!, length(c), level.x, r, _scaled_step!(Ac, level.A, c, r), c, Ac)
+    return r
 end
 
 _amg_cycle_input(hierarchy::AMGHierarchy, r) =

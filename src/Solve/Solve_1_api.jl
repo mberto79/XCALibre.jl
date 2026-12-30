@@ -1,7 +1,7 @@
 export SolverSetup, Schemes
 export implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
-export wrap_eqn, PETSC_OPTIONS, SOLVER_REGION
+export solve_components!, wrap_eqn, PETSC_OPTIONS, SOLVER_REGION
 export is_report_rank
 export global_any, global_sum, global_sum!, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
 
@@ -65,6 +65,16 @@ _for_solver(preconditioner, solver) = preconditioner
 _workspace(setup::SolverSetup, eqn, dir...) =
     _workspace(setup.precision, _check_serial(setup), eqn, _b(eqn, dir...))
 _workspace(::FullPrecision, setup, eqn, b) = _workspace(setup.solver, b, _index_type(_A(eqn)))
+
+# Cg() and Bicgstab() of a serial mesh are iterations of this package; with the diagonal as preconditioner they take the `n`
+# components of a vector together
+iterates_here(s::SolverSetup) = _solver_column(s.precision, s.preconditioner) === :krylov && s.solver isa Union{Cg,Bicgstab}
+_together(s, n) = n > 1 && s.preconditioner isa Jacobi
+function iteration(setup, eqn, n, work)
+    _check_serial(setup)
+    (; R) = eqn.equation
+    Iteration(setup.solver, setup.preconditioner, R, _together(setup, n) ? SVector{n,eltype(R)} : eltype(R), work)
+end
 # serial meshes only: distributed mixed-precision solves go through PETSc and its preconditioners
 function _workspace(precision::AbstractMixedPrecision, setup, eqn, b)
     precision isa MixedF16 && !(setup.preconditioner isa Jacobi) && throw(ArgumentError(
@@ -75,7 +85,8 @@ end
 # the preconditioner of a SolverSetup: built on the equation's matrix in full precision, inert
 # under mixed precision, whose workspace builds its own
 set_preconditioner(setup::SolverSetup, eqn, args...; kw...) = _set_preconditioner(setup.precision, setup, eqn, args...; kw...)
-_set_preconditioner(::FullPrecision, setup, eqn, args...; kw...) = set_preconditioner(setup.preconditioner, eqn, args...; kw...)
+_set_preconditioner(::FullPrecision, setup, eqn, args...; kw...) = iterates_here(setup) && setup.preconditioner isa Jacobi ?
+    _inert_preconditioner() : set_preconditioner(setup.preconditioner, eqn, args...; kw...)
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn; kw...) = _inert_preconditioner()
 
 """
@@ -125,9 +136,56 @@ _interpolation_scheme(s) = s isa ConvectionScheme && !upwind_biased(s) ? s : thr
 # (initial, final residual, iterations, converged); both residuals in the outer normalisation, the
 # initial one of x₀ independent of the solve; `fresh=false`: the matrix is that of the last solve; `renew=false`: the
 # preconditioner is kept although the matrix may have changed
-function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component; fresh=true, renew=fresh)
+solve_system!(mesh, phiEqn::ModelEquation, setup, result, component; kw...) =
+    _solve_system!(phiEqn.solver, mesh, phiEqn, setup, result, component; kw...)
+function _solve_system!(w::Iteration, mesh, eqn, setup, φ, component; kw...)
+    A, b, (; diag_nz) = _A(eqn), _b(eqn, component), eqn.equation
+    given = _smooth_first!(setup.smoother, eqn, φ.values, component)
+    before, stats... = solve_rows!(w, A, diag_nz, φ.values, b, _beside_diagonal(eqn.preconditioner), setup)
+    _checked((something(given, before), stats...), eqn, setup, component)
+end
+# the residual of the solution as it was given, which a smoother then improves
+_smooth_first!(::Nothing, eqn, x, component) = nothing
+function _smooth_first!(smoother, eqn, x, component)
+    before = residual(eqn, component)
+    apply_smoother!(smoother, x, _A(eqn), _b(eqn, component), eqn.equation.diag_nz)
+    before
+end
+_beside_diagonal(P) = P
+_beside_diagonal(::Preconditioner{InertPreconditioner}) = nothing
+function _checked((before, after, iterations, converged, δ), eqn, setup, component)
+    converged || _warn_unconverged(eqn, setup, component, iterations ≥ setup.itmax ? "maximum number of iterations exceeded" : "breakdown", Int(iterations), δ)
+    before, after, Int(iterations), converged
+end
+
+"""
+    solve_components!(solve!, mesh, eqn, setup, U, Val(N); fresh=true)
+
+The first `N` components of the vector `U`, each by `solve!` (`solve_system!` or `solve_from_zero!`), or all at once where the workspace of
+`eqn` takes them so. Returns what `solve!` does of each.
+"""
+solve_components!(solve!, mesh, eqn, setup, U, N; fresh=true) = _solve_components!(_workspace(eqn), solve!, mesh, eqn, setup, U, N; fresh)
+_workspace(eqn) = nothing
+_workspace(eqn::ModelEquation) = eqn.solver
+_solve_components!(w, solve!, mesh, eqn, setup, U, ::Val{N}; fresh) where N =
+    ntuple(k -> solve!(mesh, eqn, setup, parts(U)[k], _DIRECTIONS[k]; fresh=fresh && k == 1), Val(N))
+const _DIRECTIONS = (XDir(), YDir(), ZDir())
+_solve_components!(w::Iteration{<:Any,<:SVector}, solve!, mesh, eqn, setup, U, ::Val{N}; fresh) where N =
+    _together!(solve!, w, eqn, setup, Columns(U, Val(N)), Columns(_b(eqn), Val(N)))
+function _together!(::typeof(solve_system!), w, eqn, setup, x::Columns{N}, b) where N
+    A, (; diag_nz) = _A(eqn), eqn.equation
+    given = ntuple(k -> _smooth_first!(setup.smoother, eqn, arrays(x)[k], _DIRECTIONS[k]), Val(N))
+    before, stats... = solve_rows!(w, A, diag_nz, x, b, nothing, setup)
+    ntuple(k -> _checked((something(given[k], before[k]), map(s -> s[k], stats)...), eqn, setup, _DIRECTIONS[k]), Val(N))
+end
+function _together!(::typeof(solve_from_zero!), w, eqn, setup, x, b)
+    foreach(v -> fill!(v, 0), arrays(x))
+    map(s -> s[3:4], _together!(solve_system!, w, eqn, setup, x, b))
+end
+
+function _solve_system!(workspace, mesh, phiEqn, setup, result, component; fresh=true, renew=fresh)
     res = residual(phiEqn, component)
-    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component; fresh, renew)
+    iterations, converged = _solve_by!(_solve_path(setup), mesh, phiEqn, setup, result, component; fresh, renew)
     res, residual(phiEqn, component), iterations, converged
 end
 
@@ -137,16 +195,18 @@ end
 Solves the assembled system of `eqn` for `φ` from zero with its right-hand side as it is, and returns the iterations and
 whether it converged; no residual is taken. `fresh=false`: the matrix is that of the last solve, whose preconditioner is kept.
 """
-function solve_from_zero!(mesh, eqn::ModelEquation, setup, φ, component; fresh=true)
-    fill!(φ.values, 0)
+solve_from_zero!(mesh, eqn::ModelEquation, setup, φ, component; kw...) =
+    (fill!(φ.values, 0); _solve_from_zero!(eqn.solver, mesh, eqn, setup, φ, component; kw...))
+_solve_from_zero!(w::Iteration, mesh, eqn, setup, φ, component; kw...) = _solve_system!(w, mesh, eqn, setup, φ, component)[3:4]
+function _solve_from_zero!(workspace, mesh, eqn, setup, φ, component; fresh=true)
     copyto!(eqn.equation.R, _b(eqn, component)) # b - A x₀, as `residual` leaves it
-    _solve_system!(_solve_path(setup), mesh, eqn, setup, φ, component; fresh)
+    _solve_by!(_solve_path(setup), mesh, eqn, setup, φ, component; fresh)
 end
 
 # AMG owns the outer iteration in every precision (AMG/9_AMG_update.jl); otherwise the precision picks the path
 _solve_path(setup) = setup.precision
 
-function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component; kw...)
+function _solve_by!(::FullPrecision, mesh, phiEqn, setup, result, component; kw...)
     (; preconditioner, solver) = phiEqn
     (; values) = result
     A = _A(phiEqn)
@@ -193,7 +253,7 @@ function _krylov!(solver, A, R, values, S, precon, scale, setup, r0)
     iterations, _krylov_converged(solver)
 end
 
-function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component; kw...)
+function _solve_by!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component; kw...)
     (; values) = result
     A = _A(phiEqn)
     b = _b(phiEqn, component)
@@ -223,8 +283,11 @@ function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterati
     (; A, R, diag_nz) = eqn.equation
     launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz,
         values, _b(eqn, component))
+    _warn_unconverged(eqn, setup, component, reason, iterations, norm(R))
+end
+function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations, δ::Real)
     tag = _component_tag(component)
-    _warn_unconverged(_solve_name(setup, tag), reason, iterations, norm(R),
+    _warn_unconverged(_solve_name(setup, tag), reason, iterations, δ,
         "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, objectid(get_phi(eqn)), tag))
 end
 
@@ -249,10 +312,10 @@ end
 
 # Prepare variables for kernel and call
 function implicit_relaxation!(
-    phiEqn::E, field, alpha, component) where E<:ModelEquation
+    phiEqn::E, field, alpha) where E<:ModelEquation
     # Extract sparse matrix properties and values
     A = _A(phiEqn)
-    b = _b(phiEqn, component)
+    b = _b(phiEqn)
     colval = _colval(A)
     rowptr = _rowptr(A)
     nzval = _nzval(A)
@@ -276,10 +339,10 @@ end
 
 # Prepare variables for kernel and call
 function implicit_relaxation_diagdom!(
-    phiEqn::E, field, alpha, component) where E<:ModelEquation
+    phiEqn::E, field, alpha) where E<:ModelEquation
     # Extract sparse matrix properties and values
     A = _A(phiEqn)
-    b = _b(phiEqn, component)
+    b = _b(phiEqn)
     colval = _colval(A)
     rowptr = _rowptr(A)
     nzval = _nzval(A)
@@ -291,7 +354,7 @@ end
 @kernel function _implicit_relaxation_diagdom!(colval, rowptr, nzval, diag_nz, b, field, alpha)
     i = @index(Global)
     
-    sumv = zero(eltype(b))
+    sumv = zero(eltype(nzval))
 
     @inbounds begin
 
@@ -335,7 +398,7 @@ end
 
 # φ shifted so that it takes the value `ref` in cell `cellID`, an original global cell id; nothing without `ref`
 anchor!(mesh, φ, ::Nothing, cellID=1) = nothing
-anchor!(mesh, φ, ref, cellID=1) = (v = φ.values; v .+= convert(eltype(v), ref) - cell_value(mesh, v, cellID); nothing)
+anchor!(mesh, φ, ref, cellID=1) = (v = φ.values; v .+= convert(eltype(v), ref) - cell_value(mesh, v, cellID); Fields.wrote!(φ); nothing)
 cell_value(mesh, v, cellID) = sum(view(v, cellID:cellID))
 
 function residual(eqn, component)

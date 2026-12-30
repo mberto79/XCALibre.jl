@@ -56,6 +56,44 @@ TB.name === :cpu && @testset "the explicit corrections converge on cells sheared
     @test change(15) < 0.7first_change
 end
 
+# the rate may stand on either side of an equation
+struct Growth{S,I} <: AbstractModel
+    sign::S
+    integrator::I
+end
+fields(::Growth) = (phi=FieldSpec(ScalarField),)
+@maths function update!((; phi, sign, integrator)::Growth)
+    eqn = sign > 0 ? (Time(phi) - Laplacian(0.5, phi) == 1.0*2.0) : (-Time(phi) + Laplacian(0.5, phi) == -(1.0*2.0))
+    isnothing(integrator) ? solve!(eqn) : advance!(eqn; integrator)
+end
+TB.name === :cpu && @testset "-∂φ/∂t + ... == -S is ∂φ/∂t - ... == S, $(nameof(typeof(integrator)))" for integrator ∈ (nothing, SSPRK3())
+    of(sign) = values_of(run_model(Growth(sign, integrator), test_mesh_2d(4, 3); time=Transient(dt=1e-3, iterations=3), initial=(phi=1.0,),
+        boundaries=(phi=[Dirichlet(:left, 0.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), solvers=(phi=settings(Cg(); rtol=1e-12),)), :phi)
+    @test of(-1) ≈ of(1) rtol=1e-10
+    @test maximum(of(1)) ≈ 1.006 rtol=1e-6
+end
+
+# a value kept from a field whose condition alone changes
+struct Slope <: AbstractModel end
+fields(::Slope) = (phi=FieldSpec(ScalarField; solved=false), g=work_field(VectorField))
+@maths update!((; phi, g)::Slope) = g .= grad(phi)
+TB.name === :cpu && @testset "a condition that is a function of time is taken at the time" begin
+    sim = run_model(Slope(), test_mesh_2d(2, 1; lengths=(1.0, 1.0)); time=Transient(dt=1.0, iterations=3), initial=(phi=0.0,), solvers=(;), schemes=(phi=Schemes(),),
+        boundaries=(phi=[DirichletFunction(:left, (x, t, i) -> t), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],))
+    @test first(values_of(sim, :g))[1] ≈ -3.0/0.5
+end
+
+TB.name === :cpu && @testset "what comes back through an Outlet has the value of the cell: a uniform φ stays uniform" begin
+    mesh = test_mesh_2d(4, 2)
+    φ, U, F = ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh)
+    φ .= 300.0
+    F .= (-1.0) .* getindex.(mesh.faces.normal, 1) .* mesh.faces.area
+    bcs = bind_patches((; φ=[Dirichlet(:left, 300.0), Outlet(:right), Zerogradient(:bottom), Zerogradient(:top)]), mesh).φ
+    e = Equation(Divergence(F, φ) - Laplacian(0.1, φ) == Source(0.0); name=:φ, mesh, bcs, schemes=Schemes(divergence=Upwind()), relaxation=nothing, solver=settings(Bicgstab(); rtol=1e-10))
+    solve!(e)
+    @test φ.values ≈ fill(300.0, length(φ))
+end
+
 # NEW SECTION: functions of the unknown
 
 # ∇⋅((1 + φ²)∇φ) = 0
@@ -252,7 +290,8 @@ yy_source(region) = (S = TensorField(region); S.yy.values .= 2; S)
     A, B = [1.0 2 3; 2 4 5; 3 5 6], [0.0 1 0; 1 0 0; 0 0 1]
     mesh = test_mesh_2d(4, 2)
     sim = run_model(Tensors(), mesh; time=Steady(iterations=1), solvers=(tau=SolverSetup(solver=Cg(), rtol=1e-12),),
-        boundaries=(tau=[Dirichlet(:left, SMatrix{3,3}(A)), Dirichlet(:right, SMatrix{3,3}(B)), Zerogradient(:bottom), Zerogradient(:top)],))
+        boundaries=(tau=[Dirichlet(:left, SMatrix{3,3}(A)), Dirichlet(:right, SMatrix{3,3}(B)), NeumannFunction(:bottom, (x, t, i) -> zero(SMatrix{3,3,Float64})),
+            NeumannFunction(:top, (x, t, i) -> 0.0)],))
     exact(x) = A + x[1]*(B - A) + x[1]*(1 - x[1])*Diagonal([0, 1, 0])
     @test all(((τ, x),) -> isapprox(τ, exact(x); atol=1.01/64), zip(values_of(sim, :tau), centres(mesh)))
 end

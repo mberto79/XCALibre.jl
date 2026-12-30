@@ -323,7 +323,21 @@ function ScalarEquation(s::Sparsity, (R, Fx))
     ScalarEquation(A, _build_opA(A), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
 end
 
-struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP, ST, TP} <: AbstractEquation
+# the values of the parts of a vector in their own arrays, as one vector per cell
+struct Columns{N,T,V<:AbstractVector{T}} <: AbstractVector{SVector{N,T}}
+    arrays::NTuple{N,V}
+end
+Adapt.@adapt_structure Columns
+# the first N parts of a vector field
+Columns(φ, ::Val{N}) where N = Columns(ntuple(k -> Fields.arrays(φ)[k], Val(N)))
+Base.size(c::Columns) = size(first(c.arrays))
+Base.@propagate_inbounds Base.getindex(c::Columns{N}, i::Int) where N = SVector(ntuple(k -> c.arrays[k][i], Val(N)))
+Base.@propagate_inbounds Base.setindex!(c::Columns{N}, v, i::Int) where N = (ntuple(k -> (c.arrays[k][i] = v[k]; nothing), Val(N)); v)
+KernelAbstractions.get_backend(c::Columns) = KernelAbstractions.get_backend(first(c.arrays))
+Fields.arrays(c::Columns) = c.arrays
+
+# one matrix for the three components: no condition, relaxation or connection tells them apart
+struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP, TP} <: AbstractEquation
     A::ASA
     opA::OP
     bx::VTf
@@ -333,22 +347,21 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
     Fx::VTf
     diag_nz::VTi
     face_nz::VTi
-    assembled::ST # the assembled entries a component changes, put back before each further component
     turned::TP    # `TurnedPairs` on a mesh with a connection that turns, else nothing
 end
 Adapt.@adapt_structure VectorEquation
 
 # per boundary face on a connection that turns: the coefficient a_N of the vector across, and of a_N φ_N what the matrix does
-# not hold, on the right-hand side of each component while it is solved
-struct TurnedPairs{V}
+# not hold, on the right-hand side while it is solved
+struct TurnedPairs{V,R}
     coefficient::V
-    rest::NTuple{3,V}
+    rest::R
 end
 Adapt.@adapt_structure TurnedPairs
-function TurnedPairs(mesh, like)
+function turned_pairs(mesh, like)
     turns(mesh) || return nothing
     face_values() = zeros_like(like, length(mesh.boundary_cellsID))
-    TurnedPairs(face_values(), ntuple(_ -> face_values(), 3))
+    TurnedPairs(face_values(), Columns(ntuple(_ -> face_values(), 3)))
 end
 turned_pairs(::AbstractEquation) = nothing
 turned_pairs(e::VectorEquation) = e.turned
@@ -357,19 +370,7 @@ VectorEquation(mesh::AbstractMesh) = VectorEquation(Sparsity(mesh), residual_scr
 function VectorEquation(s::Sparsity, (R, Fx), mesh)
     A = s.A
     VectorEquation(A, _build_opA(A), _zeros(s), _zeros(s), _zeros(s), R, Fx, s.diag_nz, s.face_nz,
-        Stash(component_entries(s, mesh); like=_nzval(A)), TurnedPairs(mesh, _nzval(A)))
-end
-
-# nzval positions the boundary conditions and relaxation of a component may change: every diagonal and every
-# entry of a boundary-cell row (a connection adds to them), so a law left off a list cannot give a wrong matrix
-function component_entries(s::Sparsity, mesh)
-    rowptr = Array(_rowptr(s.A))
-    kept = falses(rowptr[end] - 1)
-    kept[Array(s.diag_nz)] .= true
-    for c ∈ Array(mesh.boundary_cellsID), k ∈ rowptr[c]:rowptr[c + 1] - 1
-        kept[k] = true
-    end
-    adapt(_get_backend(mesh), eltype(s.diag_nz).(findall(kept)))
+        turned_pairs(mesh, _nzval(A)))
 end
 
 # the pattern and residual scratch an equation was built on

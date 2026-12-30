@@ -236,6 +236,13 @@ function _numerics(@nospecialize(r))
     d
 end
 
+# whether each equation of `r` has the solver settings it was written with; the state of another solver is not its own
+function _same_solvers(@nospecialize(r), written)
+    settings(d, name) = get(d, "solvers.$name", get(d, "solvers.default", nothing))
+    now, then = _numerics(r), written["numerics"]
+    map(e -> !hasproperty(e, :name) || settings(now, e.name) == settings(then, e.name), Tuple(r.region.equations))
+end
+
 # a checkpoint of this run's rank count: this rank's part is of this rank's mesh
 function _check_mesh(region, layout, dir, written)
     here = _fingerprint(layout.host, global_numbers(mesh(region)))
@@ -380,11 +387,13 @@ end
 function _checkpoint_snapshot(read, @nospecialize(sim), dir, manifest; solvers=true)
     meta = joinpath(dir, "uniform", "xcalibre")
     append!(sim.state.notes, _check_manifest(sim, dir, manifest))
-    data = map(enumerate(_written_regions(sim, dir, manifest))) do (i, written)
+    regions = _written_regions(sim, dir, manifest)
+    data = map(enumerate(regions)) do (i, written)
         info = Dict(f["name"] => f for f ∈ written["fields"])
         Pair{Symbol,Tuple}[n => _read_field((name, x) -> read(i, name, x), String(n), info[String(n)], f) for (n, f) ∈ state_fields(sim.runs[i].region)]
     end
-    Snapshot(data, _state(sim, TOML.parsefile(joinpath(meta, "state.toml")), meta; solvers))
+    kept = [solvers .&& _same_solvers(r, w) for (r, w) ∈ zip(sim.runs, regions)]
+    Snapshot(data, _state(sim, TOML.parsefile(joinpath(meta, "state.toml")), meta; solvers, kept))
 end
 
 # NEW SECTION. Restart from OpenFOAM output: fields and loop position, no other state
@@ -463,8 +472,9 @@ function _read_field(read, name, info, f)
     Tuple(map((c, t) -> convert(Vector{eltype(t)}, c), read(name, info), target))
 end
 
-# run_state as written, in the types of this simulation's; schedules continue from the restored clock
-function _state(@nospecialize(sim), raw, meta; solvers=true)
+# run_state as written, in the types of this simulation's; schedules continue from the restored clock; `kept`, by region the
+# equations whose solver takes the state written
+function _state(@nospecialize(sim), raw, meta; solvers, kept)
     t = run_state(sim)
     here, there = keys(t.components), keys(get(raw, "components", (;)))
     issetequal(String.(here), there) || throw(ArgumentError("restart: the checkpoint holds the components $(join(there, ", ")), " *
@@ -477,9 +487,11 @@ function _state(@nospecialize(sim), raw, meta; solvers=true)
     monitors = map((s, r, m) -> (; due=_due_after(s.due, clock), state=_from(m.state, _entry(r, :state), meta),
         series=_from(m.series, _entry(r, :series), meta)), sim.monitors, Tuple(ms), t.monitors)
     # solver state and the values an interface received belong to a partition
-    written(s, d) = NamedTuple{keys(s)}(map(k -> k ∈ (:equations, :received, :fresh) && !solvers ? s[k] : _from(s[k], _entry(d, k), meta), keys(s)))
-    named(k) = NamedTuple{keys(t[k])}(map(n -> written(t[k][n], _entry(_entry(raw, k), n)), keys(t[k])))
-    (; status=_from(t.status, _entry(raw, :status), meta), clock, due, monitors, regions=named(:regions),
+    written(s, d) = NamedTuple{keys(s)}(map(k -> k ∈ (:received, :fresh) && !solvers ? s[k] : _from(s[k], _entry(d, k), meta), keys(s)))
+    named(k, ts=t[k]) = NamedTuple{keys(ts)}(map(n -> written(ts[n], _entry(_entry(raw, k), n)), keys(ts)))
+    regions = NamedTuple{keys(t.regions)}(map((s, k) -> (; s..., equations=map((e, keep) -> keep ? e : AsNew(e), s.equations, k)),
+        values(t.regions), Tuple(kept)))
+    (; status=_from(t.status, _entry(raw, :status), meta), clock, due, monitors, regions=named(:regions, regions),
         interfaces=named(:interfaces), components=named(:components), files=_from(t.files, _entry(raw, :files), meta))
 end
 
@@ -510,6 +522,11 @@ _toml(x, b) = throw(ArgumentError("checkpoint_state holds a $(typeof(x)), which 
 _entry(d::AbstractDict, k::Symbol) = haskey(d, String(k)) ? d[String(k)] :
     throw(ArgumentError("restart: the checkpoint state has no entry $k"))
 
+# an entry of this simulation that keeps its value, whatever was written
+struct AsNew{T}
+    value::T
+end
+_from(t::AsNew, d, meta) = t.value
 # `t`, the value of this simulation, gives the type of each entry
 _from(@nospecialize(t::NamedTuple), d, meta) = NamedTuple{keys(t)}(map(k -> _from(t[k], _entry(d, k), meta), keys(t)))
 function _from(@nospecialize(t::Tuple), d, meta)

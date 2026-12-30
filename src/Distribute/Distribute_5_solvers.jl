@@ -2,7 +2,7 @@ export DistributedEqn
 
 # serial ModelEquation on the rank-local mesh plus its distributed solver, mesh and Partition; the
 # reference cell's local id is cached at construction, 0 when another rank owns it
-struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:DistributedMesh,P<:Partition,T,D}
+struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:DistributedMesh,P<:Partition,T}
     eqn::E
     solver::S
     mesh::M
@@ -10,13 +10,10 @@ struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:Distribut
     ref_cell::Int
     ref_lid::Int
     red::Vector{T}            # local (num, den) of the initial and final residual per component, all-reduced in one call
-    diagonals::D              # a vector's owned diagonal per component (Stash), for its final residual after the last solve
 end
 function DistributedEqn(eqn, solver, dmesh::DistributedMesh)
-    p, nzval, n = getfield(dmesh, :partition), _nzval(_A(eqn)), _n_components(eqn, dmesh)
-    at = eqn.equation.diag_nz[1:p.n_owned]
-    diagonals = n == 1 ? nothing : ntuple(_ -> Stash(at; like=nzval), n)
-    DistributedEqn(eqn, solver, dmesh, p, 1, _ref_local(dmesh, 1), zeros(eltype(nzval), 4n), diagonals)
+    n = _n_components(eqn, dmesh)
+    DistributedEqn(eqn, solver, dmesh, getfield(dmesh, :partition), 1, _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 4n))
 end
 
 _n_components(::ModelEquation{<:VectorModel}, dmesh) = n_components(dmesh) # solved components
@@ -39,44 +36,31 @@ function Solve.wrap_eqn(eqn, dmesh::DistributedMesh, setup;
     DistributedEqn(eqn, solver, dmesh)
 end
 
-# bound-equation seams: PETSc preconditions and keeps its workspace; each solve returns its local residual
-# sums, reduced after the last component with one all-reduce
+# bound-equation seams: PETSc preconditions and keeps its workspace
 Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown, region) = eqn
 
-Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(deqn, φ, dir)
-Equations._finish_components(deqn::DistributedEqn, e, results) =
-    _finish!(deqn, e.unknown, ntuple(k -> (XDir(), YDir(), ZDir())[k], length(results)), results)
+Solve.solve_system!(mesh, deqn::DistributedEqn, setup, φ, component; kw...) =
+    only(_solve_reduced!(deqn, φ, get_values(φ, nothing), _b(deqn.eqn, component), (_solve_owned!(deqn, φ, component; kw...) for _ ∈ 1:1)))
+# the components of a vector share the matrix and its preconditioner
+Solve._solve_components!(::Nothing, ::typeof(solve_system!), mesh, deqn::DistributedEqn, setup, U, ::Val{N}; fresh) where N =
+    _solve_reduced!(deqn, U, Columns(U, Val(N)), Columns(_b(deqn.eqn), Val(N)),
+        (_solve_owned!(deqn, parts(U)[k], (XDir(), YDir(), ZDir())[k]; fresh=fresh && k == 1) for k ∈ 1:N))
 
-Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component; kw...) =
-    only(_finish!(deqn, result, (component,), (_solve_local!(deqn, result, component; kw...),)))
-
-_slot(::Nothing) = 1
-_slot(dir) = dir.value
-
-# the initial residual on x₀, whose ghosts are current; the components differ in their diagonal only, kept for later
-function _solve_local!(deqn, φ, component; kw...)
-    r0 = _local_residual!(deqn, component)
-    iterations, converged = _solve_owned!(deqn, φ, component; kw...)
-    _keep_diagonal!(deqn, _slot(component))
-    r0, iterations, converged
-end
-
-# one exchange, each final residual with its component's diagonal, one all-reduce; the last diagonal stays
-function _finish!(deqn, φ, components, results)
+# `solves` of the values `x` of φ, one by one: residuals before, on ghosts that are current, and after, one exchange and one all-reduce
+function _solve_reduced!(deqn, φ, x, b, solves)
+    before = _local_residual(deqn, x, b)
+    results = Tuple(collect(solves))
     exchange!(deqn.mesh, φ)
-    red = deqn.red # scratch of this call
-    for (k, c) ∈ enumerate(components)
-        _restore_diagonal!(deqn, _slot(c))
-        (red[4k - 3], red[4k - 2]), (red[4k - 1], red[4k]) = results[k][1], _local_residual!(deqn, c)
+    after = _local_residual(deqn, x, b)
+    red = deqn.red
+    for k ∈ eachindex(results)
+        red[4k - 3:4k] .= (before[1][k], before[2][k], after[1][k], after[2][k])
     end
     _allreduce!(deqn)
-    ntuple(k -> (Solve._scaled_residual(red[4k - 3], red[4k - 2]), Solve._scaled_residual(red[4k - 1], red[4k]),
-        results[k][2], results[k][3]), length(results))
+    map(eachindex(results), results) do k, (iterations, converged)
+        Solve._scaled_residual(red[4k - 3], red[4k - 2]), Solve._scaled_residual(red[4k - 1], red[4k]), iterations, converged
+    end
 end
-
-# one component's matrix is the others' but for the diagonal
-_keep_diagonal!(deqn, k) = isnothing(deqn.diagonals) || stash!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
-_restore_diagonal!(deqn, k) = isnothing(deqn.diagonals) || unstash!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
 
 function Solve.solve_from_zero!(mesh, deqn::DistributedEqn, setup, φ, component; fresh=true)
     fill!(φ.values, 0)
@@ -113,22 +97,19 @@ const ALLREDUCE_COUNT = Ref(0)
 function Solve.residual(deqn::DistributedEqn, component)
     red = deqn.red
     fill!(red, zero(eltype(red)))
-    red[1], red[2] = _local_residual!(deqn, component)
+    red[1], red[2] = map(only, _local_residual(deqn, get_values(get_phi(deqn.eqn), component), _b(deqn.eqn, component)))
     _allreduce!(deqn)
     Solve._scaled_residual(red[1], red[2])
 end
 
-function _local_residual!(deqn::DistributedEqn, component)
-    eqn = deqn.eqn
-    (; A, R, Fx, diag_nz) = eqn.equation
-    b = _b(eqn, component)
-    values = get_values(get_phi(eqn), component)
-    n = deqn.partition.n_owned
-    launch!(Solve._scaled_residual!, n, R, Fx, _rowptr(A), _colval(A), _nzval(A), diag_nz, values, b)
-    _local_sums(deqn, R, Fx)
+# (Σ|b - Ax|, Σ|Dx|) over the owned rows, of a number or a vector per cell
+function _local_residual(deqn::DistributedEqn, x, b)
+    (; A, diag_nz) = deqn.eqn.equation
+    rows, nzval = Solve.Rows(_nzval(A), _colval(A), _rowptr(A), nothing), _nzval(A)
+    foreach_sum(zero(SVector{2,eltype(x)}), view(deqn.eqn.equation.R, 1:deqn.partition.n_owned)) do i
+        @inbounds SVector(abs.(b[i] - Solve.row(rows, x, i)), abs.(nzval[diag_nz[i]]*x[i]))
+    end
 end
-
-_local_sums(deqn, R, Fx) = (n = deqn.partition.n_owned; sum2(abs, identity, view(R, 1:n), view(Fx, 1:n)))
 
 _allreduce!(deqn) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce!(deqn.red, +, _comm(deqn)); nothing)
 

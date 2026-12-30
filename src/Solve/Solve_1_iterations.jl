@@ -181,7 +181,7 @@ function advance_rows!(solver::Bicgstab, w, A, x, P, r², target, active, itmax)
             @inbounds begin
                 x[i] = x[i] .+ _along.(α, y[i]) .+ _along.(ω, z[i])
                 rᵢ = r[i] .- _along.(ω, t[i])
-                p[i] = rᵢ .+ β.*(p[i] .- ω.*v[i])
+                p[i] = rᵢ .+ _along.(β, p[i] .- _along.(ω, v[i]))
                 r[i] = rᵢ
                 abs2.(rᵢ)
             end

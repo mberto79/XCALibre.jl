@@ -324,7 +324,7 @@ function _for_matrix(a::A, solver, symmetric) where A<:AMG
     (; coarse, scale_correction, near_null, fuse) = a.native
     linear = !symmetric || solver isa Bicgstab
     native = NativeAMG(coarse, linear ? something(scale_correction, FOR_CONVECTION.scale_correction) : scale_correction,
-        symmetric ? near_null : something(near_null, FOR_CONVECTION.near_null), fuse)
+        symmetric || solver isa Cg ? near_null : something(near_null, FOR_CONVECTION.near_null), fuse)
     A(symmetric ? a.coarsening : _unsmoothed(a.coarsening), a.smoother, a.sweeps, a.coarsest, a.refresh, native)
 end
 _unsmoothed(c) = c
@@ -346,7 +346,11 @@ _coarse_direct_eltype(::Type{Float32}) = Float64
 _coarse_direct_eltype(::Type{T}) where {T} = T
 
 # an iterative coarse solve depends on the rhs, which breaks the fixed preconditioner Krylov needs
-_check_amg_solver(a::AMG, solver) = _check_amg_solver(a.native.coarse, solver)
+function _check_amg_solver(a::AMG, solver)
+    solver isa Cg && something(a.native.near_null, 0) > 0 && throw(ArgumentError("NativeAMG(near_null=...) shapes the coarse levels of a " *
+        "matrix that is not symmetric: use solver=Bicgstab() or Richardson()"))
+    _check_amg_solver(a.native.coarse, solver)
+end
 _check_amg_solver(::Iterative, ::Union{Cg,Bicgstab}) = throw(ArgumentError(
     "NativeAMG(coarse=Iterative(...)) needs solver=Richardson(): an iterative coarse solve depends on the " *
     "right-hand side, which a Krylov preconditioner must not"))

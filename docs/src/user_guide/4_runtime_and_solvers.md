@@ -144,6 +144,7 @@ What differs from the native AMG:
 - GAMG builds its aggregates with its own (MIS) algorithm, not pairwise, so `Pairwise(merges)` is not used and hierarchies and iteration counts are close, not identical.
 - `Jacobi()` damps each level by `weight/λmax` natively; PETSc uses one scale, `weight/2`, exact for `λmax ≈ 2`.
 - Between refreshes PETSc applies the whole stored preconditioner, while the native AMG updates its finest level every solve.
+- GAMG takes no account of strong compression (`near_null`). It solves the pressure of a transient `Compressible` flow; for a steady transonic one, where it may not converge, use `Bicgstab()` with `Jacobi()`.
 - `NativeAMG` settings are not used; when they differ from the defaults one info message lists them.
 
 Settings GAMG cannot express stop the run: `RugeStuben()` (use `BoomerAMG()`), `Sweeps(grow > 0)`, `Chebyshev()` with more than one sweep, `SOR`/`SSOR` with `ω ≠ 1`, and `SmoothedAggregation(weight, near_nullspace)` with a weight other than 0 and 4/3.

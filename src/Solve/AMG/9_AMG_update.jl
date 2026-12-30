@@ -46,13 +46,15 @@ function update!(workspace::AMGWorkspace, A, solver::AMG, mesh=nothing; renew=tr
     hierarchy.backend = get_backend(_nzval(A))
     return _amg_update!(hierarchy, workspace, _shaped!(workspace, A, something(solver.native.near_null, 0)), solver, mesh; renew)
 end
+_renews_coarse(workspace, solver, renew) = renew && (workspace.refresh_count + 1) % solver.refresh == 0
 
-# A⋅diag(w), its columns scaled by the solution w > 0 of Aw = 0 after some damped sweeps from 1
+# A⋅diag(w), its columns scaled by the solution w > 0 of Aw = 0 after some damped sweeps from 1. A correction takes the shape of the present w also from
+# coarse levels made with an earlier one, which converges better than an old w. The residual is work space here: a solve makes it after the update
 function _shaped!(workspace, A, sweeps)
-    rowptr, colval, a = _rowptr(A), _colval(A), _nzval(A)
-    n = iszero(sweeps) ? 0 : _m(A)
-    length(workspace.near_null) == n || (workspace.near_null = similar(workspace.residual, n); workspace.shaped = similar(workspace.residual, iszero(n) ? 0 : length(a)))
-    iszero(n) && return A
+    iszero(sweeps) && return A
+    n, a, colval = _m(A), _nzval(A), _colval(A)
+    length(workspace.near_null) == n || (workspace.near_null = similar(workspace.residual))
+    length(workspace.shaped) == length(a) || (workspace.shaped = similar(workspace.residual, length(a)))
     (; near_null, shaped) = workspace
     w, next = near_null, workspace.residual
     fill!(w, one(eltype(w)))
@@ -62,7 +64,7 @@ function _shaped!(workspace, A, sweeps)
     end
     w === near_null || copyto!(near_null, w)
     foreach_cell(k -> @inbounds(shaped[k] = a[k]*near_null[colval[k]]), shaped)
-    AMGMatrixCSR(rowptr, colval, shaped, _m(A), _n(A))
+    AMGMatrixCSR(_rowptr(A), colval, shaped, n, _n(A))
 end
 # w - ω D⁻¹Aw, positive whatever the signs beside the diagonal
 function _sweep_positive!(next, A, w)
@@ -74,7 +76,10 @@ function _sweep_positive!(next, A, w)
             aw += a[k]*w[colval[k]]
             d += ifelse(colval[k] == i, a[k], zero(ω))
         end
-        @inbounds next[i] = max(w[i] - ω*aw/d, (1 - ω)*w[i])
+        @inbounds begin
+            t = w[i] - ω*aw/d
+            next[i] = max(ifelse(isfinite(t), t, w[i]), (1 - ω)*w[i])
+        end
     end
 end
 
@@ -103,9 +108,7 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
         return workspace
     end
 
-    numeric_updates = workspace.refresh_count
-    refresh_coarse = renew && (numeric_updates + 1) % solver.refresh == 0
-    if !refresh_coarse
+    if !_renews_coarse(workspace, solver, renew)
         if hierarchy.backend isa CPU
             _sync_finest_matrix!(hierarchy, A)
             refresh_finest_level!(hierarchy, solver)
@@ -213,9 +216,8 @@ function _amg_update!(hierarchy::MatrixFreeHierarchy, workspace::AMGWorkspace, A
     if isempty(hierarchy.levels) || hierarchy.nrows != _m(A) || hierarchy.nnz != length(_nzval(A))
         return _build_matrix_free_workspace!(workspace, A, solver, mesh)
     end
-    refresh_coarse = renew && (workspace.refresh_count + 1) % solver.refresh == 0
     refresh_matrix_free_hierarchy!(hierarchy, hierarchy.refresh_plan[], A;
-                                   omega_nominal=_matrix_free_omega(solver.smoother), coarse=refresh_coarse)
+                                   omega_nominal=_matrix_free_omega(solver.smoother), coarse=_renews_coarse(workspace, solver, renew))
     workspace.refresh_count += renew
     return workspace
 end

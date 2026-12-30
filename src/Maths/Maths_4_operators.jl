@@ -243,6 +243,7 @@ struct GivenValue{B,F,C} <: AbstractScalarField
     n::Int # of boundary faces
 end
 Adapt.@adapt_structure GivenValue
+_visit(v, g::GivenValue) = (v.timed[] = true; _visit_fields(v, g)) # a condition may give a value for a time only
 Base.length(g::GivenValue) = length(g.faces)
 Fields.value_type(g::GivenValue) = value_type(g.faces.area)
 Calculate._on_faces(::GivenValue) = true

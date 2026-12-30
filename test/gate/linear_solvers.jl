@@ -430,6 +430,7 @@ if TB.name === :cpu
         @test_throws r"MixedF16 supports the Jacobi" mksetup(Cg(), DILU(), MixedF16())
         @test_throws r"MixedF16 does not apply to AMG" mksetup(Cg(), AMG(), MixedF16())
         @test_throws r"needs solver=Richardson" mksetup(Cg(), AMG(native=NativeAMG(coarse=Iterative())))
+        @test_throws r"use solver=Bicgstab" mksetup(Cg(), AMG(native=NativeAMG(near_null=5)))
         @test_throws r"needs solver=Richardson" _workspace(AMG(native=NativeAMG(coarse=Iterative())), zeros(4))
         for s ∈ (mksetup(Gmres(), AMG()), mksetup(Cg(), BoomerAMG()), mksetup(Richardson(), Jacobi()))
             @test_throws ArgumentError SV._check_serial(s) # runs distributed only

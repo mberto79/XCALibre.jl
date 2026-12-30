@@ -26,6 +26,8 @@ default_schemes(::VOFPISO) = (alpha=Schemes(divergence=Bounded(TVD(VanLeer()))),
 @maths courant_criteria((; alpha, phif, max_interface_courant)::VOFPISO) = (ConvectiveCo(),
     FluxCo(:interface, abs(phif); weight=near_interface.(alpha), target=max_interface_courant))
 
+@maths start!((; self)::VOFPISO) = start_phases!(self)
+
 @maths function iterate!((; U, p_rgh, alpha, phif, mdotf, rho, nu, nut, gravity, centre, sigma, cAlpha, normal, area, delta, self)::VOFPISO)
     # α moves with the flow, and at min(cα|u⋅n|, max|u⋅n|) along the unit normal n̂ of the interface, which meets a boundary at right angles
     n̂ = interface_normal.(mean(grad(alpha); boundary=zero(gravity)), delta)

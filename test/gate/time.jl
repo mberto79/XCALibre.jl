@@ -5,7 +5,7 @@ include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, FluxCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
     target_courant, update_time_step!, time_step, cell_time_step, courant_numbers, update_dt!, set_time_step!, terms_dt
-import XCALibre.Solvers: faster_phase
+import XCALibre.Solvers: phase_rate
 import XCALibre.TimeIntegration: AbstractTimeStepping, first_step, marching
 
 cn_tight(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), rtol=1e-12, atol=1e-15)
@@ -106,8 +106,8 @@ end
     phif.values .= 2 .* abs.(getindex.(normal, 1)) .* area
     hf.values .= 1
     alpha.values .= 0.5
-    # the faster phase: the mixture at 1.6 and the grains, half of it, at 0.8 past the fluid
-    phase(D) = FluxCo(:phase, @field faster_phase(0.8*phif, 0.4*phif, 0.5*hf, D*$(TS_MESH.face_gDiff)))
+    # the mixture at 1.6 and the grains, half of it, at 0.4 past the fluid
+    phase(D) = FluxCo(:phase, @field phase_rate(0.8*phif, -0.2*phif, 0.5*hf, 0.5*hf, D*$(TS_MESH.face_gDiff)))
     c = name === :film ? FluxCo(:film, @field abs(phif)/max(abs(hf), 1e-6)) :
         name === :interface ? FluxCo(:interface, phif; weight=@field(2*alpha), target=0.5) : phase(0.0)
     rate = similar(alpha.values)

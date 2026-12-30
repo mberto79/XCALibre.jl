@@ -55,11 +55,11 @@ end
 function bound_setup(s::SolverSetup, T; symmetric::Bool, elliptic::Bool)
     solver = something(s.solver, symmetric ? Cg() : Bicgstab())
     preconditioner = something(s.preconditioner, elliptic && _takes_amg(solver, s.precision) ? AMG() : Jacobi())
-    s = SolverSetup(; solver, preconditioner=_for_solver(preconditioner, solver), s.smoother, s.relax, s.itmax, s.atol, s.rtol, s.precision)
+    s = SolverSetup(; solver, preconditioner=_for_matrix(preconditioner, solver, symmetric), s.smoother, s.relax, s.itmax, s.atol, s.rtol, s.precision)
     SolverSetup(s.solver, s.smoother, s.preconditioner, T(s.relax), s.itmax, T(something(s.atol, eps(T)^0.9)), T(s.rtol), s.precision)
 end
 bound_setup(::Nothing, T; kw...) = nothing
-_for_solver(preconditioner, solver) = preconditioner
+_for_matrix(preconditioner, solver, symmetric) = preconditioner
 
 # equation workspace honouring the setup's precision; checks the serial path (see PRECONDITIONER_PATHS)
 _workspace(setup::SolverSetup, eqn, dir...) =

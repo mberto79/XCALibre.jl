@@ -421,7 +421,7 @@ function build_prolongation(A, coarsening::SmoothedAggregation, candidate=nothin
     agg, nagg = _standard_aggregates(strong)
     nagg < 1 && return agg, nothing, candidate_vec
     P0, coarse_candidate = _tentative_prolongation(agg, candidate_vec)
-    P = _smooth_prolongation(A, P0, strong, coarsening.weight)
+    P = _smooth_prolongation(A, P0, strong, smoothing_weight(coarsening))
     return agg, P, coarse_candidate
 end
 

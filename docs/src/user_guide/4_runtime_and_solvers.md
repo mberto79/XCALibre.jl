@@ -87,7 +87,7 @@ SolverSetup(
 
 - `coarsening`: how cells are grouped into coarse levels.
   - `Pairwise(merges=2)` (default): each cell is paired with the neighbour it is most strongly coupled to, `merges` times per level, so each level has about a quarter of the rows of the one above. Couplings across faces facing y and z count 1% and 2% more, so equal couplings, as between uniform cells, pair in one fixed direction however the cells are numbered, building compact box-shaped aggregates. Transfers between levels are piecewise constant and kept as lists of each aggregate's cells, never as sparse matrices, with each level's cells renumbered so an aggregate's cells are contiguous. Cheap to build, light on memory and robust for non-symmetric matrices.
-  - `SmoothedAggregation(; threshold=0.0)`: larger aggregates with a smoothed interpolation; fewer iterations on hard symmetric problems at a higher setup and memory cost.
+  - `SmoothedAggregation(; threshold=0.0)`: larger aggregates with a smoothed interpolation; fewer iterations on hard symmetric problems at a higher setup and memory cost. The interpolation is not smoothed for a non-symmetric matrix, unless `weight` is given.
   - `RugeStuben(; threshold=0.25)`: classical AMG, serial meshes only (on a distributed mesh use `BoomerAMG()`).
 - `smoother`: `Jacobi()` (default), `Chebyshev(; degree=3)`, and on the CPU `GaussSeidel()`, `SymGaussSeidel()`, `SOR(ω)`, `SSOR(ω)`. `Jacobi(weight=4/3)` relaxes each level by `weight/λmax`, with λmax the largest eigenvalue of D⁻¹A there; `SOR` and `SSOR` take the relaxation factor `ω` directly.
 - `sweeps`: smoother sweeps before and after the coarse correction on each level. `sweeps = 2` means two before and two after, `sweeps = (0, 2)` none before and two after, and `Sweeps(pre, post; grow, max)` adds `grow` sweeps per level down to at most `max`; more sweeps on coarse levels, where they are cheap, strengthen the cycle at little cost. Defaults to 2 for `Jacobi()` and 1 otherwise.
@@ -106,21 +106,22 @@ SolverSetup(
 )
 ```
 
-`Cg()` rejects a non-symmetric matrix. A typical non-symmetric case is the pressure equation in compressible flow, where the implicit pressure convection is upwinded; `examples/2D_cylinder_transonic_RANS_AMG_BICGStab.jl` solves it with `Bicgstab()` and AMG. If `Bicgstab()` breaks down (the shadow residual going orthogonal, or the stabilising step collapsing) the half-step iterate is kept and the solve restarts with a fresh shadow residual, at most twice. `Cg()` switches to its flexible form when the V-cycle is not symmetric (`scale_correction`, unequal `pre` and `post`, or a forward-only smoother), which tolerates the non-symmetric preconditioner; a symmetric V-cycle remains the better partner for `Cg()`.
+`Cg()` rejects a non-symmetric matrix. A typical non-symmetric case is the pressure equation in compressible flow, where the implicit pressure convection is upwinded; `examples/2D_cylinder_transonic_RANS_AMG_BICGStab.jl` solves it with `Bicgstab()` and AMG. For an equation with convection the coarse levels are formed so that they stay accurate where the flow is compressed, as at a shock (`near_null` below); nothing has to be set. If `Bicgstab()` breaks down (the shadow residual going orthogonal, or the stabilising step collapsing) the half-step iterate is kept and the solve restarts with a fresh shadow residual, at most twice. `Cg()` switches to its flexible form when the V-cycle is not symmetric (`scale_correction`, unequal `pre` and `post`, or a forward-only smoother), which tolerates the non-symmetric preconditioner; a symmetric V-cycle remains the better partner for `Cg()`.
 
 !!! note "Earlier spellings"
     Earlier keywords and types still work for now, each with a one-time deprecation warning naming the current spelling: `AMG(coarsening=..., pre_sweeps=..., coarse_refresh_interval=..., max_coarse_rows=..., coarse_solve=..., scale_correction=..., fuse_levels=...)`, `Geometric()`, `SmoothAggregation()`, `AMGJacobi()`, `AMGChebyshev()`, `AMGGaussSeidel()`, `AMGSOR()` and the `OnDevice*`/`OnHost` coarse solves. `SolverSetup(solver = AMG(mode = Cg()))` becomes `solver = Cg(), preconditioner = AMG(...)`, `AMGSolver()` is `Richardson()`, and `GAMG()` returns the `AMG()` of PETSc's GAMG defaults. `AMG(coarse_storage = Float32)` is now `precision = MixedF32()`.
 
 ### Native settings
 
-`NativeAMG(; coarse=Direct(), scale_correction=nothing, fuse=0)`:
+`NativeAMG(; coarse=Direct(), scale_correction=nothing, near_null=nothing, fuse=0)`:
 
 - `coarse`: the coarsest-level solve, visited on every V-cycle.
   - `Direct(; max_rows=512)` (default): exact solve. On a GPU the factor stays on the device while the coarsest level has at most `max_rows` rows, otherwise it is solved on the host; `max_rows = 0` always uses the host.
   - `Smoothed(smoother=Chebyshev(degree=10); sweeps=1)`: fixed sweeps of `Jacobi()` or `Chebyshev()` on the device, a fixed linear operator valid with `Cg()`. Suits a large `coarsest` on a GPU.
   - `Iterative(solver=Bicgstab(); rtol=1e-2, itmax=50)`: a Jacobi-preconditioned Krylov solve on the device. It depends on the right-hand side, so it needs `solver = Richardson()`.
   - On a CPU backend every choice is a `Direct()` solve.
-- `scale_correction`: scales each coarse correction by `(r·c)/(c·Ac)`, the factor that minimises the error in the energy norm. By default on with every solver but `Bicgstab()`, which converges more reliably without it.
+- `scale_correction`: scales each coarse correction by `(r·c)/(c·Ac)`, the factor that minimises the error in the energy norm. By default on for symmetric matrices with every solver but `Bicgstab()`, which converges more reliably without it.
+- `near_null`: the number of Jacobi sweeps that approximate the solution `w` of `Aw = 0`; the coarse levels are those of `A⋅diag(w)`, which interpolation by constants represents well even where the solution changes strongly from cell to cell. By default 5 for an equation with convection and 0 for a symmetric matrix, where `w` is constant.
 - `fuse`: with `Pairwise()`, the number of coarse levels below the finest that are not stored but applied through the finer matrix. Saves memory at the cost of extra matrix products per V-cycle; worthwhile when the hierarchy does not fit on a GPU. Needs `Jacobi()` or `Chebyshev()`.
 
 ```julia
@@ -136,16 +137,17 @@ On a distributed mesh `AMG(...)` runs as PETSc's GAMG with its settings translat
 - `Jacobi(; weight)` → Richardson with Jacobi and scale `weight/2`; `Chebyshev(; degree, eig_ratio, lambda_scale)` → PETSc's Chebyshev with Jacobi, degree as `-mg_levels_ksp_max_it`, bounds as `-mg_levels_ksp_chebyshev_esteig`; `GaussSeidel()`, `SymGaussSeidel()` → PETSc's SOR within each rank.
 - `sweeps` → `-mg_levels_ksp_max_it`, with a separate up smoother (`-pc_mg_distinct_smoothup`) when `pre ≠ post`.
 - `coarsest` → `-pc_gamg_coarse_eq_limit`; `refresh = N` → the preconditioner is held for `N` solves and its coarse operators recomputed on the next, keeping the interpolation (`-pc_gamg_reuse_interpolation`).
-- With any outer iteration other than `Cg()` the aggregation graph is symmetrised (`-pc_gamg_graph_symmetrize`), so non-symmetric matrices are supported.
+- With any outer iteration other than `Cg()` the aggregation graph is symmetrised (`-pc_gamg_graph_symmetrize`), so non-symmetric matrices are supported; with convection in the equation the interpolation is not smoothed (`-pc_gamg_agg_nsmooths 0`).
 
 What differs from the native AMG:
 
 - GAMG builds its aggregates with its own (MIS) algorithm, not pairwise, so `Pairwise(merges)` is not used and hierarchies and iteration counts are close, not identical.
 - `Jacobi()` damps each level by `weight/λmax` natively; PETSc uses one scale, `weight/2`, exact for `λmax ≈ 2`.
 - Between refreshes PETSc applies the whole stored preconditioner, while the native AMG updates its finest level every solve.
+- GAMG takes no account of strong compression (`near_null`). It solves the pressure of a transient `Compressible` flow; for a steady transonic one, where it may not converge, use `Bicgstab()` with `Jacobi()`.
 - `NativeAMG` settings are not used; when they differ from the defaults one info message lists them.
 
-Settings GAMG cannot express stop the run: `RugeStuben()` (use `BoomerAMG()`), `Sweeps(grow > 0)`, `Chebyshev()` with more than one sweep, `SOR`/`SSOR` with `ω ≠ 1`, and `SmoothedAggregation(weight, near_nullspace)`.
+Settings GAMG cannot express stop the run: `RugeStuben()` (use `BoomerAMG()`), `Sweeps(grow > 0)`, `Chebyshev()` with more than one sweep, `SOR`/`SSOR` with `ω ≠ 1`, and `SmoothedAggregation(weight, near_nullspace)` with a weight other than 0 and 4/3.
 
 The rules for every preconditioner are listed in the preconditioners section of the numerical setup page.
 

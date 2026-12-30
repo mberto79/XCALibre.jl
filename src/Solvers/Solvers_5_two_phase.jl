@@ -32,7 +32,7 @@ end
 @maths function piso_step!((; p, p_rgh, rho, alpha, gravity, centre, material, inner_loops, self)::TwoPhasePISO, U_eqn, F)
     g = once(checked_gravity, mesh(self.region), gravity)
     ρ₁, ρ₂ = phase_densities(material)
-    b = stored(driving_force(F - (ρ₁ - ρ₂)*(g ⋅ centre)*normal_gradient(alpha), p_rgh; head=rho*(g ⋅ centre)))
+    b = driving_force(F - (ρ₁ - ρ₂)*(g ⋅ centre)*normal_gradient(alpha), p_rgh; head=rho*(g ⋅ centre))
     solve!(U_eqn; force=-grad(p_rgh; less=b))
     for i ∈ 1:inner_loops
         correct_pressure!(self, U_eqn, b, p_rgh; memory=face_memory(self), final=last_pass(self) && i == inner_loops)

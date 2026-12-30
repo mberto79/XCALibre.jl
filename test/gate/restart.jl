@@ -25,6 +25,9 @@ const EXTRA = [
     "godunov_forces" => (cell(godunov, 0), K0, (Forces(:bottom; every=Iterations(2)),)),
     "film_front" => (cell(film, 0, (ridge=x -> x[1] > 0.02 ? -1.0 : 0.0,)), K0, nothing), # a front that wets dry cells
     "piso_amg" => (cell(incompressible, 0, (transient=true, p_preconditioner=AMG())), K0, nothing),
+    # a pressure with convection
+    "csimplec_amg" => (cell(compressible, 0, (flow=Compressible(), transient=false, algorithm=CSIMPLEC(),
+        p_solver=tight(Bicgstab(), 0.3; preconditioner=AMG(coarsest=8)))), K0, nothing),
     "piso_monitors" => (cell(incompressible, 0, (transient=true,)), K0, pp_2d),
     "simple_hex_monitors" => (cell(channel_3d, 0), K0, pp_3d),
 ]
@@ -36,7 +39,7 @@ const CPU_KIND_CELLS = ("simple_lke_variant",)
 # off the cpu the arrays of each kind of state go to the host and back: wall functions, old levels, energy, a phase change
 const DEVICE_KIND_CELLS = ("simplec_sst_wallfn", "piso_cn", "cpiso_he", "vof_melting")
 # restart-only variants compile solvers nothing else uses: the device runs those with state of their own
-const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "godunov_sst_trbdf2", "piso_amg", "piso_monitors")
+const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "godunov_sst_trbdf2", "piso_amg", "csimplec_amg", "piso_monitors")
 const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if name ∈ (TB.name === :cpu ? (KIND_CELLS..., CPU_KIND_CELLS...) : DEVICE_KIND_CELLS)];
     [r for r ∈ EXTRA if TB.name === :cpu || first(r) ∈ DEVICE_EXTRA]]
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # row names, for a partial run
@@ -125,10 +128,10 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l �
             @test same(r.s1.fields, r.s2.fields)
             @test same(Base.structdiff(r.s1.state, (; files=0)), Base.structdiff(r.s2.state, (; files=0))) # run 2 logs its header
             # a frozen PETSc GAMG preconditioner rebuilt in a new solver: up to 1e-8 of the field (solve tolerance)
-            @test is_distributed(TB) && name == "piso_amg" ?
+            @test is_distributed(TB) && endswith(name, "_amg") ?
                 all(k -> all(map((a, b) -> isapprox(a, b; rtol=1e-6, nans=true), r.F[k], F0[k])), keys(F0)) : isequal(r.F, F0)
             @test r.latest == K + 2
-            is_distributed(TB) && (D.MPI.Barrier(TB.comm); name == "piso_amg") && continue # rank 0 closed its files; residuals as the fields
+            is_distributed(TB) && (D.MPI.Barrier(TB.comm); endswith(name, "_amg")) && continue # rank 0 closed its files; residuals as the fields
             @test series_files(split) == series_files(straight)
             @test report_lines(split) == report_lines(straight)
         end

@@ -109,11 +109,6 @@ function _copy_amg!(hierarchy::AbstractAMGHierarchy, dest, src)
     return dest
 end
 
-function _residual!(hierarchy::AMGHierarchy, r, A::AMGMatrixCSR, x, b)
-    launch!(_amg_csr_residual!, _m(A), r, _rowptr(A), _colval(A), _nzval(A), x, b)
-    return r
-end
-
 function _level_jacobi_omega(smoother::Jacobi, level::AMGLevel)
     T = eltype(level.x)
     lambda_max = max(T(level.lambda_max), one(T))

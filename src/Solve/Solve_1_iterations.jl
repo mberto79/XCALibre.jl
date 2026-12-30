@@ -34,7 +34,7 @@ struct Iteration{S<:AbstractLinearSolver,E,V<:NamedTuple,M}
     mesh::M
     Iteration(solver::S, vectors::V, mesh::M) where {S,V,M} = new{S,eltype(vectors.r),V,M}(solver, vectors, mesh)
 end
-_mesh(w::Iteration) = w.mesh
+_mesh(x) = x.mesh
 own_rows(w::Iteration) = owned(_mesh(w), w.vectors.r)
 foreach_row(f::F, w) where F = foreach_cell(f, own_rows(w))
 sum_rows(f::F, z, w) where F = global_sum(foreach_sum(f, z, own_rows(w)), _mesh(w))
@@ -96,6 +96,8 @@ _size_sums(r::F, x, dinv, ::Type{E}, rows) where {F,E} =
 # a/b, zero where there is none, and for a component that has finished
 @inline _step(a, b, active) = (s = a/b; ifelse(active & isfinite(s), s, zero(a)))
 _usable(a) = isfinite(a) & !iszero(a)
+# the step a along d; none where a is zero, also of a direction that has overflowed
+@inline _along(a, d) = ifelse(iszero(a), zero(d), a*d)
 
 # z = P⁻¹r and r⋅z
 _solved(::Nothing, w) = DiagonalSolve(w.dinv, w.r)
@@ -126,11 +128,11 @@ function advance_rows!(::Cg, w, A, x, P, r², target, active, itmax)
         pq = sum_rows(zero(ρ), w) do i
             @inbounds (q[i] = row(A, p, i); p[i].*q[i])
         end
-        α, moves = _step.(ρ, pq, active), active
+        α = _step.(ρ, pq, active)
         r², rz = sum_rows(zero(SVector{2,typeof(ρ)}), w) do i
             @inbounds begin
-                x[i] = ifelse.(moves, x[i] .+ α.*p[i], x[i])
-                s, d⁻¹ = r[i] .- α.*q[i], dinv[i]
+                x[i] = x[i] .+ _along.(α, p[i])
+                s, d⁻¹ = r[i] .- _along.(α, q[i]), dinv[i]
                 r[i] = s
                 SVector(abs2.(d⁻¹.*s), s.*s.*d⁻¹)
             end
@@ -162,7 +164,7 @@ function advance_rows!(solver::Bicgstab, w, A, x, P, r², target, active, itmax)
             @inbounds (v[i] = scaled_row(A, y, i); c[i].*v[i])
         end
         α = _step.(ρ, cv, active)
-        foreach_row(i -> @inbounds(r[i] = r[i] .- α.*v[i]), w)
+        foreach_row(i -> @inbounds(r[i] = r[i] .- _along.(α, v[i])), w)
         z = _direction!(P, get(w.vectors, :z, r), r, w.vectors)
         exchange!(_mesh(w), z)
         tr, tt, ct, cr = sum_rows(zero(SVector{4,typeof(ρ)}), w) do i
@@ -172,14 +174,14 @@ function advance_rows!(solver::Bicgstab, w, A, x, P, r², target, active, itmax)
                 SVector(tᵢ.*rᵢ, tᵢ.*tᵢ, cᵢ.*tᵢ, cᵢ.*rᵢ)
             end
         end
-        ω, moves = _step.(tr, tt, active), active
+        ω = _step.(tr, tt, active)
         ρ⁺ = cr .- ω.*ct
         β = _step.(ρ⁺, ρ, active).*_step.(α, ω, active)
         r² = sum_rows(zero(ρ), w) do i
             @inbounds begin
-                x[i] = ifelse.(moves, x[i] .+ α.*y[i] .+ ω.*z[i], x[i])
-                rᵢ = r[i] .- ω.*t[i]
-                p[i] = rᵢ .+ β.*(p[i] .- ω.*v[i])
+                x[i] = x[i] .+ _along.(α, y[i]) .+ _along.(ω, z[i])
+                rᵢ = r[i] .- _along.(ω, t[i])
+                p[i] = rᵢ .+ _along.(β, p[i] .- _along.(ω, v[i]))
                 r[i] = rᵢ
                 abs2.(rᵢ)
             end

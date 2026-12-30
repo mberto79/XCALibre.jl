@@ -29,4 +29,4 @@
 * fixed: `Diverged` no longer stops a run whose residuals are zero.
 * fixed: `KOmegaLKE` treats cross diffusion as an explicit source, which keeps the ω matrix diagonal positive.
 * fixed: The convective Courant number of a mesh one cell thick between `Empty` patches uses the cell length in its plane.
-* changed: On distributed meshes `Cg()` and `Bicgstab()` with `Jacobi()` are the iterations of a serial run; PETSc solves with other preconditioners or where `petsc_options` are given.
+* changed: On distributed meshes `Cg()` and `Bicgstab()` with `Jacobi()` are the iterations of a serial run, on GPUs too. Other preconditioners, and given `petsc_options`, use PETSc.

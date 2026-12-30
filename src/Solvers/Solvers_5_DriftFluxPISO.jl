@@ -5,9 +5,9 @@ export DriftFluxPISO
 
 Transient flow of a mixture whose dispersed phase drifts through the continuous one (`DriftFlux`): the drift velocity
 from drag, buoyancy and the inertia of the grains, the volume fraction as a bounded explicit transport with the drift and the turbulent dispersion, then
-a PISO step for `U` and `p_rgh` with the stress of the drift. An `Adaptive` step follows the faster of the two phases. `ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref).
-The flux of `U` has no divergence, as that of the volume of the mixture; its momentum equation takes `U` for the velocity of the mass as well. The two differ by
-`α(1 - α)(ρ₁ - ρ₂)/ρ Ur`, small for a dilute phase or a slow drift.
+a PISO step for `U` and `p_rgh` with the stress of the drift. An `Adaptive` step follows the mixture and the drift together. `ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref).
+`U` is the velocity of the mass of the mixture, `(αρ₁U₁ + (1 - α)ρ₂U₂)/ρ`, which its momentum equation takes. The pressure makes the volume flux `phif` free of divergence, that of
+`αU₁ + (1 - α)U₂ = U - α(1 - α)(ρ₂ - ρ₁)/ρ Ur`, `Ur = U₂ - U₁` the drift with the dispersion. No drift crosses a boundary, where the two are the same.
 """
 @kwdef struct DriftFluxPISO{P,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
     pref::P = nothing
@@ -20,25 +20,35 @@ accepts(::Type{<:DriftFluxPISO}, flow) = flow isa DriftFlux
 default_algorithm(::DriftFlux, ::Transient) = DriftFluxPISO()
 
 default_schemes(::DriftFluxPISO) = (alpha=Schemes(divergence=Bounded(TVD(VanLeer()))), Ur=Schemes(divergence=TVD(VanLeer())))
-# the drift velocity, that of the dispersed phase relative to the continuous one, its flux, and ∂U/∂t of the pass before
+# the drift velocity, that of the dispersed phase relative to the continuous one, its flux, the flux of U, and ∂U/∂t of the pass before
 fields(::DriftFluxPISO) = (; _phase_fluxes()..., Ur=work_field(VectorField; units=SI.velocity, restart=true), drift_flux=work_field(FaceScalarField; units=SI.volume_flux),
-    dUdt=work_field(VectorField; units=SI.acceleration, restart=true))
+    U_flux=work_field(FaceScalarField; units=SI.volume_flux, restart=true), dUdt=work_field(VectorField; units=SI.acceleration, restart=true))
 
 @maths courant_criteria((; alpha, phif, drift_flux, nut, area, delta, Sc_t)::DriftFluxPISO) = (ConvectiveCo(),
-    FluxCo(:phase, faster_phase.(phif, drift_flux, upwind(alpha, drift_flux), nut/Sc_t*area/delta)))
+    FluxCo(:phase, phase_rate.(phif, drift_flux, 1 - upwind(alpha, drift_flux), upwind(alpha, -drift_flux), nut/Sc_t*area/delta)))
 
-@maths function iterate!((; U, alpha, phif, mdotf, rho, nu, nut, Ur, drift_flux, dUdt, Δt, flow, material, Sc_t, self)::DriftFluxPISO)
+velocity_flux(solver::Bound{<:DriftFluxPISO}) = solver.U_flux
+
+@maths function start!((; phif, U_flux, self)::DriftFluxPISO)
+    start_phases!(self)
+    U_flux .= phif # no drift yet
+end
+
+@maths function iterate!((; U, alpha, phif, mdotf, rho, nu, nut, Ur, drift_flux, U_flux, dUdt, Δt, flow, material, Sc_t, area, self)::DriftFluxPISO)
     Ur .= drift_velocity.(old(Ur), alpha, rho, dUdt + grad(U)*U, Δt, once(grains, material, flow), flow)
     U_r = convected(Ur, phif; boundary=zero(flow.gravity)) # no drift through a boundary
     drift_flux .= flux(U_r)
-    α_c = upwind(alpha, drift_flux) # as the grains carry it
+    # each phase carries its own fraction: the grains along the drift, the fluid they displace against it; nothing enters a full cell or leaves an empty one
+    slip = drift_flux*(1 - upwind(alpha, drift_flux))*upwind(alpha, -drift_flux)
     # not within local extrema: a uniform α keeps its drift flux
-    advance_fraction!(self, Time(alpha) + Divergence(phif, alpha) + FaceFlux(-drift_flux*α_c*(1 - α_c), alpha) - Laplacian(nut/Sc_t, alpha) == 0, FluxCorrected((0, 1)))
+    advance_fraction!(self, Time(alpha) + Divergence(phif, alpha) + FaceFlux(-slip, alpha) - Laplacian(nut/Sc_t, alpha) == 0, FluxCorrected((0, 1)))
 
     # ∇⋅(α(1 - α)ρ₁ρ₂/ρ Ur⊗Ur), the momentum the phases carry relative to the mixture
     ρ₁, ρ₂ = phase_densities(material)
-    U_eqn = Time(rho, U) + Divergence(mdotf, U) - ViscousStress(rho*(nu + nut), U) == -div(alpha*(1 - alpha)*ρ₁*ρ₂/rho*drift_flux*U_r)
-    piso_step!(self, U_eqn, false)
+    U_eqn = Time(rho, U) + Divergence(mdotf, U) - ViscousStress(rho*(nu + nut), U) == -div(ρ₁*ρ₂/mean(rho)*slip*U_r)
+    mass_drift = stored((ρ₂ - ρ₁)/mean(rho)*(slip + mean(nut/Sc_t; boundary=0)*normal_gradient(alpha)*area))
+    piso_step!(self, U_eqn, false; mass_drift)
+    U_flux .= phif + mass_drift
     dUdt .= ddt(U)
 end
 
@@ -72,5 +82,5 @@ end
     ifelse(Re < T(1000), Re, sqrt(Re_s/T(0.0183)))
 end
 
-# the flux of the faster phase, no slower than the waves of the volume fraction, and that of the dispersion, twice d = D A/δ; α of the continuous phase
-@inline faster_phase(ϕ, slip, α, d) = max(abs(ϕ + α*slip), abs(ϕ - (1 - α)*slip)) + 2*d
+# what a face adds to the rate at which an explicit step may empty a cell: the volume flux ϕ, the drift v of the fractions α₁ and α₂, and the dispersion, twice d = D A/δ
+@inline phase_rate(ϕ, v, α₂, α₁, d) = abs(ϕ) + abs(v)*(α₁ + α₂) + 2*d

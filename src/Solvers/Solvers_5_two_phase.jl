@@ -10,7 +10,7 @@ _phase_fluxes() = (alpha_flux=work_field(FaceScalarField; units=SI.volume_flux),
 
 phase_densities(material) = map(phase -> phase.rho, values(material.phases)) # alpha is the fraction of the first phase
 
-@maths function start!((; U, phif, alpha, alphaf, self)::TwoPhasePISO)
+@maths function start_phases!((; U, phif, alpha, alphaf, self)::TwoPhasePISO)
     once(refuse_moving_frame, self)
     alphaf .= mean(alpha)
     update_models!(self, AfterPhase()) # the mixture of the first α, before the models that read it
@@ -29,13 +29,13 @@ end
 end
 
 # U predicted with p_rgh, the weight and the force F along the normals, then `inner_loops` corrections
-@maths function piso_step!((; p, p_rgh, rho, alpha, gravity, centre, material, inner_loops, self)::TwoPhasePISO, U_eqn, F)
+@maths function piso_step!((; p, p_rgh, rho, alpha, gravity, centre, material, inner_loops, self)::TwoPhasePISO, U_eqn, F; mass_drift=false)
     g = once(checked_gravity, mesh(self.region), gravity)
     ρ₁, ρ₂ = phase_densities(material)
     b = driving_force(F - (ρ₁ - ρ₂)*(g ⋅ centre)*normal_gradient(alpha), p_rgh; head=rho*(g ⋅ centre))
     solve!(U_eqn; force=-grad(p_rgh; less=b))
     for i ∈ 1:inner_loops
-        correct_pressure!(self, U_eqn, b, p_rgh; memory=face_memory(self), final=last_pass(self) && i == inner_loops)
+        correct_pressure!(self, U_eqn, b, p_rgh; memory=face_memory(self), final=last_pass(self) && i == inner_loops, mass_drift)
     end
     p .= p_rgh + rho*(g ⋅ centre)
 end

@@ -172,8 +172,8 @@ if TB.name === :cpu
         @test maxdiff(U(1, 2), U1) < 0.5*maxdiff(U(2, 1), U1)
     end
 
-    # the drift flux takes α upwind by its own sign, not the mass flux's 
-    @testset "mixture drift flux upwinds alpha by the drift flux" begin
+    # the grains come with the drift flux and the fluid against it, whatever the sign of the mass flux
+    @testset "each phase of a mixture is upwind by its own direction in the drift" begin
         mesh = test_mesh_2d(4, 4; lengths=(0.1, 0.1))
         model, config, kw = multiphase(TB; iterations=1, mesh, mixture=true)
         sim = Simulation(model, config; kw...)
@@ -183,8 +183,7 @@ if TB.name === :cpu
         foreach(XCALibre.Fields.wrote!, (sim[:alpha], sim.algorithm.drift_flux))
         flux = XCALibre.Maths.refresh_reads!(sim.region, only(t.flux for t ∈ solved(sim, :alpha).eqn.model.terms if XCALibre.Equations._kind(t) === :FaceFlux))
         inner = [c1 != c2 for (c1, c2) ∈ mesh.faces.ownerCells]
-        αo = [αh[c1] for (c1, _) ∈ mesh.faces.ownerCells[inner]]
-        @test [flux[f] for f ∈ eachindex(mesh.faces)][inner] ≈ -αo .* (1 .- αo)
+        @test [flux[f] for f ∈ eachindex(mesh.faces)][inner] ≈ [-(1 - αh[c1])*αh[c2] for (c1, c2) ∈ mesh.faces.ownerCells[inner]]
     end
 
     # the mass flux of the momentum equation is that of the density: a flow of uniform velocity along x keeps it while its grains settle
@@ -203,6 +202,17 @@ if TB.name === :cpu
         @test maximum(abs, dρdt .+ Array(divF.values)) < 1e-9*2500/1e-4
         @test maximum(abs, Array(sim[:U].x.values) .- 1) < 1e-10
         finish!(sim)
+    end
+
+    # nothing crosses a closed column: the volume is at rest, and U, the velocity of the mass, is that of the grains that settle
+    @testset "grains settle in a closed column: no volume flux, U = α(1 - α)(ρ₂ - ρ₁)/ρ Ur" begin
+        model, config, kw = multiphase(TB; iterations=20, mixture=true, closed=true, mesh=test_mesh_2d(1, 16; lengths=(0.01, 0.1)), alpha=(x, y, z) -> 0.8, algorithm=(pref=0.0,))
+        slip = [Slip(bc.patch) for bc ∈ config.boundaries.U]
+        config = Configuration(; config.algorithm, config.solvers, config.schemes, boundaries=(; config.boundaries..., U=slip), config.initial)
+        sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
+        U, Ur, α, ρ = (φ.values[8] for φ ∈ (sim[:U].y, sim.algorithm.Ur.y, sim[:alpha], sim[:rho]))
+        @test maximum(abs, sim[:phif].values) < 1e-12*abs(U)
+        @test U ≈ α*(1 - α)*(2500 - 1000)/ρ*Ur rtol=1e-9
     end
 
     @testset "$name between two fixed pressures: U = Δt Δp/(ρL) in every cell, those at the ends too" for (name, algorithm, flow, material) ∈ (

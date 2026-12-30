@@ -138,18 +138,15 @@ pressure_compressibility(::Union{SensibleEnthalpy,InternalEnergy}, ψ, γ) = ψ/
 """
     viscous_dissipation(μ, U)
 
-The heat that friction gives per unit volume, `τ:∇U = 2μ dev(S):dev(S)`, zero beside a patch that carries no shear.
+The heat that friction gives per unit volume, `τ:∇U = 2μ dev(S):dev(S)`.
 """
 function viscous_dissipation end
 function Maths.apply(self, ::typeof(viscous_dissipation), μ, U)
     region = self.region
-    ∇U = Maths.gradient(region, U)
+    ∇U = Maths.gradient(region, U; limited=false)
     formula = @field $(Maths._done(μ))*2*magsqr(dev(symm(∇U.result)))
     ε = get!(() -> ScalarField(region), region.cache, (viscous_dissipation, formula))
-    made_by!(region, ε, formula) do
-        ε .= formula
-        zero_patch_cells!(bc -> bc isa Union{Slip,Symmetry}, ε, mesh(region), ∇U.bcs)
-    end
+    made_by!(() -> ε .= formula, region, ε, formula)
 end
 
 # NEW SECTION: the temperature at a face, from the condition of the energy variable

@@ -79,7 +79,7 @@ _set_preconditioner(::FullPrecision, setup, eqn, args...; kw...) = set_precondit
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn; kw...) = _inert_preconditioner()
 
 """
-    Schemes(; divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
+    Schemes(; divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter(), interpolation=Linear())
 
 The discretisation schemes of one field, given per field name in `Configuration(schemes=(U=Schemes(...), ...))`.
 
@@ -89,34 +89,37 @@ The discretisation schemes of one field, given per field name in `Configuration(
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
 - `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
+- `interpolation`: of the field to the faces where no convection scheme is asked, as for the flux of the velocity: `Linear()` or, on meshes with skewed
+  faces such as tetrahedra, `SkewCorrected()`, best with `gradient=Midpoint()`
 
 What is left out is what the algorithm or model that solves the field takes by default (van Leer for the fraction of `VOF`), else the values above.
 """
-struct Schemes{D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
+struct Schemes{D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter,I<:ConvectionScheme}
     divergence::D
     laplacian::L
     gradient::G
     limiter::Lim
-    given::NTuple{4,Bool} # which of them were
+    interpolation::I
+    given::NTuple{5,Bool} # which of them were
 end
-Schemes(divergence, laplacian, gradient, limiter) = Schemes(divergence, laplacian, gradient, limiter, (true, true, true, true))
 function Schemes(; time=nothing, kw...)
     time === nothing || throw(Removed08("Schemes(time=...)", "give one time scheme to the run, `Simulation(model, config; time=Transient(scheme; dt, end_time))`"))
-    (; divergence, laplacian, gradient, limiter) = _schemes(; kw...)
-    Schemes(_scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter), map(n -> haskey(kw, n), (:divergence, :laplacian, :gradient, :limiter)))
+    s = _schemes(; kw...)
+    Schemes(_scheme(s.divergence), _laplacian_scheme(s.laplacian), _scheme(s.gradient), _scheme(s.limiter), _interpolation_scheme(s.interpolation), map(n -> haskey(kw, n), keys(s)))
 end
-_schemes(; divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) = (; divergence, laplacian, gradient, limiter)
+_schemes(; divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter(), interpolation=Linear()) = (; divergence, laplacian, gradient, limiter, interpolation)
 # those of `s`, with those of `default` where it leaves one out
-filled(s::Schemes, default::Schemes) = Schemes(map((g, a, b) -> g ? a : b, s.given, _four(s), _four(default))...,
+filled(s::Schemes, default::Schemes) = Schemes(map((g, a, b) -> g ? a : b, s.given, _all(s), _all(default))...,
     map(|, s.given, default.given))
 filled(s::Schemes, ::Nothing) = s
-_four(s) = (s.divergence, s.laplacian, s.gradient, s.limiter)
+_all(s) = (s.divergence, s.laplacian, s.gradient, s.limiter, s.interpolation)
 
 _scheme(s::AbstractScheme) = s
 _scheme(::Type{S}) where S<:AbstractScheme = throw(Removed08("the scheme type $(nameof(S)) in Schemes", "give the instance, $(nameof(S))()"))
 _scheme(::Nothing) = throw(Removed08("Schemes(limiter=nothing)", "give `limiter=NoLimiter()`, the default"))
 _laplacian_scheme(::Union{Linear,Type{Linear}}) = throw(Removed08("Schemes(laplacian=Linear)", "give `laplacian=Corrected()` (the default) or `Orthogonal()`"))
 _laplacian_scheme(s) = _scheme(s)
+_interpolation_scheme(s) = s isa ConvectionScheme && !upwind_biased(s) ? s : throw(ArgumentError("Schemes(interpolation=$s): the values at the faces are taken by `Linear()` or `SkewCorrected()`"))
 
 
 # (initial, final residual, iterations, converged); both residuals in the outer normalisation, the

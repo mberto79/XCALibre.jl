@@ -9,8 +9,8 @@ Checks the required part of the boundary-condition contract, as bind does: a fie
 swapped at bind for the patch) and a law, `@maths boundary_law((; ...)::MyBC) = response`, unless `connects(bc)`. Optional, with documented
 defaults: a field `value` (in the element type of its field after `specialise`), `fields(bc, patch)`,
 `prepare!`, `begin_step!`, `checkpoint_state`, `restore_state!`, `cell_source`, `cell_constraint`, `cell_value`,
-`kernel_view`, `face_value` and `normal_gradient` overrides, and the traits `impermeable`, `iswall`,
-`carries_shear`, `connects`, `fixes_value`, `leaves_value`, `upwind_biased`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
+`kernel_view`, `face_value`, `normal_gradient` and `share` overrides, and the traits `impermeable`, `iswall`,
+`carries_shear`, `connects`, `fixes_value`, `gives_value`, `leaves_value`, `outflow`, `out_of_plane`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
 """
 function check_bc(bc::AbstractBoundary)
     B = typeof(bc)
@@ -25,7 +25,7 @@ end
 
 contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(fields, prepare!, begin_step!,
     checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
-    normal_gradient, impermeable, iswall, carries_shear, connects, fixes_value, leaves_value, upwind_biased, foam_patch_type))
+    normal_gradient, share, impermeable, iswall, carries_shear, connects, fixes_value, gives_value, leaves_value, outflow, out_of_plane, foam_patch_type))
 
 # per-cell sums and counts shared by the cell hooks of one field's BCs
 struct CellGather{S}
@@ -243,8 +243,10 @@ Base.@nospecializeinfer bind_data(@nospecialize(bcs::NamedTuple), @nospecialize(
     NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], known, mesh, k, field_owner(models, k), sides), keys(bcs)))
 Base.@nospecializeinfer function _bind_data(@nospecialize(bcs::Tuple), @nospecialize(known), @nospecialize(mesh), name, @nospecialize(owner), @nospecialize(sides))
     gather = any(has_cell_hook, bcs) ? CellGather(mesh) : nothing
-    map(bc -> _bind_data(bc, known, mesh, name, owner, sides, gather), bcs)
+    range = isnothing(owner) ? nothing : field_range(get(fields(owner), name, nothing), value_type(mesh))
+    map(bc -> _in_range(_bind_condition(bc, known, mesh, name, owner, sides, gather), range), bcs)
 end
+_in_range(bc, range) = bc.patch isa BoundPatch && !isnothing(range) ? (@set bc.patch.range = range) : bc
 _bind_data(bcs, known, mesh, name, owner, sides) = bcs
 
 # what a condition reads: a field of its region, the values of one across an interface, those of a component
@@ -259,7 +261,7 @@ function received! end
 function patch_values! end
 
 condition_reads(bc, known) = reads_of(bc, known)
-Base.@nospecializeinfer function _bind_data(@nospecialize(bc), @nospecialize(known), @nospecialize(mesh), name, @nospecialize(owner), @nospecialize(sides), @nospecialize(gather))
+Base.@nospecializeinfer function _bind_condition(@nospecialize(bc), @nospecialize(known), @nospecialize(mesh), name, @nospecialize(owner), @nospecialize(sides), @nospecialize(gather))
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
     storage = map(s -> bind_storage(s, known, owner), fields(bc, PatchView(mesh, bc)))
@@ -293,7 +295,7 @@ end
 depends(bc) = _bound(bc, bc.patch).law isa Val{true}
 shared(bcs::Tuple) = map(_law_view, filter(bc -> !depends(bc), unconnected(bcs)))
 dependent(bcs::Tuple) = filter(depends, unconnected(bcs))
-@inline _law_view(bc) = patch_data(bc) isa Nothing ? bc : (@set bc.patch = BoundPatch(patch_index(bc), patch_faces(bc)))
+@inline _law_view(bc) = patch_data(bc) isa Nothing ? bc : (@set bc.patch = BoundPatch(patch_index(bc), patch_faces(bc); bc.patch.range))
 
 patch_cell_table(bc) = _bound(bc, bc.patch).cells
 

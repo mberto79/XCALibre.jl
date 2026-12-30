@@ -20,7 +20,7 @@ bind!(b::Bindings, d::GradDescription) = make_once(() -> _bound_grad(b, d), b.ca
 function _bound_grad(b, d)
     s = _schemes(b, _name(b, d.field))
     limiter = d.limited ? s.limiter : NoLimiter()
-    raw = limiter isa NoLimiter ? nothing : get(b.cache, _key(b, grad(d.field; limited=false)), nothing) # it limits a copy
+    raw = limiter isa NoLimiter ? nothing : get(b.cache, _key(b, grad(d.field; limited=false)), nothing) # made with it
     kw = isnothing(raw) && b.boundaries === region_boundaries(b.common.region) ? _work_faces(s.gradient, b.common.region, d.field) : (;)
     Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=_own_conditions(b, d.field), raw, kw...)
 end

@@ -144,7 +144,7 @@ if TB.name === :cpu
         Uf = FaceVectorField(mesh)
         n = original.normal
         for bc ∈ (slip, symmetry)
-            XCALibre.Discretise.boundary_interpolation!(bc, Uf, U, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
+            XCALibre.Discretise.boundary_interpolation!(bc, Uf, U, XCALibre.Discretise.NeighbourCells(mesh), 0.0, fID)
             @test Uf[fID] ≈ U[cID] - dot(U[cID], n)*n
             @test dot(Uf[fID], n) ≈ 0.0 atol=10eps(Float64)
         end
@@ -152,7 +152,7 @@ if TB.name === :cpu
         phi = ScalarField(mesh)
         initialise!(phi, 7.0)
         phif = FaceScalarField(mesh)
-        XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
+        XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, XCALibre.Discretise.NeighbourCells(mesh), 0.0, fID)
         @test phif[fID] == phi[cID]
 
         ex_ap, ex_su = coef(extrapolated, bc_args(Laplacian{Linear}(ConstantScalar(2.0), phi), cID, mesh.cells, faces, fID, 1, nothing))
@@ -363,11 +363,11 @@ end
             top = mesh_patch_faces(mesh, :top)
             U, T, p, rho = VectorField(mesh), ScalarField(mesh), ScalarField(mesh), ScalarField(mesh)
             initialise!(U, [1.0, 2.0, 0.0]); T.values .= 300.0; p.values .= 1.0e5; rho.values .= ρP = 1.0e5/(287.0*300.0)
-            gradU = TensorField(mesh)
+            gradU, gradT = TensorField(mesh), VectorField(mesh)
             Uf = FaceVectorField(mesh); initialise!(Uf, [1.0, 2.0, 0.0])
             κ = fill(0.03, length(faces))
             law = XCALibre.ModelPhysics.PerfectGas(Float64, IdealGas(nu=1e-5, cp=1004.5, gamma=1.4))
-            g = (; U, T, p, rho, gradU, Uf, law, gravity=nothing)
+            g = (; U, T, p, rho, gradU, gradT, Uf, law, gravity=nothing)
             step = (; time=2.0)
             W = StateField((; rho, rhoU=U, rhoE=p))
             inviscid, viscous = map(F -> Operator(F, W, 1, Divergence(Upwind())), (InviscidFlux(Rusanov(), g), ViscousFlux(zero(κ), κ, g)))
@@ -638,6 +638,32 @@ end
     end
 end
 
+# NEW SECTION: a face whose centre is beside the normal through the centre of its cell
+@testset "a face takes the value beside the centre of its cell" begin
+    slanted = test_mesh_2d(8, 8; skew=0.4, jitter=0.2)
+    right = mesh_patch_faces(slanted, :right)
+    n = slanted.faces.normal[first(right)]
+    t = SVector(-n[2], n[1], 0.0)
+    along(x) = (1 + 0.8(t ⋅ x))*t # no flow through the wall and no shear
+    values = on_backend(rtol=1e-12) do tb
+        m = backend_mesh(tb, slanted)
+        U, Uf = VectorField(m), FaceVectorField(m)
+        initialise!(m, U, (x, y, z) -> along(SVector(x, y, z)))
+        correct_boundaries!(m, Uf, U, bind_patches((U=patch_bcs(slanted, Slip),), m).U, 0.0)
+        F = map(φ -> Array(φ.values), (Uf.x, Uf.y))
+        patch_cells(f -> SVector(F[1][f], F[2][f]), tb, m, :right, SVector{2,Float64})
+    end
+    @test values[slanted.boundary_cellsID[right]] ≈ [along(x)[SVector(1, 2)] for x ∈ slanted.faces.centre[right]]
+    # what a field declares of its values holds at the faces
+    if TB.name === :cpu
+        k, kf = ScalarField(slanted), FaceScalarField(slanted)
+        initialise!(slanted, k, (x, y, z) -> 1e-9 + max(0.0, x - 0.4y - 0.5)^2)
+        bcs = XCALibre.Discretise.bind_data(bind_patches((; k=patch_bcs(slanted, Zerogradient)), slanted), (; k), slanted, Physics(flow=Incompressible(), material=Newtonian(nu=1e-5), turbulence=KOmega(), domain=slanted)).k
+        correct_boundaries!(slanted, kf, k, bcs, 0.0)
+        @test all(f -> kf[f] > 0, 1:length(slanted.boundary_cellsID))
+    end
+end
+
 # NEW SECTION: boundary accumulation per owner cell in face order (no atomics): bitwise for any schedule (CPU only)
 ba_noise(n, s) = [rem(sin(12.9898i + 78.233s)*43758.5453, 1.0) for i ∈ 1:n] # deterministic values in (-1, 1)
 ba_quads() = test_mesh_2d(30, 12; skew=0.2, jitter=0.2)
@@ -676,6 +702,10 @@ if TB.name === :cpu
             reorder_mesh!(mesh) # renumbers cells and boundary faces: the grouping follows
             @test (mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces) ==
                 XCALibre.Mesh.boundary_cell_faces(mesh.boundary_cellsID)
+            @test all(enumerate(XCALibre.Mesh.faces_around(mesh).ranges)) do (i, side) # and the list of each cell holds them last
+                fs, k = mesh.cell_faces[side], length(mesh.cell_faces_range[i])
+                issorted(fs[1:k]) && fs[k+1:end] == findall(==(i), mesh.boundary_cellsID) && all(==(1), mesh.cell_nsign[side][k+1:end])
+            end
         end
 
         @testset "equals a serial face loop: $name" for (name, mesh) ∈ (("skewed quads", ba_quads()),
@@ -684,8 +714,7 @@ if TB.name === :cpu
             ncells, nfaces, nb = length(cells), length(faces), length(boundary_cellsID)
             repeats = 20
             phif = FaceScalarField(mesh); phif.values .= ba_noise(nfaces, 1)
-            psif = FaceVectorField(mesh)
-            psif.x.values .= ba_noise(nfaces, 2); psif.y.values .= ba_noise(nfaces, 3)
+            psif = FaceScalarField(mesh); psif.values .= ba_noise(nfaces, 2)
 
             # kernels' arithmetic: internal faces per cell, then each boundary face added to its owner in face order
             gx, gy, dv = zeros(ncells), zeros(ncells), zeros(ncells)
@@ -695,7 +724,7 @@ if TB.name === :cpu
                 for k ∈ cells.faces_range[i]
                     f = cell_faces[k]
                     g += phif.values[f]*(faces.area[f]*faces.normal[f]*cell_nsign[k])
-                    s += psif[f]⋅(faces.area[f]*faces.normal[f])*cell_nsign[k]
+                    s += psif[f]*cell_nsign[k]
                 end
                 g /= cells.volume[i]
                 gx[i], gy[i], dv[i] = g[1], g[2], s/cells.volume[i]
@@ -704,21 +733,20 @@ if TB.name === :cpu
                 c = boundary_cellsID[f]
                 res = phif.values[f]*(faces.area[f]*faces.normal[f])/cells.volume[c]
                 gx[c] += res[1]; gy[c] += res[2]
-                dv[c] += psif[f]⋅(faces.area[f]*faces.normal[f])/cells.volume[c]
+                dv[c] += psif[f]/cells.volume[c]
             end
 
             # bitwise for every schedule; the hand loop may contract the dot product differently (Julia 1.13): round-off
             grad = Grad(ScalarField(mesh); mesh, bcs=Prefilled(), buffer=phif)
-            div_psi = Div(psif; mesh)
-            divergence = div_psi.result
-            with_launch(() -> (grad!(grad); div!(div_psi)), CPU(), 1)
+            divergence = ScalarField(mesh)
+            with_launch(() -> (grad!(grad); div!(divergence, psif, mesh)), CPU(), 1)
             rx, ry, rd = copy(grad.result.x.values), copy(grad.result.y.values), copy(divergence.values)
             @test rx ≈ gx rtol=1e-12
             @test ry ≈ gy rtol=1e-12
             @test rd ≈ dv rtol=1e-12
             @test all(1:repeats) do _
                 all(BA_WORKGROUPS) do workgroup
-                    with_launch(() -> (grad!(grad); div!(div_psi)), CPU(), workgroup)
+                    with_launch(() -> (grad!(grad); div!(divergence, psif, mesh)), CPU(), workgroup)
                     grad.result.x.values == rx && grad.result.y.values == ry && divergence.values == rd
                 end
             end

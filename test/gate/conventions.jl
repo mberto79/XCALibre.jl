@@ -16,7 +16,7 @@ const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 const OLD_FORMS = ("deprecations.jl",)
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
-    abstractfloat_bound = 20, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
+    abstractfloat_bound = 19, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
     hardware_argument = 58,
     mesh_read = 27,
@@ -28,7 +28,7 @@ const CONVENTION_BUDGET = (
     loop_formula = 0,
     mesh_traversal = 0,
     unbound_interpolation = 0,
-    case_name = 49, # all of src/; the rest name boundary conditions, mesh readers and the launch layer
+    case_name = 47, # all of src/; the rest name boundary conditions, mesh readers and the launch layer
     matrix_leak = 10, # concern leaks and duplicates: one home per concern
     io_leak = 14,
     geometry_leak = 0,
@@ -132,7 +132,7 @@ end
 # NEW SECTION: test_scheme contract
 # each wrapper once on a corrected and once on a nested scheme; Bounded(QUICK) of the template is a third
 CPU_RUN && @testset "built-in schemes pass test_scheme" begin
-    for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), Limited(LinearUpwind()),
+    for s ∈ (Upwind(), Linear(), SkewCorrected(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), Limited(LinearUpwind()),
              Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())),
              TVD(VanLeer()), TVD(MinMod()), TVD(Superbee()))
         test_scheme(s)
@@ -224,6 +224,9 @@ CPU_RUN && @testset "PDE template runs" begin
     Base.include(pde_template, joinpath(TEMPLATES, "pde_template.jl"))
 end
 
+CPU_RUN && @testset "coupled PDE template runs" begin
+    Base.include(coupled_pde_template, joinpath(TEMPLATES, "coupled_pde_template.jl"))
+end
 CPU_RUN && @testset "source template runs" begin
     Base.include(source_template, joinpath(TEMPLATES, "source_template.jl"))
 end

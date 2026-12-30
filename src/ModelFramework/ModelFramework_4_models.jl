@@ -198,6 +198,11 @@ struct FieldSpec{F,B,U,R}
 end
 FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=writable(F), predicted::Bool=true, units=nothing,
     range=nothing, of=nothing, restart::Bool=false) = FieldSpec{F,typeof(bounds),typeof(units),typeof(range)}(solved, bounds, output, predicted, units, range, of, restart)
+# the values (lo, hi) of a field of a component that none of its own passes, `nothing` where it declares none
+field_range(spec, T) = nothing
+field_range(spec::FieldSpec, T) = (r = something(spec.range, admissible(spec.bounds), Some(nothing)); isnothing(r) ? nothing : map(T, r))
+admissible(bounds) = nothing
+admissible(bounds::Tuple{Number,Number}) = bounds
 # written with the results by default: the fields of cell or node values; a constant or a face field is not
 writable(F::Type) = true
 writable(::Type{<:Union{ConstantScalar,FaceScalarField,FaceVectorField}}) = false
@@ -618,7 +623,7 @@ function sources(s::Scoped, physics)
     NamedTuple{map(n -> scoped_name(s, n), keys(given))}(map(n -> _scoped_source(s, n, given[n]), keys(given)))
 end
 _scoped_source(s, equation, given::Tuple) = map(g -> _scoped_source(s, equation, g), given)
-_scoped_source(s, equation, formula::Pointwise) = scoped_name(s, formula)
+_scoped_source(s, equation, formula::Formula) = scoped_name(s, formula)
 # the reads of a source are scoped by the owner of its equation: in another's it cannot follow the scope
 function _scoped_source(s, equation, given)
     haskey(fields(s.model), equation) || all(n -> scoped_name(s, n) === n, names_read(typeof(given))) || throw(ArgumentError(

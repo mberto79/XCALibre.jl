@@ -33,7 +33,7 @@ Frame(z::RotatingZone, T) = Frame(RigidRotation(z.omega, z.axis, z.origin), T)
 function Equations.bind_source(z::RotatingZone, region, φ, N, owner)
     ρ = ModelPhysics.momentum_density(ModelFramework.params(region.models.flow))
     C = -cross_matrix(Frame(z, value_type(region_mesh(region))).Ω)
-    Equations.bind_source(LinearSource(0, isnothing(ρ) ? C : Pointwise(ρ -> ρ*C, (FieldName(ρ),)); z.group), region, φ, N, owner, :Coriolis)
+    Equations.bind_source(LinearSource(0, isnothing(ρ) ? C : Formula(ρ -> ρ*C, (FieldName(ρ),)); z.group), region, φ, N, owner, :Coriolis)
 end
 
 # NEW SECTION: the energy source

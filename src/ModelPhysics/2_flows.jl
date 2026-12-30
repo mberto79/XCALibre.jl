@@ -225,7 +225,7 @@ fields(f::Union{AbstractIncompressible,AbstractCompressible}) = (; _pressure_bas
 _pressure_based_fields(p) = (U=FieldSpec(VectorField; units=SI.velocity), p=FieldSpec(ScalarField; units=p),
     Uf=face_values(FaceVectorField, :U; units=SI.velocity), pf=face_values(FaceScalarField, :p; units=p))
 fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f))..., _flux(:phif, :mdotf)...,
-    alpha=FieldSpec(ScalarField; units=SI.dimensionless), alphaf=work_field(FaceScalarField),
+    alpha=FieldSpec(ScalarField; units=SI.dimensionless, range=(0, 1)), alphaf=work_field(FaceScalarField),
     p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=face_values(FaceScalarField, :p_rgh; units=SI.pressure))
 fields(::EFM) = (U=FieldSpec(VectorField; units=SI.velocity), h=FieldSpec(ScalarField; units=SI.distance),
     Uf=face_values(FaceVectorField, :U; units=SI.velocity), hf=face_values(FaceScalarField, :h; units=SI.distance), _flux(:phif)...,

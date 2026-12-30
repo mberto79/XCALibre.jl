@@ -58,7 +58,7 @@ name gives the schemes, boundary conditions, solver settings and declared bounds
 of the region share one matrix storage. Each term without a scheme takes the one of `schemes` (the
 `Schemes` of the unknown). The cell gradient of the unknown that its terms read (a convection scheme that
 requires it, a `Corrected()` Laplacian, a `ViscousStress`) is `grad` when given, else the one of `bindings` (same field,
-gradient scheme and limiter). The equation refreshes it before each assembly.
+gradient scheme and limiter); a limiter acts on that of the convection scheme alone. The equation refreshes it before each assembly.
 
 Every term acts on the unknown, but those marked `Implicit(term)` or `Explicit(term)` may act on another scalar field of
 the region (or of `bindings`), whose boundary conditions and schemes they take. In a region the rate and the convection carry one
@@ -169,14 +169,13 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
         "takes a scheme that differences old values, Euler() or BDF2()"))
     own, coefficients = _face_coefficients(own, bindings, common)
     solver = bound_setup(solver, float_type(mesh); symmetric, elliptic=all(t -> _kind(t) ∈ (:Laplacian, :FaceFlux) || _kind(t) === :Time && time isa SteadyState, own))
-    ∇φ = any(t -> _reads_gradient(t, schemes), own) ?
-        _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : nothing
+    (; ∇φ, raw) = ∇s = _unknown_gradients(own, unknown, grad, schemes, common, bcs, bindings)
     N = _solved(unknown, mesh)
-    terms = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, correction, solved=N)), own)
+    terms = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, raw, correction, solved=N)), own)
     couplings = _couplings(others, unknown, name, bindings, region, mesh, clock, time)
     time_term = _time_term(name, terms...)
     _check_correctors(name, correctors, grad, terms)
-    gradients = (coefficients..., (isnothing(∇φ) ? () : (∇φ,))...)
+    gradients = (coefficients..., _made(∇s)...)
     sources = (map(s -> _bind_source(s, unknown, mesh, name), model.sources)..., bind_sources(region, name, unknown, N)...)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
@@ -213,7 +212,7 @@ end
 # the bounds as a tuple; those of a state are clamps of its quantities, by name
 _bind_bounds(::Union{Nothing,Tuple{}}, φ, integrator, name) = ()
 _bind_bounds(b, φ, integrator, name) = _bind_bounds((b,), φ, integrator, name)
-_bind_bounds(b::Tuple{Any,Any}, φ, integrator, name) = all(x -> x isa Union{Real,Pointwise}, b) ? (b,) : _check_bounds(b, φ, integrator, name)
+_bind_bounds(b::Tuple{Any,Any}, φ, integrator, name) = all(x -> x isa Union{Real,Formula}, b) ? (b,) : _check_bounds(b, φ, integrator, name)
 _bind_bounds(b::Tuple, φ, integrator, name) = _check_bounds(b, φ, integrator, name)
 function _check_bounds(bounds, φ::AbstractScalarField, integrator, name)
     ok(b) = b isa Union{NeighbourAverage,Tuple{Any,Any}} || b isa FluxCorrected && integrator isa FEuler
@@ -349,7 +348,7 @@ _kind(::Si) = :Si
 _kind(x::Union{Coupled,Deferred}) = _kind(x.kind)
 _kind(x) = nameof(typeof(x))
 
-# the bound term; `b` holds the common keywords, the cell gradient ∇φ of the unknown and the face store of a correction
+# the bound term; `b` holds the common keywords, the cell gradient ∇φ of the unknown, that without its limiter, `raw`, and the face store of a correction
 _bind_term(t::Operator, schemes, b) = @set t.flux = _flux(t.flux, b)
 _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Deferred}, schemes, b) = _mark(Deferred, _bind_term(unmarked(t), schemes, b))
 _bind_term(t::Operator{<:Union{AbstractVectorField,AbstractTensorField},<:AbstractVectorField,<:Any,Si}, schemes, b) =
@@ -377,19 +376,19 @@ function _at_faces!(views, Γ, bindings, common)
     last(views)
 end
 _in_cells(Γ) = Γ isa ScalarField
-_in_cells(p::Pointwise) = any(φ -> φ isa Union{ScalarField,VectorField,TensorField,SymmetricTensorField,Div} || _in_cells(φ), p.fields)
+_in_cells(p::Formula) = any(φ -> φ isa Union{ScalarField,VectorField,TensorField,SymmetricTensorField} || _in_cells(φ), p.fields)
 # the face values of the fields of an expression that have conditions, from which it takes its boundary values
 _field_views(Γ, bindings, common) = ()
-function _field_views(p::Pointwise, bindings, common)
+function _field_views(p::Formula, bindings, common)
     known(φ) = !isnothing(bindings) && (n = _field_name(bindings, φ); !isnothing(n) && haskey(bindings.boundaries, n))
     all(φ -> φ isa ConstantScalar || known(φ), p.fields) || return ()
     [FaceView(φ; common..., bcs=bindings.boundaries[_name(bindings, φ)]) for φ ∈ unique(objectid, collect(Any, p.fields)) if known(φ)]
 end
 _at_patches(Γ, views) = nothing # those of the cells
-function _at_patches(p::Pointwise, views)
+function _at_patches(p::Formula, views)
     at(φ) = φ isa ConstantScalar ? φ : (i = findfirst(v -> v.field === φ, views); isnothing(i) ? nothing : views[i].result)
     faces = map(at, p.fields)
-    any(isnothing, faces) ? nothing : Pointwise(p.f, faces)
+    any(isnothing, faces) ? nothing : Formula(p.f, faces)
 end
 
 in_precision(T, s::Source) = @set s.field = in_precision(T, s.field)
@@ -399,18 +398,18 @@ _bind_source(s, W::StateField, mesh, name) = _state_source(in_precision(float_ty
 # `t` bound as an equation on `region` binds it, ∇φ the cell gradient of its unknown: for a model that evaluates the
 # face fluxes of a term of another model's equation (the work of the momentum stress)
 bind_term(t::Operator, schemes, region, ∇φ) = _bind_term(t, schemes, (; region, mesh=region_mesh(region),
-    clock=region.clock, time=_time_scheme(region), ∇φ, correction=nothing, solved=_solved(t.phi, region_mesh(region))))
+    clock=region.clock, time=_time_scheme(region), ∇φ, raw=∇φ, correction=nothing, solved=_solved(t.phi, region_mesh(region))))
 
 _lower(::Unbound{Time}, flux, phi, schemes, b) = Time{b.time}(flux, phi)
 function _lower(u::Unbound{Laplacian}, flux, phi, schemes, b)
     s = something(u.scheme, schemes.laplacian)
-    Operator(flux, phi, 1, Laplacian{Linear}(), _nonorthogonal(s, b.∇φ, b.correction))
+    Operator(flux, phi, 1, Laplacian{Linear}(), _nonorthogonal(s, b.raw, b.correction))
 end
 # a tensor coefficient: the normal diffusivity in the matrix, the cross diffusion explicit
 function _lower(u::Unbound{Laplacian}, K::AbstractTensorField, phi, schemes, b)
     s = something(u.scheme, schemes.laplacian)
     Operator(NormalDiffusivity(K, face_normals(K)), phi, 1, Laplacian{Linear}(),
-        (_nonorthogonal(s, b.∇φ, b.correction)..., CrossDiffusion(K, b.∇φ)))
+        (_nonorthogonal(s, b.raw, b.correction)..., CrossDiffusion(K, b.raw)))
 end
 _lower(u::Unbound{Divergence}, F::StateFlux, W, schemes, b) = (s = something(u.scheme, Upwind()); check_scheme(s); Operator(F, W, 1, Divergence(s)))
 function _lower(u::Unbound{Divergence}, flux, phi, schemes, b)
@@ -419,15 +418,15 @@ function _lower(u::Unbound{Divergence}, flux, phi, schemes, b)
 end
 # the implicit Laplacian on μ with the explicit rest ∇·(μ dev2(∇Uᵀ)) and the non-orthogonal correction as face fluxes
 function _lower(u::Unbound{ViscousStress}, flux, phi, schemes, b)
-    stress = (TransposeStress(b.∇φ, something(u.scheme.cell, declared_view(b.region, flux), Some(nothing))),)
-    Operator(flux, phi, 1, Laplacian{Linear}(), (_nonorthogonal(schemes.laplacian, b.∇φ, nothing)..., stress...))
+    stress = (TransposeStress(b.raw, something(u.scheme.cell, declared_view(b.region, flux), Some(nothing))),)
+    Operator(flux, phi, 1, Laplacian{Linear}(), (_nonorthogonal(schemes.laplacian, b.raw, nothing)..., stress...))
 end
 
 # the implicit Laplacian on 2μ + λ with the rest of the stress as a face flux
 function _lower(::Unbound{ElasticStress}, (; λ, μ), phi, schemes, b)
-    b.∇φ isa Grad{LeastSquares} || !any(leaves_value, b.∇φ.bcs) || throw(ArgumentError("ElasticStress: a Traction condition leaves the " *
+    b.raw isa Grad{LeastSquares} || !any(leaves_value, b.raw.bcs) || throw(ArgumentError("ElasticStress: a Traction condition leaves the " *
         "displacement of its patch open, which needs `Schemes(gradient=LeastSquares())`"))
-    Operator(Pointwise((λ, μ) -> 2μ + λ, λ, μ), phi, 1, Laplacian{Linear}(), (_nonorthogonal(schemes.laplacian, b.∇φ, nothing)..., ElasticRest(b.∇φ, λ, μ)))
+    Operator(Formula((λ, μ) -> 2μ + λ, λ, μ), phi, 1, Laplacian{Linear}(), (_nonorthogonal(schemes.laplacian, b.raw, nothing)..., ElasticRest(b.raw, λ, μ)))
 end
 
 _nonorthogonal(::Orthogonal, ∇φ, store) = ()
@@ -448,12 +447,22 @@ _reads_gradient(t::Operator{<:AbstractTensorField,<:Any,<:Any,<:Unbound{Laplacia
 _reads_gradient(t::Marked, schemes) = _reads_gradient(unmarked(t), schemes)
 _reads_gradient(t, schemes) = _diffusion(t, schemes) isa Corrected
 
-# the cell gradient of the unknown its terms read: the equation's `grad`, that of `bindings` or one of its own
-function _unknown_gradient(phi, pass_grad, schemes, common, bcs, bindings)
-    isnothing(pass_grad) || return pass_grad
-    isnothing(bindings) || isnothing(_field_name(bindings, phi)) || return bind!(bindings, grad(phi))
-    Grad(phi; common..., scheme=schemes.gradient, limiter=schemes.limiter, bcs)
+# the cell gradients of the unknown that its terms read, ∇φ of a convection scheme and `raw`, without the limiter, of the others: the equation's `grad`,
+# those of `bindings` or its own
+function _unknown_gradients(terms, φ, given, schemes, common, bcs, bindings)
+    reading = filter(t -> _reads_gradient(t, schemes), terms)
+    isempty(reading) && return (∇φ=nothing, raw=nothing)
+    named = !isnothing(bindings) && !isnothing(_field_name(bindings, φ))
+    make(raw; limited) = named ? bind!(bindings, grad(φ; limited)) :
+        Grad(φ; common..., scheme=schemes.gradient, limiter=limited ? schemes.limiter : NoLimiter(), bcs, raw)
+    limited(t) = _kind(unmarked(t)) === :Divergence
+    one = schemes.limiter isa NoLimiter || !any(limited, reading)
+    isnothing(given) || given.limiter isa NoLimiter || throw(ArgumentError(
+        "`grad` corrects the diffusion of an equation, which takes the gradient without a limiter: give `Grad(φ; bcs, ...)` with none"))
+    raw = !isnothing(given) ? given : one || !all(limited, reading) ? make(nothing; limited=false) : nothing
+    (; ∇φ=one ? raw : make(raw; limited=true), raw)
 end
+_made((; ∇φ, raw)) = (raw = something(raw, isnothing(∇φ) ? nothing : ∇φ.raw, Some(nothing)); filter(!isnothing, raw === ∇φ ? (raw,) : (∇φ, raw)))
 
 _is_stress(::Operator{<:Any,<:Any,<:Any,<:UnboundStress}) = true
 _is_stress(t::Marked) = _is_stress(unmarked(t))
@@ -597,7 +606,7 @@ _bounds_string(bounds) = join(map(_bound_string, bounds), ", ")
 _bound_string(b) = "$(nameof(typeof(b)))()"
 _bound_string((lo, hi)::Tuple{Any,Any}) = "[$(_limit_string(lo)), $(_limit_string(hi))]"
 _bound_string(b::Tuple) = "by quantity"
-_limit_string(x) = x isa Pointwise ? "field" : string(x)
+_limit_string(x) = x isa Formula ? "field" : string(x)
 _relaxation_string(::Nothing) = "no relaxation"
 _relaxation_string(r) = string(nameof(typeof(r)), "()")
 # a ViscousStress term is bound as a Laplacian with the transpose stress among its explicit parts
@@ -607,3 +616,12 @@ _scheme_string(t::Laplacian{S}) where S = string(S isa Type ? nameof(S) : S)
 _scheme_string(t::Divergence) = string(t.scheme)
 _scheme_string(t::Deferred) = string(_scheme_string(t.kind), ", explicit")
 _scheme_string(t) = ""
+
+function correcting_gradient(e::Equation, φ)
+    for t ∈ map(unmarked, e.eqn.model.terms)
+        ∇φ = t.flux isa StateFlux ? foot_gradient(t.flux, φ) : e.unknown === φ ? _correction(t.grad) : nothing
+        isnothing(∇φ) || return (refresh!(∇φ); ∇φ)
+    end
+end
+_correction(parts::Tuple) = (i = findfirst(p -> p isa NonOrthogonal, parts); isnothing(i) ? nothing : parts[i].grad)
+_correction(∇φ) = nothing # of a convection scheme

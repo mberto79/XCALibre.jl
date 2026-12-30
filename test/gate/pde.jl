@@ -2,7 +2,7 @@
 # kind solved together (phase field, elasticity, consolidation), tensors. On cuda and mpi one row per kernel family.
 include(joinpath(@__DIR__, "common.jl"))
 import XCALibre.ModelFramework: fields, update!
-import XCALibre: state_flux, conditions, conserved, physical_flux, wave_speed
+import XCALibre: boundary_law, state_flux, conditions, conserved, physical_flux, wave_speed
 import Adapt
 import XCALibre.Simulate as SI
 
@@ -13,6 +13,48 @@ settings(solver=nothing; preconditioner=Jacobi(), kw...) = SolverSetup(; solver,
 run_model(m, mesh; time, boundaries, initial=(;), solvers=map(_ -> settings(), boundaries), schemes=map(_ -> Schemes(), boundaries)) =
     run!(Simulation(Physics(domain=backend_mesh(TB, mesh), models=(m,)), Configuration(; schemes, solvers, boundaries, initial); time, output=nothing))
 centres(mesh) = mesh.cells.centre
+
+# NEW SECTION: the faces of the boundary
+
+# a uniform flow carries φ, which diffuses; it crosses the patches that give the value: what it carries out elsewhere is the value of the cell
+struct Carried <: AbstractModel end
+fields(::Carried) = (phi=FieldSpec(ScalarField), U=FieldSpec(VectorField; solved=false), phif=work_field(FaceScalarField))
+@maths function update!((; phi, U, phif)::Carried)
+    phif .= flux(U)
+    solve!(Divergence(phif, phi) - Laplacian(0.5, phi) == 1.0*2.0)
+end
+
+# φ + 0.3 ∂φ/∂n is given
+struct Both{P,V} <: AbstractBoundary
+    patch::P
+    value::V
+end
+@maths boundary_law((; value)::Both) = Mixed(1.0, 0.3, value)
+
+@testset "a linear field is the solution on cells of any shape, by its value, its normal gradient or both on the patches: $name" for (name, mesh) ∈ on_device((
+        ("skewed quads", test_mesh_2d(8, 8; skew=0.4, jitter=0.2)), ("triangles", test_mesh_2d(8, 8; skew=0.3, jitter=0.2, cells=:tri)),
+        ("tetrahedra", test_mesh_3d(4, 4, 4; skew=0.2, jitter=0.1, cells=:tet))), 1)
+    φ(x) = 1 + 2x[1] - 0.7x[2]
+    ∇φ = SVector(2.0, -0.7, 0.0)
+    slope(n) = only(∇φ ⋅ mesh.faces.normal[first(p.IDs_range)] for p ∈ mesh.boundaries if p.name === n)
+    condition(n, g=slope(n)) = n ∈ (:left, :right) ? DirichletFunction(n, (x, t, i) -> φ(x)) : n === :bottom ? Both(n, (x, t, i) -> φ(x) + 0.3g) : NeumannFunction(n, (x, t, i) -> g)
+    sim = run_model(Carried(), mesh; time=Steady(iterations=300, stop_when=Converged(1e-13)), initial=(U=[1.0, 0.0, 0.0], phi=1.0),
+        boundaries=(phi=patch_bcs(mesh, condition), U=patch_bcs(mesh, n -> Dirichlet(n, [1.0, 0.0, 0.0]))),
+        solvers=(phi=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), rtol=1e-10, atol=1e-13),),
+        schemes=(phi=Schemes(divergence=LinearUpwind(), laplacian=Corrected(), gradient=LeastSquares()),))
+    @test values_of(sim, :phi) ≈ φ.(centres(mesh)) rtol=1e-8
+    @test maximum(g -> norm(g - ∇φ), host_cells(TB, sim.region.domain, sim[grad(:phi)])) < 1e-6
+end
+
+TB.name === :cpu && @testset "the explicit corrections converge on cells sheared by $skew, the sides open or given" for skew ∈ (1.0, 3.0), open ∈ (true, false)
+    mesh = test_mesh_2d(8, 8; skew)
+    φ = ScalarField(mesh)
+    bcs = bind_patches((; φ=[open && n !== :bottom ? Zerogradient(n) : Dirichlet(n, Float64(n === :bottom)) for n ∈ SIDES]), mesh).φ
+    e = Equation(-Laplacian(1.0, φ) == Source(1.0); name=:φ, mesh, bcs, schemes=Schemes(gradient=LeastSquares()), relaxation=nothing, solver=settings(Cg(); rtol=1e-12))
+    change(n) = (φ₀ = zeros(length(φ)); foreach(_ -> (φ₀ .= φ.values; solve!(e)), 1:n); maximum(abs, φ.values .- φ₀))
+    first_change = change(15)
+    @test change(15) < 0.7first_change
+end
 
 # NEW SECTION: functions of the unknown
 

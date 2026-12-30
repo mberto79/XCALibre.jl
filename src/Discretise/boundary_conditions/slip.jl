@@ -24,3 +24,4 @@ Slip(name::Symbol) = Slip(name, 0)
 
 @maths boundary_law(::Slip) = Tangential()
 carries_shear(::Slip) = false
+impermeable(::Slip) = true

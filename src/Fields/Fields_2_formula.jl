@@ -20,6 +20,7 @@ struct Unstored{B}
 end
 Broadcast.broadcasted(::typeof(_unstored), x) = Unstored(x)
 Broadcast.materialize(u::Unstored) = _formula(u.expression)
+Broadcast.broadcastable(u::Unstored) = u.expression # stored at once: `φ .= @field(...)`
 
 # a field known by its name, in a formula written before the fields exist; `f(:φ)` may describe an object by name too (`grad(:T)`)
 struct FieldName <: AbstractField
@@ -42,7 +43,7 @@ Adapt.@adapt_structure Term
 @inline _parts(args::Tuple, x) = (_part(first(args), x), _parts(Base.tail(args), x)...)
 @inline _parts(::Tuple{}, x) = ()
 # a formula inside a formula is always the smaller one, which Julia 1.10 does not see: it gives up the type of the value
-VERSION < v"1.11" && for m ∈ (methods(_part)..., methods(_parts)..., methods(_values_at)..., which(getindex, Tuple{Pointwise,Integer}))
+VERSION < v"1.11" && for m ∈ (methods(_part)..., methods(_parts)..., methods(_values_at)..., which(getindex, Tuple{Formula,Integer}))
     m.recursion_relation = Returns(true)
 end
 
@@ -52,7 +53,7 @@ _formula(name::Symbol) = _formula(Ref(name))
 Base.@nospecializeinfer function _formula(@nospecialize(expression))
     fields = Untyped()
     t = _term!(fields, nothing, expression)
-    any(_named, fields) && return Pointwise(t, (fields...,)) # their precision is known once they are found
+    any(_named, fields) && return Formula(t, (fields...,)) # their precision is known once they are found
     T = @something(_first_precision(fields), _precision(expression), Some(nothing))
     t = _term!(empty!(fields), T, expression) # its constants in this precision before they are combined
     t isa Uniform && return uniform(_in_precision(T, t.value))
@@ -60,7 +61,7 @@ Base.@nospecializeinfer function _formula(@nospecialize(expression))
 end
 # constants in the precision of the fields, else of the constant fields
 _of_fields(::Slot, fields, T=nothing) = only(fields)
-_of_fields(t, fields, T=_first_precision(fields)) = all(φ -> φ isa Union{ConstantScalar,ConstantVector}, fields) ? uniform(_in_precision(T, _in_precision(T, t)(map(φ -> φ[1], fields)...))) : Pointwise(_in_precision(T, t), fields)
+_of_fields(t, fields, T=_first_precision(fields)) = all(φ -> φ isa Union{ConstantScalar,ConstantVector}, fields) ? uniform(_in_precision(T, _in_precision(T, t)(map(φ -> φ[1], fields)...))) : Formula(_in_precision(T, t), fields)
 _precision(φ) = _real(value_type(φ))
 _real(T) = T
 _real(::Type{<:Integer}) = nothing # an index or a flag has no precision to give
@@ -71,13 +72,13 @@ _first_precision(::Tuple{}) = nothing
 _first_precision(xs::Tuple) = (T = _precision(first(xs)); isnothing(T) ? _first_precision(Base.tail(xs)) : T)
 _first_precision(xs::Untyped) = (for x ∈ xs; T = _precision(x); isnothing(T) || return T; end; nothing)
 _named(φ) = φ isa FieldName
-_named(p::Pointwise) = any(_named, p.fields)
+_named(p::Formula) = any(_named, p.fields)
 # the fields a formula names, and the formula with `found(φ)` in their place
-field_names(p::Pointwise) = Tuple(unique(n for φ ∈ p.fields if _named(φ) for n ∈ field_names(φ)))
+field_names(p::Formula) = Tuple(unique(n for φ ∈ p.fields if _named(φ) for n ∈ field_names(φ)))
 field_names(φ::FieldName) = (φ.name,)
 field_names(n::Symbol) = (n,)
 field_names(x::Union{Tuple,AbstractVector}) = Tuple(n for y ∈ x for n ∈ field_names(y))
-resolve(found, p::Pointwise) = _of_fields(p.f, map(φ -> _named(φ) ? found(φ) : φ, p.fields))
+resolve(found, p::Formula) = _of_fields(p.f, map(φ -> _named(φ) ? found(φ) : φ, p.fields))
 
 # the part of the formula an expression is, its constants in the precision T; `fields` takes the fields it adds, each once
 Base.@nospecializeinfer function _term!(fields::Untyped, T, @nospecialize(x))
@@ -85,7 +86,7 @@ Base.@nospecializeinfer function _term!(fields::Untyped, T, @nospecialize(x))
     x isa Union{Number,StaticArray} && return Uniform(_in_precision(T, x))
     x isa Union{ConstantScalar,ConstantVector} && return Uniform(x[1])
     x isa Base.RefValue && (x[] isa Symbol || return Uniform(x[]); x = FieldName(x[]))
-    x isa Pointwise && return _within(x.f, _terms!(fields, T, x.fields))
+    x isa Formula && return _within(x.f, _terms!(fields, T, x.fields))
     k = findfirst(φ -> φ === x, fields)
     isnothing(k) && (push!(fields, x); k = length(fields))
     Slot{k}()

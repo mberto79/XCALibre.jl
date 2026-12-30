@@ -114,6 +114,10 @@ port_flux(law::FlowPort, ::PortSide{1,:he}, given, taken) = something(get(given,
 
 # NEW SECTION: the conditions of the patch
 
+# the flow crosses the patch with the values of the cell
+@inline Discretise.share(::FlowPort, side, r, face) = zero(face.delta)
+Simulate.gives_value(::PressurePort, ::Union{Outflow{:p},Inflow{:p}}) = true
+
 @maths boundary_law((; area)::FlowPort, ::Union{Outflow{:nut},Inflow{:nut}}) = Gradient(zero(area))
 @maths boundary_law((; mdotf, other)::FlowPort, ::Outflow{name}) where name = inlet_outlet(mdotf, getproperty(other, name))
 @maths boundary_law((; other)::FlowPort, ::Inflow{name}) where name = Value(getproperty(other, name))

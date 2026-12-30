@@ -43,6 +43,9 @@ function frame_flux(r::Region)
     end
 end
 frame_flux(::Nothing) = nothing
+# of the field `name`: where a source of its own equation moves the frame
+frame_flux(r::Region, ::Nothing) = nothing
+frame_flux(r::Region, name) = any(moves_frame, get(case_sources(r.models), name, ())) ? frame_flux(r) : nothing
 user_sources(::Nothing, name) = ()
 
 # every field given sources has an equation that took them

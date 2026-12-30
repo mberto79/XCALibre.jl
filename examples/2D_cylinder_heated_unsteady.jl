@@ -48,7 +48,7 @@ BCs =(
         p = [
             Zerogradient(:inlet, 0.0),
             Dirichlet(:outlet, pressure),
-            Zerogradient(:cylinder, 0.0),
+            Wall(:cylinder),
             Zerogradient(:bottom, 0.0),
             Zerogradient(:top, 0.0)
         ],

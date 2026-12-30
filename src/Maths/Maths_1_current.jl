@@ -15,6 +15,7 @@ mutable struct Maker
     seen::Tuple{Int,Int,Float64}
 end
 _state(m::Maker) = (sum(t -> t.writes, m.inputs; init=0), (m.timed ? (Int(m.region.clock.step), Float64(m.region.clock.time)) : (0, 0.0))...)
+Calculate.is_current(m::Maker) = (_inputs_current!(m); m.seen == _state(m))
 stamp!(m::Maker) = (m.seen = _state(m); nothing)
 forget!(m::Maker) = (m.seen = (-1, 0, NaN); nothing)
 
@@ -92,11 +93,11 @@ visit(v, @nospecialize(x)) = (_visit(v, x); v)
 _visit(v, ::Union{Number,Symbol,AbstractArray,AbstractMesh,Nothing,Type,AbstractString,Track,UnitRange,Region}) = nothing
 _visit(v, ::Union{Function,XCALibreUserFunctor}) = (v.timed[] = true; nothing) # a value given as a function of position and time
 _visit(v, @nospecialize(x::Union{Tuple,NamedTuple})) = for k ∈ 1:nfields(x) _visit(v, getfield(x, k)) end
-_visit(v, p::Pointwise) = _visit(v, p.fields)
+_visit(v, p::Formula) = _visit(v, p.fields)
 _visit(v, x::NamedValue) = _read!(v, x.track)
 _visit(v, φ::AbstractField) = (t = track(φ); isnothing(t) ? _visit_parts(v, φ) : _read!(v, t))
 _visit(v, W::StateField) = _visit(v, W.fields)
-_visit(v, x::Union{Grad,Div}) = _read!(v, track(x.result))
+_visit(v, x::Grad) = _read!(v, track(x.result))
 _visit(v, x::FaceView) = isnothing(maker(x.result)) ? _visit(v, (x.field, x.flux, x.scheme, x.grad, x.bcs)) : _read!(v, track(x.result))
 _visit(v, e::Equation) = _read!(v, e.state.track)
 _visit(v, bc::AbstractBoundary) = (prepares(bc) && _read!(v, v.region.prepared); _visit_parts(v, bc))

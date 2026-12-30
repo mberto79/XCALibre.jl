@@ -175,7 +175,7 @@ end
 
 Relaxation of the unknown of an equation with `FieldRelaxation()` towards its copy before the last
 `solve!`, `φ ← φ₀ + α(φ - φ₀)`, `α` being `relax` of its solver settings; the final corrector of a step (`final=true`)
-is not relaxed. Pointwise on owned and ghost cells, so a distributed unknown keeps current ghosts without an exchange.
+is not relaxed. On owned and ghost cells alike, so a distributed unknown keeps current ghosts without an exchange.
 """
 relax!(e::Equation; final=false) = (_need_matrix(e); _relax!(e.method.relaxation, e, final))
 _relax!(r, e, final) = throw(ArgumentError("relax!($(e.name)): only an equation bound with relaxation=FieldRelaxation() is " *
@@ -197,7 +197,7 @@ apply_bound!((lo, hi)::Tuple{Any,Any}, e) =
 _bound_work(e) = _has_matrix(e) ? (e.eqn.equation.Fx, e.eqn.equation.R) : (e.method.residual.values, e.method.fluxes.values)
 # a limit is a number or a formula of cell fields
 _limit_value(x) = x
-_limit_value(x::Pointwise) = Base.broadcasted(x.f, map(φ -> φ.values, x.fields)...)
+_limit_value(x::Formula) = Base.broadcasted(x.f, map(φ -> φ.values, x.fields)...)
 
 function _remove_source!(e::Equation{<:AbstractVectorField}, s)
     (; bx, by, bz) = e.eqn.equation
@@ -286,6 +286,6 @@ end
 @inline _with_solved_flux(F, t, face::BoundaryFace, at) = F + law_flux((t,), t.phi[face.cell], at.bc, at.law, face)
 @inline function _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::BoundaryFace, at)
     F = _add_flux(F, boundary_flux(at.law, face, t.sign, t.flux[face.index], t.phi[face.cell], at.previous, at.lagged))
-    _add_flux(F, scaled(t.sign, _explicit_sum(t.grad, t, at.bc, at.law, face)))
+    _add_flux(F, scaled(t.sign, _assembled_sum(t.grad, t, at.bc, at.law, face)))
 end
 

@@ -55,9 +55,9 @@ Adapt.adapt_structure(::Fix, f::XCALibreUserFunctor) = held(f)
 held(f) = isbits(f) ? Held(f) : f
 Adapt.adapt_structure(to::Fix, c::Clock{T}) where T = Clock{Fixed{T}}(ntuple(i -> adapt(to, getfield(c, i)), Val(fieldcount(Clock)))...)
 function Adapt.adapt_structure(to::Fix, g::Grad{S}) where S
-    isnothing(g.raw) && any(h -> h === g, to.refreshed) || throw(ArgumentError(
-        "no reverse pass through a gradient that the equation does not refresh itself (of a solver's `grad`, of `bindings` or a copy of a raw one)"))
-    Grad{S}(g.field, g.result, g.correctors, g.mesh, adapt(to, g.limiter), g.bcs, g.buffer, g.work, adapt(to, g.clock), g.raw)
+    any(h -> h === g, to.refreshed) || throw(ArgumentError(
+        "no reverse pass through a gradient that the equation does not refresh itself (of a solver's `grad` or of `bindings`)"))
+    Grad{S}(g.field, g.result, g.correctors, g.mesh, adapt(to, g.limiter), g.bcs, g.buffer, adapt(to, g.clock), nothing) # its raw one is made apart
 end
 
 # a gradient with its conditions by their types

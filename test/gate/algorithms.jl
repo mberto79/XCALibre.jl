@@ -196,11 +196,11 @@ if TB.name === :cpu
         sim = start_run!(Simulation(model, config; kw...))
         ρ0 = Array(sim[:rho].values)
         step!(sim)
-        divF = Div(sim[:mdotf]; mesh=model.domain)
-        div!(divF)
+        divF = ScalarField(model.domain)
+        div!(divF, sim[:mdotf], model.domain)
         dρdt = (Array(sim[:rho].values) .- ρ0) ./ 1e-4
         mixture && @test maximum(abs, dρdt) > 1 # they settle
-        @test maximum(abs, dρdt .+ Array(divF.result.values)) < 1e-9*2500/1e-4
+        @test maximum(abs, dρdt .+ Array(divF.values)) < 1e-9*2500/1e-4
         @test maximum(abs, Array(sim[:U].x.values) .- 1) < 1e-10
         finish!(sim)
     end
@@ -240,13 +240,13 @@ end
 
 # NEW SECTION: shared gradients
 @testset "shared gradients" begin
-    # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection
-    TB.name === :cpu && @testset "SST convection limits copies of the raw k and ω gradients" begin
+    # SST reads raw ∇k, ∇ω for cross-diffusion and limited ones for convection
+    TB.name === :cpu && @testset "SST convection reads limited k and ω gradients, diffusion the raw ones" begin
         model, config, kw = incompressible(TB; iterations=3, turbulence=KOmegaSST(), variant=true)
         sim = bound((model, config, kw))
         @test all((:k, :omega)) do n
-            g, raw = only(solved(sim, n).gradients), XCALibre.Maths.gradient(sim.region, sim[n]; limited=false)
-            g !== raw && g.raw === raw
+            g, raw = solved(sim, n).gradients
+            raw === XCALibre.Maths.gradient(sim.region, sim[n]; limited=false) && g !== raw && g.raw === raw
         end
     end
 
@@ -267,8 +267,8 @@ end
 const CAV = test_mesh_2d(16, 16)
 const CAV_ZONE = add_cellgroup!(test_mesh_2d(16, 16), :zone, Circle([0.5, 0.5], 0.25))
 
-function cavity(tb, dt, scheme, alg; tend=4.0, zone=false)
-    m = backend_mesh(tb, zone ? CAV_ZONE : CAV)
+function cavity(tb, dt, scheme, alg; tend=4.0, zone=false, ncorrectors=0, mesh=zone ? CAV_ZONE : CAV, velocity=Schemes())
+    m = backend_mesh(tb, mesh)
     cpiso = alg === :cpiso
     sources = zone ? (U=(RotatingZone(:zone; omega=2, axis=(0, 0, 1), origin=(0.5, 0.5, 0)),),) : (;)
     model = Physics(flow=cpiso ? Compressible() : Incompressible(),
@@ -277,14 +277,14 @@ function cavity(tb, dt, scheme, alg; tend=4.0, zone=false)
     w = [0.0, 0.0, 0.0]
     walls = (:left, :right, :bottom, :top)
     bcs = (U=[Wall(:left, w), Wall(:right, w), Wall(:bottom, w), Dirichlet(:top, [1.0, 0.0, 0.0])], p=[Wall(n) for n ∈ walls])
-    solvers, schemes = (U=tight12(Bicgstab()), p=tight12(cpiso ? Bicgstab() : Cg())), (U=Schemes(), p=Schemes())
+    solvers, schemes = (U=tight12(Bicgstab()), p=tight12(cpiso ? Bicgstab() : Cg())), (U=velocity, p=Schemes())
     initial = (U=w, p=cpiso ? 1e5 : 0.0)
     if cpiso
         bcs = (; bcs..., T=[Dirichlet(n, 300.0) for n ∈ walls])
         solvers, schemes = (; solvers..., T=tight12(Bicgstab())), (; schemes..., T=Schemes())
         initial = (; initial..., T=300.0, rho=1e5/(287.0*300.0))
     end
-    config = Configuration(; algorithm=cpiso ? CPISO() : PISO(pref=0.0), solvers, schemes, boundaries=bcs,
+    config = Configuration(; algorithm=cpiso ? CPISO() : PISO(; pref=0.0, ncorrectors), solvers, schemes, boundaries=bcs,
         initial)
     sim = run!(Simulation(model, config; time=Transient(scheme; dt, iterations=round(Int, tend/dt)), output=nothing))
     p = gather_cells(tb, m, sim[:p].values)
@@ -346,6 +346,12 @@ const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(
         @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-3
         @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.025
     end
+end
+
+# the old flux a face keeps is compared with that of the old cell values, both by the interpolation of the velocity
+TB.name === :cpu && @testset "piso cavity of distorted triangles, SkewCorrected(): steady state independent of Δt" begin
+    of(dt) = cavity(TB, dt, Euler(), :piso; tend=8.0, ncorrectors=2, mesh=test_mesh_2d(8, 8; jitter=0.2, cells=:tri), velocity=Schemes(gradient=LeastSquares(), interpolation=SkewCorrected()))
+    @test maximum(norm(a - b, Inf) for (a, b) ∈ zip(of(0.1), of(0.02))) < 0.03
 end
 
 TB.name === :cpu && @testset "flux_memory: none for an LES model, full otherwise, or as asked" begin
@@ -578,9 +584,9 @@ end
     model = Physics(model.flow, model.material, model.turbulence, model.energy, (continuity=(S,),),
         model.models, model.domain)
     sim = run!(Simulation(model, config; kw...))
-    d = Div(sim[:phif]; mesh=model.domain)
-    div!(d)
-    @test maximum(abs, host_cells(TB, model.domain, d.result) .- [S(x, 0.0) for x ∈ mesh.cells.centre]) < 1e-10
+    d = ScalarField(model.domain)
+    div!(d, sim[:phif], model.domain)
+    @test maximum(abs, host_cells(TB, model.domain, d) .- [S(x, 0.0) for x ∈ mesh.cells.centre]) < 1e-10
 end
 
 struct Generation <: AbstractSource end

@@ -44,7 +44,7 @@ function _reorder_mesh!(mesh, method)
     nfaces = length(mesh.face_area)
     nnodes = length(mesh.node_coords)
     nbfaces = length(mesh.boundary_cellsID)
-    (; cell_faces_range, cell_neighbours, face_ownerCells) = mesh
+    (; cell_faces_range, cell_sides, cell_neighbours, face_ownerCells) = mesh
 
     perm = method === :rcm ? _rcm(ncells, u -> cell_faces_range[u], cell_neighbours, TI) :
         method === :morton ? _morton_permutation(mesh.cell_centre, TI) :
@@ -76,14 +76,18 @@ function _reorder_mesh!(mesh, method)
         length(mesh.node_cells), length(mesh.cell_faces)))
 
     # cells
-    for a ∈ (mesh.cell_centre, mesh.cell_volume, mesh.cell_nodes_range, mesh.cell_faces_range, mesh.cell_group)
+    for a ∈ (mesh.cell_centre, mesh.cell_volume, mesh.cell_nodes_range, cell_faces_range, cell_sides, mesh.cell_group)
         _permute!(a, perm, done)
     end
+    mesh isa SurfaceMesh && _permute!(mesh.cell_normal, perm, done)
     _reorder_lists!(mesh.cell_nodes, mesh.cell_nodes_range, buffer, n -> inperm[n])
     cell_nsign = mesh.cell_nsign
-    _reorder_lists!(mesh.cell_faces, cell_faces_range, buffer, f -> ifperm[f], cell_nsign, copy(cell_nsign))
-    for r ∈ cell_faces_range
-        _sort_cell_faces!(mesh.cell_faces, cell_nsign, r)
+    _reorder_lists!(mesh.cell_faces, cell_sides, buffer, f -> ifperm[f], cell_nsign, copy(cell_nsign))
+    for (i, side) ∈ enumerate(cell_sides)
+        k = first(side) + length(cell_faces_range[i])
+        cell_faces_range[i] = typeof(side)(first(side), k - 1)
+        _sort_cell_faces!(mesh.cell_faces, cell_nsign, first(side):k-1)
+        _sort_cell_faces!(mesh.cell_faces, cell_nsign, k:last(side))
     end
 
     # faces
@@ -99,8 +103,7 @@ function _reorder_mesh!(mesh, method)
     for f ∈ 1:nbfaces
         mesh.boundary_cellsID[f] = face_ownerCells[f][1]
     end
-    boundary_cell_faces!(mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces,
-        mesh.boundary_cellsID)
+    boundary_cell_faces!(mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces, mesh.boundary_cellsID)
     mesh.face_groups .= _renumbered(mesh.face_groups, ifperm)
     c = mesh.connections
     if !isempty(c)
@@ -109,7 +112,7 @@ function _reorder_mesh!(mesh, method)
         c.pair .= c.pair[view(fperm, 1:nbfaces)]
     end
     # each neighbour is the other cell of the (reordered) face
-    for (i, r) ∈ enumerate(cell_faces_range), j ∈ r
+    for (i, r) ∈ enumerate(cell_sides), j ∈ r
         o = face_ownerCells[mesh.cell_faces[j]]
         cell_neighbours[j] = o[1] == i ? o[2] : o[1]
     end

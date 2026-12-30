@@ -1,5 +1,5 @@
 export XCALibreUserFunctor, BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, Directed, LaggedValue
-export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, outflow, out_of_plane, connects, leaves_value, foam_patch_type
+export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, gives_value, share, iswall, wall_patches, carries_shear, outflow, out_of_plane, connects, leaves_value, foam_patch_type
 
 # NEW SECTION: responses
 
@@ -94,8 +94,15 @@ end
     s === :delta && return @inbounds getfield(f, :faces).delta[getfield(f, :index)]
     s === :normal && return @inbounds getfield(f, :faces).normal[getfield(f, :index)]
     s === :centre && return @inbounds getfield(f, :faces).centre[getfield(f, :index)]
+    s === :offset && return _offset(getfield(f, :faces), getfield(f, :index))
     getfield(f, s)
 end
+# apart: a property that reads another of the same face has no type on a GPU
+@inline _offset(faces, i) = @inbounds faces.delta[i]*(faces.e[i] - faces.normal[i])
+
+# from the centre of the cell to the foot of the normal through the centre of the face, at the distance `delta` from it: `offset`, zero on an
+# orthogonal cell. A response is a relation between the face and the value there
+@inline at_foot(φP, ∇φP, face) = (c = face.offset; iszero(c) ? φP : φP + reconstruct(∇φP, c))
 
 _float(face::BoundaryFace) = eltype(getfield(face, :faces).area)
 
@@ -164,7 +171,7 @@ abstract type XCALibreUserFunctor end
 @inline at_face(f, here) = f(here.face.centre, here.time, here.face.patch_index)
 # at the face: the value of its cell, of the face itself, or of the face in an array of the patch
 @inline there(x, here::Here) = x
-@inline there(φ::Union{AbstractField,Pointwise}, here::Here) = @inbounds φ[here.face.cell]
+@inline there(φ::Union{AbstractField,Formula}, here::Here) = @inbounds φ[here.face.cell]
 @inline there(φ::Union{FaceScalarField,FaceVectorField}, here::Here) = @inbounds φ[here.face.index]
 @inline there(xs::AbstractVector, here::Here) = @inbounds xs[here.face.patch_index]
 @inline there(x::StaticArray, here::Here) = x
@@ -183,8 +190,7 @@ end
 """
     impermeable(bc)
 
-`true` for a condition with no convective flux through its faces where it fixes the value (a wall
-on the velocity).
+`true` for a condition of a patch that nothing flows through: a wall, a plane of symmetry.
 """
 impermeable(bc) = false
 impermeable(r::Tangential) = iszero(r.uₙ)
@@ -192,10 +198,10 @@ impermeable(r::Tangential) = iszero(r.uₙ)
 """
     upwind_biased(scheme)
 
-`true` for a convection scheme whose boundary faces take upwind values; `Linear` is the exception.
+`true` for a convection scheme whose boundary faces take upwind values; `Linear` and `SkewCorrected` are the exceptions.
 """
 upwind_biased(scheme) = true
-upwind_biased(::Linear) = false
+upwind_biased(::Union{Linear,SkewCorrected}) = false
 
 # component i of a boundary value; a number stands for every component
 @inline pick(x::Number, i) = x
@@ -224,8 +230,16 @@ end
 @inline _explicit_rhs(b, ::Nothing, σ, i) = b
 @inline _explicit_rhs(b, flux, σ, i) = b - σ*pick(flux, i)
 
-# the non-orthogonal correction stops at the boundary
-@inline explicit_flux(::NonOrthogonal, t, bc, r, face) = nothing
+# the normal gradient of the law from the value at the foot of the normal, less that from the value of the cell, which the row has
+@inline function explicit_flux(p::NonOrthogonal, t, bc, r, face)
+    φP, ∇φP = (@inbounds t.phi[face.cell]), (@inbounds p.grad[face.cell])
+    _times_flux(normal_gradient(bc, r, at_foot(φP, ∇φP, face), face), normal_gradient(bc, r, φP, face), (@inbounds t.flux[face.index])*face.area)
+end
+@inline assembled_flux(p::NonOrthogonal, t, bc, r, face) = @inbounds p.store[face.index]
+@inline assembled_flux(p::NonOrthogonal{<:Any,Nothing}, t, bc, r, face) = explicit_flux(p, t, bc, r, face)
+@inline assembled_flux(p, t, bc, r, face) = explicit_flux(p, t, bc, r, face)
+@inline _times_flux(::Nothing, ::Nothing, ΓA) = nothing
+@inline _times_flux(g, g₀, ΓA) = ΓA*(g - g₀)
 # the cross diffusion reads the owner's gradient: K n - (n·K·n) n is tangential, so its normal part is not needed
 @inline explicit_flux(p::CrossDiffusion, t, bc, r, face) =
     cross_diffusion((@inbounds p.K[face.index]), face.normal, (@inbounds p.grad[face.cell]), face.area)
@@ -238,8 +252,9 @@ end
 @inline explicit_flux(p::ElasticRest, t, bc, r, face) = (f = face.index;
     elastic_rest(_gradient_at(p.grad, t.phi, bc, r, face), (@inbounds p.λ[f]), (@inbounds p.μ[f]), face.normal)*face.area)
 # the cell gradient with the normal gradient of the law
-@inline _gradient_at(∇U, U, bc, r, face) = (c = face.cell;
-    _patch_gradient((@inbounds ∇U[c]), normal_gradient(bc, r, (@inbounds U[c]), face), face.normal))
+@inline _gradient_at(∇U, U, bc, r, face) = (∇UP = @inbounds ∇U[face.cell];
+    _patch_gradient(∇UP, normal_gradient(bc, r, at_foot((@inbounds U[face.cell]), ∇UP, face), face), face.normal))
+# convection carries the value of the condition with that of the centre of the cell: taken anywhere beside the flow through it, it is unstable
 @inline function lower_term(op::Divergence, t, bc, r, face, i)
     ϕ = t.sign*(@inbounds t.flux[face.index])
     bounded(op.scheme) ? lower_bounded(bc, r, face, ϕ, t.phi, i) :
@@ -316,7 +331,8 @@ end
 """
     face_value(r::BoundaryResponse, φP, face)
 
-The boundary face value of response `r`, with `φP` the owner-cell value.
+The boundary face value of response `r`, with `φP` the value of the cell at the foot of the normal through the face centre: that of
+its centre on an orthogonal cell.
 """
 @inline face_value(r::Value, φP, face) = r.value
 @inline face_value(r::Gradient, φP, face) = φP + face.delta*expand(r.g, φP)
@@ -329,15 +345,40 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
 # a condition may override the face value of its response
 @inline face_value(bc, r, φP, face) = face_value(r, φP, face)
 
+"""
+    share(r::BoundaryResponse, face)
+    share(bc, r::BoundaryResponse, face)
+
+The part of the value at the foot of the normal in the face value of response `r`: 1 where it gives the normal gradient or the face value follows that value, between
+0 and 1 for a `Mixed` one, 0 (default) where it gives the value. A condition that gives the face the value of the cell, wherever the cell lies beside
+it, states `share(::MyBC, r, face) = zero(face.delta)`: so do those of an open patch, where the flow carries that value out.
+"""
+@inline share(r, face) = zero(face.delta)
+@inline share(::Union{Gradient,Tangential}, face) = one(face.delta)
+@inline share(r::Mixed, face) = r.b/(r.a*face.delta + r.b)
+@inline share(bc, r, face) = share(r, face)
+
 # conditions with a law: the face value of their response
-@inline function boundary_interpolation!(BC::AbstractBoundary, phif, phi, faces, boundary_cellsID, time, fID)
+@inline function boundary_interpolation!(BC::AbstractBoundary, phif, phi, around, time, fID)
     @inbounds begin
-        cID = boundary_cellsID[fID]
-        face = BoundaryFace(faces, fID, cID, fID - patch_faces(BC).start + 1)
-        phif[fID] = face_value(BC, respond(BC, face, time), phi[cID], face)
+        cID = around.boundary_cells[fID]
+        face = BoundaryFace(around.faces, fID, cID, fID - patch_faces(BC).start + 1)
+        phif[fID] = face_value_of(BC, phi, face, time, around)
     end
     nothing
 end
+@inline function face_value_of(bc, φ, face, time, around)
+    r, φP = respond(bc, face, time), @inbounds φ[face.cell]
+    v = face_value(bc, r, φP, face)
+    around.carried && return v
+    step = step_to_foot(share(bc, r, face), f -> (@inbounds φ[f.N] - φ[f.P]), v - φP, face, around)
+    iszero(step) ? v : within(bc.patch.range, face_value(bc, r, φP + step, face), v)
+end
+# `v` no more than half the way from v₀ to a bound of the field
+@inline within(::Nothing, v, v₀) = v
+@inline within((lo, hi)::Tuple, v, v₀) = clamp(v, (v₀ + lo)/2, (v₀ + hi)/2)
+# from the centre of the cell to the foot of the normal, `J` the step to the face without it
+@inline step_to_foot(α, to::S, J, face, around) where S = iszero(α) || iszero(face.offset) ? zero(J) : offset_step(to, J, α, face, around)
 
 # NEW SECTION: normal gradient and boundary flux
 
@@ -345,7 +386,7 @@ end
     normal_gradient(r::BoundaryResponse, φP, face)
 
 The normal gradient of the field at the face (velocity: wall shear, viscous stress, forces), with `φP`
-the owner-cell value; `nothing` where the response gives none, so the owner-cell gradient is kept.
+the value of the cell at the foot of the normal, as for [`face_value`](@ref); `nothing` where the response gives none, so the owner-cell gradient is kept.
 """
 @inline normal_gradient(r::Value, φP, face) = (convert(typeof(φP), r.value) - φP)/face.delta
 @inline normal_gradient(r::Gradient, φP, face) = convert(typeof(φP), expand(r.g, φP))
@@ -369,7 +410,7 @@ from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
 """
 @inline function boundary_gradient(BC, Uc, Mc, faces, fID, time)
     @inbounds face = BoundaryFace(faces, fID, faces.ownerCells[fID][1], fID - patch_faces(BC).start + 1)
-    _patch_gradient(Mc, normal_gradient(BC, respond(BC, face, time), Uc, face), face.normal)
+    _patch_gradient(Mc, normal_gradient(BC, respond(BC, face, time), at_foot(Uc, Mc, face), face), face.normal)
 end
 
 # the viscous stress per unit viscosity through boundary face `fID`, (M_b + dev2(M_bᵀ))·n: the Laplacian and transpose
@@ -443,6 +484,14 @@ does not, a lagged pressure value adjusts the boundary mass flux.
 """
 fixes_value(bc) = true
 fixes_value(::AbstractNeumann) = false
+
+"""
+    gives_value(bc)
+
+`true` for a condition that gives the value of its field on the patch, so that the field needs no reference value of its own.
+"""
+gives_value(bc) = false
+gives_value(::AbstractDirichlet) = true
 
 # change of the face flux of an assembled Laplacian (σ, face diffusivity Γ) after its solve, φ_prev the
 # cell values before it (kept only where a lagged value needs them); `nothing`: none

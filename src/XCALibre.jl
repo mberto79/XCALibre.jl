@@ -44,7 +44,7 @@ const INTERNAL = (:T, :Across, :rotate, :PatchPair, :AbstractEquation, :Model, :
     :sum2, :dot2, :ScalarFloat, :unwrap, :VTKWriter2D, :VTKWriter3D, :AbstractDummyTurbulenceModel, :is_boundary,
     :in_cellgroup, :carries_derivatives, :VCycle, :AMGSymmetricSweep, :mu_high_fidelity_H2, :mu_high_fidelity_N2, :thermal_conductivity_H2,
     :thermal_conductivity_N2, :InterfaceFacets, :ldiv!, :total_boundary_faces, :convert_mesh_float, :global_cell_index, :check_kernel_args, :SparseXCSR,
-    :is_report_rank, :limiter_ratio, :limiter_work, :green_gauss!, :least_squares!, :neighbour_sum!, :nonorthogonal_flux, :cross_matrix,
+    :is_report_rank, :limiter_ratio, :limited, :Around, :fold_neighbours, :green_gauss!, :least_squares!, :neighbour_sum!, :nonorthogonal_flux, :cross_matrix,
     :cell_normals!, :edge_normal, :face_polygons, :gauss_legendre, :FirstTouch, :allgather, :global_sum!,
     :calculate_surface_tension, :read_UNV3, :check_face_owners, :check_cell_face_nodes, :check_node_cells, :check_all_cell_faces, :check_boundary_faces)
 for M ∈ (Multithread, Mesh, FoamMesh, Fields, ModelFramework, TimeIntegration, Discretise, Solve, Calculate, Equations, Maths, ModelPhysics, Simulate,

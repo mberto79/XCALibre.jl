@@ -35,7 +35,7 @@ feature_rows(r::Region, x) = throw(ArgumentError("FeatureBuffer: a feature is a 
 function feature_rows(r::Region, i::Invariants)
     G, n = _of_cells(r, i.of), i.of isa Symbol ? i.of : Symbol(:grad, i.of.field)
     G isa Union{TensorField,SymmetricTensorField} || throw(ArgumentError("invariants: `$n` is not a tensor field of the region"))
-    ("S:S($n)" => Pointwise(magsqr ∘ symm, G), "W:W($n)" => Pointwise(magsqr ∘ skew, G))
+    ("S:S($n)" => Formula(magsqr ∘ symm, G), "W:W($n)" => Formula(magsqr ∘ skew, G))
 end
 _of_cells(r, x) = (φ = quantity_of(r, x); of_faces(φ) ? throw(ArgumentError("a feature is of the cells, and `$x` of the faces")) : φ)
 function Calculate.refresh!(X::FeatureBuffer, r::Region)

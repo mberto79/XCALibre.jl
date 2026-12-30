@@ -171,11 +171,23 @@ function _foreach(f::F, field) where F
     nothing
 end
 
-# the fixed chunks of xmul! and first touch, chunk c on thread c, so each thread keeps the cells whose pages sit in its NUMA domain
+# thread c begins with chunk c, as xmul! and first touch, whose pages sit in its NUMA domain, and then helps with the blocks that slower threads have left:
+# cores differ in speed. `CPU(static=true)` keeps to the chunks
 function _foreach_launch(f::F, arr, ::CPU, s) where F
     n, k = length(arr), Threads.nthreads()
     (k == 1 || n <= _cpu_workgroup(s, n)) && return _foreach_index(f, 1:n)
-    _each_chunk_task(c -> _foreach_index(f, _chunk(n, k, c)), k)
+    s.static && return _each_chunk_task(c -> _foreach_index(f, _chunk(n, k, c)), k)
+    taken = zeros(Int64, 8k) # of each chunk, a cache line apart
+    GC.@preserve taken _each_chunk_task(c -> _share_chunks(f, n, k, c, pointer(taken)), k)
+end
+const _BLOCKS = 16 # of a chunk
+function _share_chunks(f::F, n, k, c, taken) where F
+    for q ∈ Iterators.flatten((c:k, 1:c-1))
+        counter, chunk = taken + 64*(q - 1), _chunk(n, k, q)
+        while unsafe_load(counter, :monotonic) < _BLOCKS && (b = first(unsafe_modify!(counter, +, 1, :monotonic)) + 1) <= _BLOCKS
+            _foreach_index(f, chunk[_chunk(length(chunk), _BLOCKS, b)])
+        end
+    end
 end
 @inline function _foreach_index(f::F, r) where F
     for i ∈ r

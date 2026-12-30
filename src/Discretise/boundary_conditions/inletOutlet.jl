@@ -26,4 +26,5 @@ InletOutlet(name::Symbol) = InletOutlet(name, 0)
 @inline inlet_outlet(flux::T, value) where T = flux < zero(T) ? Mixed(one(T), zero(T), value) : Mixed(zero(T), one(T), zero(value))
 
 fixes_value(::InletOutlet) = false
+@inline share(::InletOutlet, r, face) = zero(face.delta)
 foam_patch_type(::InletOutlet) = :inletOutlet

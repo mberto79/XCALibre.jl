@@ -30,10 +30,10 @@ function _coupling(φ, terms, implicit, b, region, mesh, clock, time)
     common = (; region, mesh, clock)
     other = _name(b, φ)
     schemes, bcs = b.schemes[other], specialise(b.boundaries[other], φ, mesh, other)
-    ∇φ = any(t -> _reads_gradient(t, schemes), terms) ? _unknown_gradient(φ, nothing, schemes, common, bcs, b) : nothing
+    (; ∇φ, raw) = ∇s = _unknown_gradients(terms, φ, nothing, schemes, common, bcs, b)
     terms, coefficients = _face_coefficients(terms, b, common)
-    bound = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, correction=nothing, solved=1)), terms)
-    Coupling(φ, bound, bcs, (coefficients..., (isnothing(∇φ) ? () : (∇φ,))...), implicit, (; balance=cell_work(region, φ), fluxes=face_work(region, φ, mesh)))
+    bound = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, raw, correction=nothing, solved=1)), terms)
+    Coupling(φ, bound, bcs, (coefficients..., _made(∇s)...), implicit, (; balance=cell_work(region, φ), fluxes=face_work(region, φ, mesh)))
 end
 
 _balance!(R, c::Coupling, mesh, step, F; init=zero) =

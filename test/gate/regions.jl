@@ -47,6 +47,25 @@ TB.name === :cpu && @testset "two slabs in Float32: the analytic temperature to 
     @test maximum(cells(sim, :b)) ≈ 300 + 0.2625q/4 rtol=1e-5
 end
 
+# T is linear in each solid, its slope along the interface that of both and its flux across it too
+@testset "an interface oblique to the cells: linear temperatures are exact, conductivity ratio $ratio" for ratio ∈ on_device((1.0, 4.0), [2])
+    n = normalize(SVector(1.0, -0.3, 0.0))
+    ga = SVector(20.0, -10.0, 0.0)
+    gb = ga + (1/ratio - 1)*(ga ⋅ n)*n
+    T(g) = (x, t, i) -> 300 + g ⋅ (x - SVector(0.5, 0.0, 0.0))
+    part(x, kappa, g, sides) = (Physics(material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=on(test_mesh_2d(5, 4; lengths=(0.5, 0.4), origin=(x, 0.0), skew=0.3))),
+        Configuration(schemes=(T=Schemes(gradient=LeastSquares()),), boundaries=(T=[DirichletFunction(s, T(g)) for s ∈ sides],), initial=(T=300.0,),
+            solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), rtol=1e-12, atol=1e-14),)))
+    sim = run!(coupled((a=part(0.0, 1.0, ga, (:left, :bottom, :top)), b=part(0.5, ratio, gb, (:right, :bottom, :top))), joined(); iterations=100, tolerance=1e-12,
+        monitors=[InterfaceBalance(:wall)]))
+    for (at, g) ∈ ((:a, ga), (:b, gb))
+        m = SI.mesh(DR.find_run(sim, at).region)
+        x = gather_cells(TB, m, m.cell_centre)
+        @test cells(sim, at) ≈ [T(g)(c, 0, 0) for c ∈ x] rtol=1e-9
+    end
+    @test sim.interfaces[1].fluxes.Q[1] ≈ (ga ⋅ n)*0.4*sqrt(1 + 0.3^2) rtol=1e-6
+end
+
 # a bar in one mesh and in two regions; coupled in the matrix the split makes no difference, whatever the scheme
 function bar(split)
     part(mesh, ends, free) = (Physics(material=ConductingSolid(rho=2.0, cp=3.0, kappa=0.5), energy=Conduction(), domain=mesh),
@@ -76,9 +95,9 @@ function plate(; kappa=1.0, bottom=Dirichlet(:bottom, 340.0))
         Configuration(schemes=(T=Schemes(),), solvers=(T=tight(Cg(), 1.0),), initial=(T=300.0,),
             boundaries=(T=[Zerogradient(:left), Zerogradient(:right), bottom],))
 end
-function duct(; energy=SensibleEnthalpy(Tref=288.15), wall=[], steady=true)
-    mesh = on(test_mesh_2d(12, 6; lengths=(0.06, 0.02)))
-    s, r = Schemes(divergence=Upwind()), steady ? 0.7 : 1.0
+function duct(; energy=SensibleEnthalpy(Tref=288.15), wall=[], steady=true, divergence=Upwind(), skew=0.0)
+    mesh = on(test_mesh_2d(12, 6; lengths=(0.06, 0.02), skew))
+    s, r = Schemes(; divergence), steady ? 0.7 : 1.0
     Physics(; flow=WeaklyCompressible(), material=IdealGas(cp=1005.0, gamma=1.4, nu=1e-4, kappa=PrandtlNumber(0.7)), energy, domain=mesh),
         Configuration(schemes=(U=s, p=Schemes(), T=s), initial=(U=[1.0, 0, 0], p=1e5, T=300.0, rho=1e5/287/300),
             solvers=(U=tight(Bicgstab(), r), p=tight(Cg(), steady ? 0.3 : 1.0), T=tight(Bicgstab(), r)),
@@ -114,6 +133,17 @@ end
     faces = SI.patch_faces(sim.regions.fluid, :bottom)
     h = Array(SI.values_on_patch(only(sim.interfaces).sides[1], :he).values)
     @test sum(Array(keff.values)[faces].*(h .- Array(he.values)[1:12]))/0.02*12*0.005 ≈ Q[1] rtol=1e-6
+end
+
+# the flux that one side sends is the one its equation has at the wall, though the cells are oblique to it and the scheme reads a gradient too
+TB.name === :cpu && @testset "a channel of oblique cells over a heated plate, $divergence: what the flow takes in leaves the plate" for divergence ∈ (LinearUpwind(), Limited(LinearUpwind()))
+    sim = run!(coupled((fluid=duct(; divergence, skew=0.3), solid=plate()), (heated=Interface(:fluid => :bottom, :solid => :top; law=ConjugateHeat(), rtol=1e-8),); iterations=600))
+    Q = sim.interfaces[1].fluxes.Q
+    @test sim.status === :converged
+    @test Q[1] ≈ -Q[2] rtol=1e-7
+    r = sim.regions.fluid
+    F = own_fluxes!(FaceScalarField(SI.mesh(r)), only(e for e ∈ r.equations if e.unknown === r.fields.he))
+    @test Q[1] ≈ -sum(F.values[SI.patch_faces(r, :bottom)]) rtol=1e-6
 end
 
 # NEW SECTION: three regions, their files and restart

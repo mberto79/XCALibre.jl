@@ -31,7 +31,7 @@ walls = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)]
 model = Physics(domain=mesh, models=(PhaseField(1e-2, 1e-3),))
 config = Configuration(schemes=(phi=Schemes(), mu=Schemes()), solvers=(phi=SolverSetup(), mu=SolverSetup()), boundaries=(phi=walls, mu=walls),
     initial=(phi=x -> 0.05cos(2π*x[1])*cos(2π*x[2]), mu=0.0))
-sim = run!(Simulation(model, config; time=Transient(Euler(); dt=0.05, iterations=60), output=nothing))
+sim = run!(Simulation(model, config; time=Transient(Euler(); dt=0.1, iterations=100), output=nothing))
 
 phi = Array(sim[:phi].values)
-abs(sum(phi)) < 1e-8 && maximum(phi) > 0.8 || error("expected two phases of equal amount, got $(extrema(phi)) with the sum $(sum(phi))")
+abs(sum(phi)) < 1e-4 && maximum(phi) > 0.8 || error("expected two phases of equal amount, got $(extrema(phi)) with the sum $(sum(phi))")

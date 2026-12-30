@@ -15,8 +15,7 @@ solve!(e::TensorEquation; kw...) = map(e -> solve!(e; kw...), e.components)
 Base.show(io::IO, e::TensorEquation) = print(io, "TensorEquation(", join(keys(e.components), ", "), ")")
 
 function _component_equations(model, τ; name, mesh, bcs, storage, kw...)
-    isempty(mesh.connections) && !any(bc -> bc isa Union{Symmetry,Slip}, bcs) || throw(ArgumentError(
-        "equation $name: the components of a tensor are solved alone and take no `Periodic`, `Symmetry` or `Slip` patches, which join them"))
+    isempty(mesh.connections) || _joins_components("Periodic")
     names = part_names(τ)
     equations = Equation[]
     for (k, φ) ∈ enumerate(parts(τ))
@@ -29,8 +28,10 @@ function _component_equations(model, τ; name, mesh, bcs, storage, kw...)
 end
 _component(s::Source{<:AbstractTensorField}, name) = @set s.field = getproperty(s.field, name)
 _component(s, name) = s
-_component(bc, i, j) = !hasproperty(bc, :value) ? bc : bc.value isa AbstractMatrix ? (@set bc.value = bc.value[i, j]) :
-    bc isa DirichletFunction ? (@set bc.value = ComponentOf{i,j,typeof(bc.value)}(bc.value)) : bc
+_component(bc, i, j) = hasproperty(bc, :value) && bc.value isa AbstractMatrix ? (@set bc.value = bc.value[i, j]) : bc
+_component(bc::DirichletFunction, i, j) = @set bc.value = ComponentOf{i,j,typeof(bc.value)}(bc.value)
+_component(bc::Union{Symmetry,Slip}, i, j) = _joins_components(nameof(typeof(bc)))
+_joins_components(name) = throw(ArgumentError("the components of a tensor are solved alone and take no `$name` patches, which join them"))
 # a component of a tensor given as a function
 struct ComponentOf{I,J,F} <: XCALibreUserFunctor
     f::F

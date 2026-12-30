@@ -1,6 +1,5 @@
 
-potential_condition(bc::Union{AbstractDirichlet,ModelPhysics.TotalPressure}, value) = Dirichlet(bc.patch, value)
-potential_condition(bc, value) = connects(bc) ? bc : Zerogradient(bc.patch, value)
+potential_condition(bc, value) = connects(bc) ? bc : gives_value(bc) ? Dirichlet(bc.patch, value) : Neumann(bc.patch, value)
 
 # the velocity without divergence nearest to U: U - ∇Φ with ∇²Φ = ∇⋅U
 struct Projection <: AbstractModel end
@@ -26,7 +25,7 @@ function potential_flow!((; domain, flow), (; schemes, solvers, boundaries); nco
         (; schemes=(; schemes.U, Phi=schemes.p), solvers=(Phi=solvers.p,), boundaries=(; boundaries.U, Phi=of_potential)))
     declare!(region, :Uf, FieldSpec(FaceVectorField; of=:U), Projection())
     m = bound_to(region, Projection())
-    options = (correctors=ncorrectors, reference=isnothing(pref) && !any(bc -> bc isa Dirichlet, of_potential) ? zero(TF) : pref)
+    options = (correctors=ncorrectors, reference=isnothing(pref) && !any(gives_value, of_potential) ? zero(TF) : pref)
     define!(m -> update!(m; options...), m)
     update!(m; options...)
     refresh_reads!(region, at_faces(region, U))

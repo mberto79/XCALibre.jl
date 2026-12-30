@@ -28,7 +28,7 @@ BCs = (
             Wall(:outer_wall, [0,0,0]),
         ],
         p = [
-            Zerogradient(:inner_wall),
+            Wall(:inner_wall),
             Wall(:outer_wall),
         ]
     )

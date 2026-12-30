@@ -44,6 +44,6 @@ end
 
 # the rows of the cell field named `n`: itself, or each component of a vector or tensor
 feature_rows(m::AbstractMesh, ::Val{:cell_volume}) = ("cell_volume" => m.cell_volume,)
-feature_rows(n::Symbol, φ::Union{ScalarField,ConstantScalar,Pointwise}) = (String(n) => φ,)
+feature_rows(n::Symbol, φ::Union{ScalarField,ConstantScalar,Formula}) = (String(n) => φ,)
 feature_rows(n::Symbol, φ::Union{VectorField,TensorField,SymmetricTensorField}) = map((c, f) -> "$n$c" => f, part_names(φ), parts(φ))
 feature_rows(n::Symbol, φ) = throw(ArgumentError("the feature `$n` is a $(nameof(typeof(φ))): give a cell scalar, vector or tensor field"))

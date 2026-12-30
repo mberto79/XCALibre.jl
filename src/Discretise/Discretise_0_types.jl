@@ -2,7 +2,7 @@ export AbstractScheme, AbstractBoundary
 export InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint
 export patch_index, patch_faces
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
+export Linear, SkewCorrected, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
@@ -87,6 +87,16 @@ cell gradient is required (limited with `Schemes(limiter=...)`); an `Equation` b
 faces take the `LUST` coefficients; periodic patches also get the correction.
 """
 struct LUSTLU <: ConvectionScheme end
+
+@doc raw"""
+    SkewCorrected()
+
+Linear interpolation taken to the centre of the face. The line between the two cell centres of a skewed face passes it at the distance ``\mathbf{s}``,
+``\phi_f = w\phi_P + (1-w)\phi_N + \left[w(\nabla\phi)_P + (1-w)(\nabla\phi)_N\right]\cdot\mathbf{s}``. It equals `Linear()` where faces are not
+skewed and is exact for a linear field on any mesh, given such a gradient (`LeastSquares()`). For `Schemes(interpolation=SkewCorrected())`,
+`mean(φ; scheme=SkewCorrected())`, or convection.
+"""
+struct SkewCorrected <: ConvectionScheme end
 
 @doc raw"""
     LinearUpwind <: ConvectionScheme
@@ -230,15 +240,16 @@ abstract type AbstractNeumann <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
 
 # the patch of a bound BC, in place of the user's patch name: its index, faces, what its functions read and it keeps, by name, the
-# patch's boundary cells with their faces (for its own launches), and whether its law reads any of the data
-struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C,L}
+# patch's boundary cells with their faces (for its own launches), whether its law reads any of the data, and the range (lo, hi) of its field
+struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C,L,B}
     index::I
     faces::R
     data::D
     cells::C
     law::Val{L}
+    range::B
 end
-BoundPatch(index, faces, data=nothing, cells=nothing) = BoundPatch(index, faces, data, cells, Val(!isnothing(data)))
+BoundPatch(index, faces, data=nothing, cells=nothing, law=Val(!isnothing(data)); range=nothing) = BoundPatch(index, faces, data, cells, law, range)
 Adapt.@adapt_structure BoundPatch
 _bound(bc, p::BoundPatch) = p
 _bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh: give it in `Configuration(boundaries=...)`, which `Simulation` binds"))

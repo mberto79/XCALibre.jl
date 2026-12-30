@@ -29,7 +29,7 @@ function _limit_together!(limiter, g)
     ∇φ, ∇K, raw = g.φ.result, g.K.result, g.K.raw.result
     @. g.sum = g.φ.field + g.K.field
     @. ∇φ += raw
-    limit!(limiter, g.φ, g.sum, g.K.work)
+    limit!(limiter, g.φ, g.sum)
     @. ∇φ -= ∇K
 end
 

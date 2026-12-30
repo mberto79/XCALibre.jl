@@ -18,11 +18,12 @@ using XCALibre.Multithread: stash!
 using XCALibre.Mesh
 using XCALibre.Mesh: orthogonal_coefficient, to_owner, to_partner, displacement, across, local_index, turns, weight_delta_e, owner_cells, check_face_groups, has_facegroup
 using XCALibre.Fields
+using XCALibre.Fields: read_ghosts!
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.ModelFramework
 using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: ddt_diagonal, ddt_source, new_volume, old_volume, old_sum, stage_value
-using XCALibre.ModelFramework: NamedValue, Stored, Deferred, unmarked, find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name, turned_pairs
+using XCALibre.ModelFramework: NamedValue, Stored, Deferred, unmarked, find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, field_range, scoped_name, turned_pairs
 import XCALibre.ModelFramework: units, to_si, source_field
 import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!, contract, fields,
     begin_step!, source
@@ -36,6 +37,7 @@ include("Discretise_3_boundary_laws.jl")
 include("Discretise_4_assign_boundaries.jl")
 include("Discretise_5_apply_bcs.jl")
 include("Discretise_6_boundary_data.jl")
+include("Discretise_7_fit.jl")
 include("Discretise_7_sources.jl")
 
 include("boundary_conditions/1_boundary_interpolation.jl")

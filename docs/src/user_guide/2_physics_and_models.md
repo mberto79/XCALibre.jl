@@ -577,9 +577,11 @@ Zerogradient(name)
 
 - `name` is a symbol providing the boundary name
 
-Also assigns a zero-gradient condition, but explicitly: the gradient is set on
-the boundary faces directly. `Extrapolated` and `Zerogradient` therefore impose
-the same physical condition through different numerical routes.
+Gives the face the value of the cell too, implicitly: the condition of an outlet
+or a far field. `Extrapolated` and `Zerogradient` impose the same physical
+condition through different numerical routes. At a wall or a plane of symmetry use
+`Wall`, `Slip`, `Symmetry` or `Neumann(name, 0)`, which are more accurate where the
+cells are not orthogonal to the boundary ([Discretisation schemes](@ref)).
 
 ```julia
 FixedHeatFlux(name, value)
@@ -603,7 +605,7 @@ of the energy formulations without modification: the energy equation is
 assembled as `- Laplacian(keff, he)` with `keff` scaled to whichever variable is
 being solved (`k/cp` for `SensibleEnthalpy`, `k/cv` for `InternalEnergy`), so
 the specific heat cancels and the prescribed value is the heat flux in W/m^2 in
-every case. Setting `value = 0` reduces exactly to `Zerogradient`.
+every case. Setting `value = 0` gives an adiabatic wall.
 
 Note that prescribing the flux is not the same as resolving the wall
 temperature: on a wall-function mesh the near-wall thermal resistance is
@@ -622,8 +624,7 @@ NeumannFunction(name, func)
   calling convention as `DirichletFunction`.
 
 The face value is `φ_P + g δ`, with `δ` the distance from the cell centre to the face, and the
-diffusive boundary flux is `Γ g A`. A function returning zero reproduces `Zerogradient`, and a
-constant scalar `g` reproduces `Neumann(name, g)`. For example, a heat flux varying along a wall
+diffusive boundary flux is `Γ g A`. A constant scalar `g` reproduces `Neumann(name, g)`. For example, a heat flux varying along a wall
 of a steady conduction case:
 
 ```julia
@@ -676,7 +677,7 @@ MassFlowInlet
 
 ### `AbstractPhysicalConstraint` conditions
 
-`Wall` boundary conditions can be used to provide a boundary with a wall constraint. This boundary type, at present, can only be used to define vectors. For scalar quantities in wall regions a `Extrapolated` (zero gradient) should be imposed.
+`Wall` boundary conditions can be used to provide a boundary with a wall constraint. For the velocity it takes that of the wall, `Wall(name, [0.0, 0.0, 0.0])`; for a scalar such as the pressure, `Wall(name)`, the normal gradient is zero.
 ```julia
 Wall(name, value)
 ```

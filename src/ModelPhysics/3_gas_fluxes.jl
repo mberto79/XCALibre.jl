@@ -127,6 +127,7 @@ struct ViscousFlux{M,K,G} <: StateFlux
 end
 Adapt.@adapt_structure ViscousFlux
 conditions(::Union{InviscidFlux,ViscousFlux}) = (:U, :p, :T)
+foot_gradient((; gas)::ViscousFlux, φ) = φ === gas.T ? gas.gradT : φ === gas.U ? gas.gradU : nothing
 
 @inline function state_flux((; solver, gas)::InviscidFlux, face, scheme)
     UL, UR = face_states(scheme, gas.U, gas.gradU, face)
@@ -271,8 +272,8 @@ end
 @inline function state_flux((; μ, κ, gas)::ViscousFlux, face, c, laws)
     f, P, n, area = face.index, face.cell, face.normal, face.area
     # the law's gradient at a wall only: elsewhere its 1/δ amplifies the stress of a thin cell
-    ∇U = iswall(c.U) ? normal_gradient(c.U, laws.U, gas.U[P], face)*n' : gas.gradU[P]
+    ∇U = iswall(c.U) ? normal_gradient(c.U, laws.U, at_foot(gas.U[P], gas.gradU[P], face), face)*n' : gas.gradU[P]
     τn = carries_shear(c.U) ? μ[f]*traction(∇U*n, ∇U, n) : zero(n)
-    Q = something(boundary_flux(laws.T, face, one(area), κ[f], gas.T[P], nothing, false), zero(area))
+    Q = something(boundary_flux(laws.T, face, one(area), κ[f], at_foot(gas.T[P], gas.gradT[P], face), nothing, false), zero(area))
     viscous_flux(τn, gas.Uf[f], oftype(area, Q), area)
 end

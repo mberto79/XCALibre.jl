@@ -43,7 +43,7 @@ _default_name(name, field, suffix) = String(name)
 _default_name(::Nothing, field::Symbol, suffix) = string(field, suffix)
 _default_name(::Nothing, formula, suffix) = throw(ArgumentError("give the `name` of the field a monitor makes of a formula"))
 # the field a monitor reads: a name, or a formula of names
-_by_name(M, field::Union{Symbol,Pointwise}) = field
+_by_name(M, field::Union{Symbol,Formula}) = field
 _by_name(M, field) = throw(Removed08("$M(field object)", "give the field by name, `$M(:U)`"))
 
 # NEW SECTION. Field average

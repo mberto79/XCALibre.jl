@@ -73,9 +73,9 @@ function surface_mesh(mesh, patches::Symbol...)
     cell_nodes = reduce(vcat, polygons)
     node_cells, node_ranges = cells_of_nodes(cell_nodes, ranges(polygons), length(used))
     boundary_cells = TI[f.ownerCells[1] for f ∈ faces[1:nb]]
-    compute_geometry!(Mesh2(cells, cell_nodes, column(1), column(2), column(3), faces, face_nodes, face_gDiff_coefficients(faces), boundaries,
-        Node.(mesh.node_coords[used], node_ranges), node_cells, boundary_cells, boundary_cell_faces(boundary_cells)...,
-        zeros(TI, length(cells)), Symbol[], Pair{Symbol,Vector{TI}}[], no_connections(cell_nodes, TF), mesh.values, fill(o, length(cells))))
+    plane = Mesh2(cells, cell_nodes, column(1), column(2), column(3), faces, face_nodes, boundaries, Node.(mesh.node_coords[used], node_ranges),
+        node_cells, boundary_cells)
+    compute_geometry!(_rewrapped(plane, plane.connections, mesh.values, (fill(o, length(cells)),)))
 end
 
 """

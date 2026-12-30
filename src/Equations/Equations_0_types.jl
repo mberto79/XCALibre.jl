@@ -67,6 +67,7 @@ Bounds of a non-negative unknown applied after its solve: a negative cell value 
 the average of the positive values of its neighbours.
 """
 struct NeighbourAverage end
+ModelFramework.admissible(::NeighbourAverage) = (0, Inf)
 
 """
     LocalExtrema(lo, hi)
@@ -83,9 +84,9 @@ LocalExtrema(lo::Real, hi::Real) = LocalExtrema{promote_type(typeof(lo), typeof(
 """
     FluxCorrected(bounds)
 
-Bounds an equation advanced by `FEuler()` keeps by limiting its face fluxes (Zalesak's limiter, MULES): the upwind flux of
+Bounds an equation advanced by `FEuler()` keeps by limiting its face fluxes (Zalesak's limiter): the upwind flux of
 the old level plus the largest part `λ ∈ [0, 1]` of what the schemes of its terms add to it, face by face, that leaves
-the unknown within `bounds`, `(lo, hi)` or [`LocalExtrema`](@ref). The transport stays conservative.
+the unknown within `bounds`, `(lo, hi)` or [`LocalExtrema`](@ref). Faces of the boundary carry the upwind flux. The transport stays conservative.
 """
 struct FluxCorrected{B}
     bounds::B
@@ -150,7 +151,7 @@ Fields.field_names(d::TractionDescription) = (d.velocity,)
     Bindings(; mesh, schemes, boundaries, fields, clock=Clock(F))
 
 The gradients of the cell fields `fields`, `(; U, p)`, each made once (`bind!`) and shared by the equations that read it, with the schemes and conditions of its name. Two are the
-same when they have the field, gradient scheme and limiter in common. A limited gradient made after the raw gradient of its field limits a copy of it.
+same when they have the field, gradient scheme and limiter in common. A limited gradient made after the raw gradient of its field gives that its values too.
 """
 struct Bindings{K,S,N}
     common::K # (; region, mesh, clock), given to every bound object

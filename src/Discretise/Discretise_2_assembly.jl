@@ -88,7 +88,7 @@ end
 
 # one entry per cell and per face of a cell is the whole pattern, unless two faces join the same two cells or a connection
 # adds to it: such entries start from zero and add up
-_shares_entries(nzval, mesh) = !isempty(mesh.connections) || length(nzval) != length(mesh.cells) + length(mesh.cell_faces)
+_shares_entries(nzval, mesh) = !isempty(mesh.connections) || length(nzval) != length(mesh.cells) + length(mesh.cell_faces) - length(mesh.boundary_cellsID)
 
 fill_nzval!(nzval) = begin
     z = zero(eltype(nzval))

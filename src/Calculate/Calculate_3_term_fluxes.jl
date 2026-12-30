@@ -41,13 +41,6 @@ value_type(g::NormalGradient) = eltype(g.gDiff)
 
 # NEW SECTION: the condition of a boundary face
 
-# g(bc, i) for the condition in `bcs` whose patch holds boundary face f, i the face's index in the patch
-@inline with_condition(g, ::Tuple{}, f) = nothing
-@inline function with_condition(g, bcs::Tuple, f)
-    (; start, stop) = patch_faces(first(bcs))
-    start <= f <= stop ? g(first(bcs), f - start + 1) : with_condition(g, Base.tail(bcs), f)
-end
-
 """
     by_condition(rule, bcs; region, inside)
 

@@ -156,7 +156,7 @@ function _advance!(s::Stepper, between, e, dt)
 end
 # clamps alone are applied with the update of each cell
 _clamps(bounds) = length(bounds) == 1 && only(bounds) isa Tuple ? _pointwise(only(bounds)) : nothing
-_pointwise(limits) = any(x -> x isa Pointwise, limits) ? nothing : limits
+_pointwise(limits) = any(x -> x isa Formula, limits) ? nothing : limits
 
 function _update_stage!(stage, φ, φ0, R, ρ, ρ0, αf, dt, V, solved, limit)
     s = in_precision(eltype(V), stage)

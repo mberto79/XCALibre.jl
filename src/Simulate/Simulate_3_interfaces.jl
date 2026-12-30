@@ -98,6 +98,10 @@ fields(bc::InterfaceCondition{<:Any,<:Any,<:Any,N}, patch) where N = (; other=Na
 @inline boundary_law(bc::InterfaceCondition, here) = boundary_law(bc.law, bc.side, here)
 iswall(bc::InterfaceCondition) = acts_as_wall(bc.law, bc.side)
 impermeable(bc::InterfaceCondition) = iswall(bc)
+@inline Discretise.share(bc::InterfaceCondition, r, face) = share(bc.law, bc.side, r, face)
+@inline Discretise.share(law, side, r, face) = share(r, face)
+gives_value(bc::InterfaceCondition) = gives_value(bc.law, bc.side)
+gives_value(law, side) = false
 
 # NEW SECTION: the two sides
 
@@ -229,7 +233,7 @@ send_initial!(s, other::InterfaceSide) = _send!(s, other, cells_on_patch, 1.0)
 # each value moves the fraction `relax` of the way to its new one; a flux of the balance is not relaxed
 function _send!(s, to::InterfaceSide, on_patch, relax)
     foreach(s.coupled, to.coupled) do c, d
-        side_values!(c, s.geometry, s.bound.clock.time)
+        side_values!(c, s; at_foot=on_patch === values_on_patch)
         received = values(patch_data(d.condition).other)
         relaxed!(received, relax) do
             map_faces!((received..., d.flux_other), (values(c.out)..., c.flux), to.map)
@@ -246,12 +250,16 @@ function relaxed!(f, xs, relax)
     foreach((x, x₀) -> isempty(x) || (r = eltype(x)(relax); x .= x₀ .+ r.*(x .- x₀)), xs, old)
 end
 
-function side_values!((; condition, out, flux, scale), mesh, time)
-    (; faces, boundary_cellsID) = mesh
+# `at_foot`: the unknown and what derives from it at the foot of the normal in place of the cell centre
+function side_values!((; condition, out, flux, scale), s; at_foot=true)
+    (; faces, boundary_cellsID), time, name = s.geometry, s.bound.clock.time, coupled_name(condition.side)
     i0 = first(patch_faces(condition)) - 1
+    ∇φ = on_film(s) || !at_foot ? nothing : correcting_gradient(s.bound, name)
+    follow = filter(n -> first(face_source(s.bound.models, n)) === name, keys(patch_data(condition)))
+    unknown, following = Val(name), Val(follow) # a kernel takes no Symbol
     isempty(flux) || foreach_face(flux) do i
         (; law, side) = condition
-        here = Here(BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i), patch_data(condition), time)
+        here = with_foot(Here(BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i), patch_data(condition), time), ∇φ, unknown, following, law, side)
         _set_each!(values(out), values(sent(law, side, here)), i)
         isnothing(flux_name(law, side)) && return nothing
         flux[i] = coupled_flux(law, side, here)
@@ -259,6 +267,29 @@ function side_values!((; condition, out, flux, scale), mesh, time)
         nothing
     end
 end
+# the unknown `name` at the foot of the normal in place of the cell centre, by the gradient `∇φ` that its own equation is corrected with, and the values
+# that follow from it (the temperature of an enthalpy): what the two sides exchange is then the flux of both equations
+@inline with_foot(here, ::Nothing, ::Val, ::Val, law, side) = here
+@inline function with_foot(here, ∇φ, name::Val, ::Val{follow}, law, side) where follow
+    (; face, data, time) = here
+    step, slope = reconstruct(∇φ[face.cell], face.offset), _slope(implicit_exchange(law, side, here))
+    Here(face, merge(data, NamedTuple{follow}(_moved(here, step, slope, name, map(Val, follow)...))), time)
+end
+@inline _moved(here, step, slope, name) = ()
+@inline _moved(here, step, slope, name::Val{N}, ::Val{n}, rest...) where {N,n} =
+    ((@inbounds here.data[n][here.face.cell]) + (n === N ? step : slope*step), _moved(here, step, slope, name, rest...)...)
+@inline _slope(::Nothing) = false # of what follows from the unknown, by the unknown
+@inline _slope(exchange) = exchange.response
+# the gradient by which the equation of a field corrects its diffusion on non-orthogonal faces, `nothing` where it does not
+function correcting_gradient(r, name)
+    φ = get(r.fields, name, nothing)
+    for e ∈ r.equations
+        ∇φ = correcting_gradient(e, φ)
+        isnothing(∇φ) || return ∇φ
+    end
+    nothing
+end
+correcting_gradient(::AbstractBoundEquation, φ) = nothing
 @inline _set_each!(::Tuple{}, ::Tuple{}, i) = nothing
 @inline _set_each!(a::Tuple, v::Tuple, i) = (@inbounds first(a)[i] = first(v); _set_each!(Base.tail(a), Base.tail(v), i))
 
@@ -272,15 +303,19 @@ cells_on_patch(s::RegionPatch, name) = _on_patch!(s, name, s.fields[name], nothi
 function _on_patch!(s, name, φ, bc, value)
     r = s.bound
     φb = pooled(() -> patch_field(s.fields[name], PatchView(mesh(r), s.faces)), r, (:values_on_patch, s.patch, name))
-    _face_values!(φb, φ, bc, value, mesh(r), first(s.faces) - 1, r.clock.time)
+    ∇φ = isnothing(bc) || of_faces(φ) ? nothing : correcting_gradient(r, first(face_source(s.bound.models, name)))
+    _face_values!(φb, φ, ∇φ, bc, value, mesh(r), first(s.faces) - 1, r.clock.time)
     φb
 end
-function _face_values!(φb, φ, bc, value, (; faces, boundary_cellsID), i0, time)
+of_faces(φ) = φ isa Union{FaceScalarField,FaceVectorField}
+function _face_values!(φb, φ, ∇φ, bc, value, (; faces, boundary_cellsID), i0, time)
     length(φb) == 0 || foreach_face(φb) do i
         face = BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i)
-        φb[i] = value(_face_value(bc, φ[_place(φ, face)], face, time), face.cell)
+        φb[i] = value(_face_value(bc, _at_foot(φ[_place(φ, face)], ∇φ, face), face, time), face.cell)
     end
 end
+@inline _at_foot(φP, ::Nothing, face) = φP
+@inline _at_foot(φP, ∇φ, face) = at_foot(φP, ∇φ[face.cell], face)
 @inline _place(φ, face) = face.cell
 @inline _place(::Union{FaceScalarField,FaceVectorField}, face) = face.index
 @inline _face_value(::Nothing, φP, face, time) = φP

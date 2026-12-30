@@ -128,7 +128,7 @@ An operator reads whole fields. Its result is made when it is first read, kept, 
 | `flux(equation)` | the flux of the solution of an equation just solved, as its matrix balances it |
 | `convected(φ, ϕ)` | `φ` at the faces as the flux `ϕ` carries it, by the convection scheme of `φ` |
 | `upwind(φ, ϕ)` | `φ` of the cell the flux `ϕ` comes from |
-| `mean(φ; scheme, boundary, conditions)` | `φ` at the faces, the mean of its two cells (a time average is a monitor): `Linear()`, `Midpoint()`, `Harmonic()`, `Weighted(w)`, `Smallest()` |
+| `mean(φ; scheme, boundary, conditions)` | `φ` at the faces, the mean of its two cells (a time average is a monitor): `Linear()`, `SkewCorrected()`, `Midpoint()`, `Harmonic()`, `Weighted(w)`, `Smallest()` |
 | `normal_gradient(φ)` | ``\partial\phi/\partial n`` at the faces; `like=p` with the scheme of `p` |
 | `at_faces(x)` | a formula at the faces, for an operator that takes it as it is |
 | `traction(ViscousStress(μ, U))` | the viscous stress ``\tau\cdot n`` at the faces |
@@ -451,13 +451,15 @@ The law returns one of these responses. The framework lowers it for every term a
 | `Directed(d)` | the direction `d` with the normal component of the cell: a flow that enters under a pressure |
 | `LaggedValue()` | the value of the cell, taken explicitly |
 
+A response relates the face to the cell along the normal, at the distance `delta`. On cells that are not orthogonal to the boundary the framework gives it the value at the foot of that normal, from the gradient in the cell, so a law needs no term for the shape of the cell. It needs to know the part of that value in the face value, [`share`](@ref)`(response, face)`: 0 for a `Value`, 1 for a `Gradient`, between them for a `Mixed`. A condition with its own method of `face_value` gives its `share(bc, response, face)` too; `test_bc` compares the two. A condition for a patch that the flow leaves through gives the face the value of the cell, wherever the cell lies beside it, and states `share(::MyOutlet, r, face) = zero(face.delta)`, as `Zerogradient` does. The type of a condition is all that decides: the framework never asks what the velocity does at the patch.
+
 A law returns one type for all faces: where the kind depends on the face, both branches give a `Mixed`, as `InletOutlet` does. A function of your own that needs names of the face is marked `@maths` with `here` as its last argument, and the law names `self` and `here` to call it, `y_plus(self, here)` (`wall_functions.jl`).
 
 **Work on the whole patch.** `fields(bc, patch)` gives arrays the condition keeps, made with `face_array(patch, dims...)`, and `@maths prepare!((; X, Ux, network)::MyInlet) = ...` fills them at the start of every pass. Its names stand for whole arrays over the faces of the patch, and its body is plain Julia, so a network gives the velocity of an inlet with one call; the law then reads `Ux`, the value of its face. `kernel_view(bc)` gives the condition without what a kernel cannot hold, the network. The page [Inflow condition using Machine Learning](examples/04_2d-inflow-using-Flux.md) writes one.
 
 **The cells beside the patch.** Wall functions set values in the cells: `cell_source((; ...)::MyBC, ::Production)` a source, `cell_constraint((; ...)::MyBC)` the value that a cell is fixed to, `cell_value((; ...)::MyBC)` the value of a derived field. They are marked `@maths` and read the same names as a law, except `time`; the framework averages them over the faces of each cell.
 
-The rest has defaults (`?check_bc`): `begin_step!`, `checkpoint_state` and `restore_state!` for state kept across steps; `specialise(bc, E)`, which converts `value` to the element type of the field, for a condition whose value has another name; `units`; and the traits `impermeable`, `iswall`, `carries_shear`, `connects`, `fixes_value`, `leaves_value`, `upwind_biased` and `foam_patch_type` (the OpenFOAM patch type written for the field). A condition of a patch whose faces the mesh connects (`Periodic`) has `connects(bc) = true` and no law ([Periodic pairs](@ref)). Add methods to the functions of the framework, by `import` or with their module as above: a function of the same name in your own module is not called.
+The rest has defaults (`?check_bc`): `begin_step!`, `checkpoint_state` and `restore_state!` for state kept across steps; `specialise(bc, E)`, which converts `value` to the element type of the field, for a condition whose value has another name; `units`; and the traits `impermeable`, `iswall`, `carries_shear`, `connects`, `fixes_value`, `gives_value`, `leaves_value`, `outflow`, `out_of_plane` and `foam_patch_type` (the OpenFOAM patch type written for the field). A condition of a patch whose faces the mesh connects (`Periodic`) has `connects(bc) = true` and no law ([Periodic pairs](@ref)). Add methods to the functions of the framework, by `import` or with their module as above: a function of the same name in your own module is not called.
 
 ## Interface laws
 
@@ -588,7 +590,7 @@ Each concern has one home, and a module uses only those above it in the table (`
 |:-------|:------|
 | `XCALibre.Multithread` | How work runs: `foreach_cell`, `foreach_face`, `launch!`, reductions, host and device arrays, work vectors, for every backend. |
 | `XCALibre.Mesh` | Geometry and connectivity: cells, faces, patches, periodic and other connections, cell and face groups, mesh checks, reordering and motion. |
-| `XCALibre.Fields` | Values on cells and faces: scalar, vector and tensor fields, their broadcasts and algebra, `Pointwise` expressions, units, neural features. |
+| `XCALibre.Fields` | Values on cells and faces: scalar, vector and tensor fields, their broadcasts and algebra, `Formula` expressions, units, neural features. |
 | `XCALibre.ModelFramework` | What a component is: the terms of an equation, the contracts of models, sources, laws and components with ports, checkpoints of their state. |
 | `XCALibre.TimeIntegration` | How a solution moves in time: time schemes and their weights, the clock, schedules, `Steady` and `Transient`, and the levels a region carries from step to step. |
 | `XCALibre.Discretise` | A term to matrix rows and face fluxes: convection and diffusion schemes, the law of each boundary condition, connections, sources. |
@@ -616,7 +618,7 @@ What the code relies on ([`Mesh3`](@ref), [`Face3D`](@ref), [`Cell`](@ref) and [
 * The normal of a boundary face points out of the domain. That of an internal face points from its owner cell with the smaller ID to the one with the larger. Since the discretisation loop is cell based, `mesh.cell_nsign` (`Int8`, aligned with `mesh.cell_faces`) stores 1 where the normal points out of the cell and -1 where it must be reversed.
 * Boundary faces come first in the face arrays, patch by patch, followed by all the internal faces.
 * A boundary face has one cell: its entry `Face3D.ownerCells` repeats the index, e.g. [3, 3].
-* `mesh.cell_faces` lists the internal faces of a cell only, so the main loop never meets a boundary face; these have a loop of their own.
+* `mesh.cell_faces` lists the faces of each cell, its internal faces first and then those on the boundary: `mesh.cell_faces_range[i]` is the range of the internal ones, which couple cells in a matrix, and `mesh.cell_sides[i]` that of all of them, which a sum over the surface of the cell takes.
 
 A [`ScalarField`](@ref) holds one value for each cell, a `FaceScalarField` one for each face (normally a flux). Vector and tensor fields hold one scalar field for each component. A field is indexed like an array: `p[i]` is a number, `U[i]` the `SVector{3}` of cell `i`, and an element of a tensor field an `SMatrix{3,3}`. Outside `@maths` functions fields broadcast on any backend, as one kernel for the whole expression, `@. U = H - r*G`, and [`@field`](@ref) makes a formula that is evaluated where it is read, `@field(rho*(nu + nut))`. A formula of names, `@field(:p + :rho*(:U⋅:U)/2)`, is for what is written before the fields exist: a monitor, a source, `sim[@field(...)]`.
 
@@ -628,10 +630,31 @@ Models, algorithms and monitors write formulas or the loops `@cells` and `@faces
 
 * `foreach_cell(f, field)` and `foreach_face(f, field)` call `f(i)` for every cell or face of `field`, as one kernel on its backend. Write `f` as a `do i` block; the fields it captures reach the kernel without their mesh.
 * `launch!(kernel, n, args...)` runs a `KernelAbstractions` kernel over `1:n` on the backend its array and field arguments share; arguments on different backends are an error.
-* `surface_sum!(g, result, mesh)` adds `g(f, s, i, j)` (face, outward sign, cell, cell across) over the faces of each cell. The gradients, the divergence and the flux correction of a bounded transport are written with it.
+* `faces_around(mesh)[i]` gives the faces `f` of cell `i`, those on the boundary included, with the sign `s` that turns their normal out of it. An operator that sums over them is one loop (below). `surface_sum!(g, result, mesh)` is the same loop for a sum that needs the cell across: it adds `g(f, s, i, j)` (face, outward sign, cell, cell across).
 * A kernel that fills a field calls `wrote!(φ)` after it; with `ghosts=false` if it filled the owned cells only, or `exchange!(region, φ)`, which takes a tuple of fields as one message.
 
 The first two reject a captured variable that is reassigned after capture (a `Core.Box`) or a captured mesh, with an error that names it. The workgroup size comes from the run (`Simulation(...; workgroup)`). On a GPU both return before the kernel ends: work on one backend runs in launch order, and a copy to the host or a reduction waits for it. Code that hands device memory to MPI or a raw pointer (PETSc), uses it from another task (CUDA streams are per task), or reads a wall-clock timer, calls `wait_device(x)` first, or times with `device_time(x)`.
+
+### A new operator
+
+An operator that turns values on the faces into values in the cells is a loop and one line. The divergence is
+
+```julia
+function div!(divF, F, mesh)
+    around, V = faces_around(mesh), mesh.cells.volume
+    foreach_cell(divF) do i
+        outflow = @inbounds zero(divF[i])
+        @inbounds for (f, s) ∈ around[i]
+            outflow += s*F[f]
+        end
+        @inbounds divF[i] = outflow*inv(V[i])
+    end
+    made!(divF; ghosts=false)
+end
+Maths.apply(self, ::typeof(div), F) = from_faces((divF, F, r) -> div!(divF, F, mesh(r)), self, :div, F)
+```
+
+The loop reads `F[f]`, one value for each face. The boundary conditions, the schemes and the periodic pairs have done their work in that value, so the loop does not treat a boundary face apart. `from_faces` takes a formula of cell and face fields at the faces, evaluates it once for each face, keeps the result and makes it again when something it was made from has changed. A test on a small mesh with its exact answer completes it (`test/gate/operators.jl`).
 
 ### Halo exchanges
 

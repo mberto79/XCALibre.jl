@@ -274,7 +274,7 @@ like(m, φ, region) = (check_cells(m, φ); _cell_field(value_like(φ), mesh(regi
 _cell_field(::Number, mesh) = ScalarField(mesh)
 _cell_field(::StaticVector{3}, mesh) = VectorField(mesh)
 # a monitor that reads cell values refuses a constant, face or node field by name
-check_cells(m, φ::Union{ScalarField,VectorField,Pointwise}) = nothing
+check_cells(m, φ::Union{ScalarField,VectorField,Formula}) = nothing
 check_cells(m, φ) = throw(ArgumentError("$(model_name(m)) reads the cell values of `$(_field_or(m, :field, ""))`, a " *
     "$(nameof(typeof(φ))) here: give a cell scalar or vector field"))
 _resolved(spec, f, region, m) = spec

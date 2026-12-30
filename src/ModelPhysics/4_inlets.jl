@@ -71,6 +71,7 @@ FlowDirection(patch) = FlowDirection(patch, nothing)
 units(::Type{<:FlowDirection}) = (value=SI.dimensionless,)
 @maths boundary_law((; value, normal)::FlowDirection) = Directed(something(value, -normal))
 fixes_value(::FlowDirection) = false
+gives_value(::TotalPressure) = true
 
 """
     MassFlowInlet(patch, mdot; direction=nothing)

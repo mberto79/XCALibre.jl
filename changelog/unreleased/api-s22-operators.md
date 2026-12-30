@@ -33,4 +33,4 @@
 * changed: `Bicgstab()` with `AMG()` suits equations with convection, such as the compressible pressure: its coarse levels stay accurate at shocks, with about a third fewer iterations.
 * changed: `SmoothedAggregation()` smooths its interpolation for symmetric matrices only, unless `weight` is given. `NativeAMG(near_null=n)` sets the sweeps that shape the coarse levels.
 * fixed: `U` of a `DriftFlux` flow is the velocity of the mass of the mixture throughout. It was that of the volume in the pressure equation, without the slip.
-* changed: The drift of a `DriftFlux` flow takes each phase from the cell it comes from. A settled bed stays at rest, and an `Adaptive` step counts the mixture and the drift together.
+* changed: The drift of a `DriftFlux` flow takes each phase from the cell it comes from. A settled bed stays at rest.

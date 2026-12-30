@@ -126,10 +126,10 @@ function advance_rows!(::Cg, w, A, x, P, r², target, active, itmax)
         pq = sum_rows(zero(ρ), w) do i
             @inbounds (q[i] = row(A, p, i); p[i].*q[i])
         end
-        α = _step.(ρ, pq, active)
+        α, moves = _step.(ρ, pq, active), active
         r², rz = sum_rows(zero(SVector{2,typeof(ρ)}), w) do i
             @inbounds begin
-                x[i] = ifelse.(active, x[i] .+ α.*p[i], x[i])
+                x[i] = ifelse.(moves, x[i] .+ α.*p[i], x[i])
                 s, d⁻¹ = r[i] .- α.*q[i], dinv[i]
                 r[i] = s
                 SVector(abs2.(d⁻¹.*s), s.*s.*d⁻¹)
@@ -172,12 +172,12 @@ function advance_rows!(solver::Bicgstab, w, A, x, P, r², target, active, itmax)
                 SVector(tᵢ.*rᵢ, tᵢ.*tᵢ, cᵢ.*tᵢ, cᵢ.*rᵢ)
             end
         end
-        ω = _step.(tr, tt, active)
+        ω, moves = _step.(tr, tt, active), active
         ρ⁺ = cr .- ω.*ct
         β = _step.(ρ⁺, ρ, active).*_step.(α, ω, active)
         r² = sum_rows(zero(ρ), w) do i
             @inbounds begin
-                x[i] = ifelse.(active, x[i] .+ α.*y[i] .+ ω.*z[i], x[i])
+                x[i] = ifelse.(moves, x[i] .+ α.*y[i] .+ ω.*z[i], x[i])
                 rᵢ = r[i] .- ω.*t[i]
                 p[i] = rᵢ .+ β.*(p[i] .- ω.*v[i])
                 r[i] = rᵢ

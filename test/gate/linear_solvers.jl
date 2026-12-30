@@ -1001,7 +1001,7 @@ if TB.name === :mpi
     @testset "transpose solve of the symmetric system" begin
         e = ls_system(LS_MESH, setup(Cg(), Jacobi(); rtol=1e-12); kind=:plain)
         linsolve!(e)
-        y = similar(e.unknown)
+        y = ScalarField(LS_MESH)
         fill!(y.values, 15)
         @test linsolve_transpose!(y, e, copy(XCALibre.Solve.rhs(e))).converged
         @test maxdiff(y.values, e.unknown.values) ≤ 1e-8*scale(e.unknown.values)

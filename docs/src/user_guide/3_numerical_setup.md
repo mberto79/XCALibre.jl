@@ -130,7 +130,7 @@ The flux of the velocity, and any other value at a face for which no convection 
 | Linear | Linear along the line between the two cell centres (default) |
 | SkewCorrected | `Linear` with a step to the centre of the face by the gradient of the field, for meshes where that line passes beside it |
 
-On a mesh of tetrahedra or strongly distorted cells the error of `Linear` does not vanish as the mesh is refined. For laminar flow between parallel plates on tetrahedra it leaves the pressure drop 9 % too high at any resolution; `U = Schemes(interpolation=SkewCorrected(), gradient=Midpoint())` with `p = Schemes(gradient=Midpoint())` brings it within 0.3 %. The two schemes are the same on a mesh without skewness, where `SkewCorrected` only costs time. An iteration takes 10 to 35 % longer with it, and about 60 % longer with `Midpoint()` too.
+On a mesh of tetrahedra or strongly distorted cells the error of `Linear` does not vanish as the mesh is refined. For laminar flow between parallel plates on tetrahedra it leaves the pressure drop 9 % too high at any resolution; `U = Schemes(interpolation=SkewCorrected(), gradient=Midpoint())` with `p = Schemes(gradient=Midpoint())` brings it within 0.3 %. The two schemes are the same on a mesh without skewness, where `SkewCorrected` only costs time. An iteration takes 5 to 16 % longer with it, and about 30 % longer with `Midpoint()` too.
 
 #### Gradient limiters
 

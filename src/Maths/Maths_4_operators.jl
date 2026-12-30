@@ -128,7 +128,7 @@ function _scheme_at_faces(r, φ, scheme, ϕ, given=nothing)
         φ isa Formula || isnothing(given) && return _at_faces(r, φ, scheme, ϕ)
         m, b = mesh(r), isnothing(given) ? at_faces(r, φ) : given
         φb, ∇φ = _patch_store(like(r, φ), m, length(m.boundary_cellsID)), _gradient_for(scheme, r, φ)
-        made_by!(() -> _fill_patches!(m, φb, φ, b, r.clock.time, scheme, ϕ, ∇φ), r, φb, φ, b, ϕ, scheme, ∇φ)
+        made_by!(() -> _fill_patches!(m, φb, φ, b, r.clock.time, scheme, ϕ, ∇φ), r, φb, φ, b, ϕ, scheme, _beside_pairs(m, ∇φ))
         AtFaces(scheme, φ, ∇φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
     end
 end

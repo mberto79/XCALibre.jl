@@ -68,9 +68,11 @@ function _at_faces(r, φ, scheme, ϕ; own=false)
     m = mesh(r)
     φb = something(isnothing(ϕ) && scheme === schemes_of(r, φ).interpolation ? Simulate.declared_face_values(r, φ) : nothing, _patch_values(φ, m))
     bcs, ∇φ = conditions(r, φ), _gradient_for(scheme, r, φ)
-    made_by!(() -> _fill_patches!(m, φb, φ, bcs, r.clock.time, scheme, ϕ, ∇φ), r, φb, φ, bcs, ϕ, scheme, ∇φ)
+    made_by!(() -> _fill_patches!(m, φb, φ, bcs, r.clock.time, scheme, ϕ, ∇φ), r, φb, φ, bcs, ϕ, scheme, _beside_pairs(m, ∇φ))
     AtFaces(scheme, φ, ∇φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
 end
+# of the boundary faces those of a connection alone take the gradient of the scheme
+_beside_pairs(m, ∇φ) = isempty(m.connections) ? nothing : ∇φ
 # the gradient a scheme between two cells takes
 _gradient_for(scheme, r, φ) = isempty(Discretise.requires(scheme)) ? nothing : gradient(r, φ; limited=false).result
 _gradient_for(scheme, r, φ::Formula) = isempty(Discretise.requires(scheme)) ? nothing :

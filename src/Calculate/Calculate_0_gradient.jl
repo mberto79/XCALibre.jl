@@ -45,20 +45,21 @@ struct Prefilled end
 """
     CellsOnly()
 
-Boundary conditions of a `LeastSquares()` gradient that fits the cells alone: the field has no value on the boundary, where `bcs=()`
+Boundary conditions of a `LeastSquares()` or `LsqMidpoint()` gradient that fits the cells alone: the field has no value on the boundary, where `bcs=()`
 takes that of the cell.
 """
 struct CellsOnly end
 
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
-# inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
+# inverse normal matrices for those with a least-squares fit (built in Calculate_1_least_squares.jl)
+const Fitted = Union{LeastSquares,LsqMidpoint}
 _grad_correctors(::Type{S}, mesh, region, bcs) where S = one(_get_int(mesh))
 # G⁻¹ is of the mesh and its open patches only: one per region, refreshed with its geometry
-function _grad_correctors(::Type{LeastSquares}, mesh, region::Region, bcs)
+function _grad_correctors(::Type{<:Fitted}, mesh, region::Region, bcs)
     open = _open_faces(bcs, mesh)
     LSQGeometry(get!(() -> _lsq_geometry(mesh, region, open).Ginv, region.cache, (LSQGeometry, open...)))
 end
-_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing, bcs) = _lsq_geometry(mesh, nothing, _open_faces(bcs, mesh))
+_grad_correctors(::Type{<:Fitted}, mesh, ::Nothing, bcs) = _lsq_geometry(mesh, nothing, _open_faces(bcs, mesh))
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)
@@ -202,13 +203,33 @@ _grad!(grad::Grad{Gauss}, phif, phi, time) = (green_gauss!(grad, phif); exchange
 
 ## Mid-point gradient calculation
 
-# ½(φ_P + φ_N), then twice corrected to the face centre with the mean of the two cell gradients
+# from ½(φ_P + φ_N)
 function _grad!(grad::Grad{Midpoint}, phif, phi, BCs, time)
+    m = mesh(grad)
+    face_values!(m, phif, phi, BCs, time, Midpoint())
+    green_gauss!((unlimited(grad),), (phif,), m)
+    midpoint_passes!(grad, phif, phi, (unlimited(grad), destination(grad))) # limited in the last pass
+end
+# from the least-squares fit
+function _grad!(grad::Grad{LsqMidpoint}, phif, phi, BCs, time)
+    m = mesh(grad)
+    patch_values!(m, phif, phi, _given(BCs), time)
+    _fit!(unlimited(grad), grad, FaceJump(phi, phif), _unfitted_faces(BCs, m))
+    extrapolate!(phif, phi, unlimited(grad), m, _open_faces(BCs, m))
+    midpoint_passes!(grad, phif, phi, (destination(grad),))
+end
+# on boundary faces where no value is given, that of the cell with its gradient
+extrapolate!(phif, phi, ∇φ, mesh, ::Tuple{}) = nothing
+extrapolate!(phif, phi, ∇φ, (; cells, faces, boundary_cellsID), open) = foreach_face(boundary_cellsID) do f
+    P = boundary_cellsID[f]
+    _in(f, open) && (phif[f] = phi[P] + reconstruct(∇φ[P], faces.centre[f] - cells.centre[P]))
+    nothing
+end
+# ½(φ_P + φ_N) taken to the face centre with the mean of the two cell gradients, and Gauss' theorem, for each of `passes`
+function midpoint_passes!(grad, phif, phi, passes)
     (; mesh) = grad
     half, result = value_type(phif)(0.5), unlimited(grad)
-    face_values!(mesh, phif, phi, BCs, time, Midpoint())
-    green_gauss!((result,), (phif,), mesh)
-    for made ∈ (result, destination(grad)) # limited in the last pass
+    for made ∈ passes
         exchange!(mesh, result)
         interior_face_values!(mesh, phif) do face, f, P, N
             half*(phi[P] + phi[N]) + reconstruct(half*(result[P] + result[N]), half*(face.dP + face.dN))

@@ -86,7 +86,8 @@ specialise(bcs::Tuple, ::AbstractJump, mesh, name=:field) = bcs
 _grad!(grad::Grad{LeastSquares}, ::Nothing, J::AbstractJump, BCs, time) =
     (refresh!(J); _least_squares!(grad, J, _unfitted_faces(BCs, mesh(grad))))
 # the faces a least-squares gradient leaves out: an empty patch carries no information, an open one no value
-_unfitted_faces(bcs, mesh) = Tuple(patch_faces(bc) for bc ∈ bcs if out_of_plane(bc) || leaves_value(bc))
+_unfitted_faces(bcs, mesh) = () # face values, given everywhere
+_unfitted_faces(bcs::Tuple, mesh) = Tuple(patch_faces(bc) for bc ∈ bcs if out_of_plane(bc) || leaves_value(bc))
 _open_faces(bcs, mesh) = ()
 _open_faces(bcs::Tuple, mesh) = Tuple(patch_faces(bc) for bc ∈ bcs if leaves_value(bc))
 _unfitted_faces(::CellsOnly, mesh) = (1:total_boundary_faces(mesh),)

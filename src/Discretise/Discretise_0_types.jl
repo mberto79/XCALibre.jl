@@ -6,7 +6,7 @@ export Linear, SkewCorrected, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limite
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
-export Gauss, Midpoint, LeastSquares
+export Gauss, Midpoint, LeastSquares, LsqMidpoint
 
 # SUPPORTED DISCRETISATION SCHEMES 
 
@@ -231,6 +231,16 @@ linear fields on any mesh, skewed or stretched, where `Gauss` is not, and is com
 cell from a 3 x 3 normal matrix inverted once per `Grad`.
 """
 struct LeastSquares <: GradientScheme end
+
+@doc raw"""
+    LsqMidpoint <: GradientScheme
+
+Gradient scheme, selected with `Schemes(gradient=LsqMidpoint())`: Gauss' theorem with the face values
+``\tfrac{1}{2}(\phi_P + \phi_N) + \tfrac{1}{2}(\nabla\phi_P + \nabla\phi_N)\cdot(\mathbf{x}_f - \tfrac{1}{2}(\mathbf{x}_P + \mathbf{x}_N))``,
+the gradients of which are those of [`LeastSquares`](@ref). `Midpoint()` takes them from Gauss' theorem itself, in two
+passes; this scheme needs one, costs less and is exact for linear fields on any mesh with plane faces.
+"""
+struct LsqMidpoint <: GradientScheme end
 
 # SUPPORTED BOUNDARY CONDITIONS 
 

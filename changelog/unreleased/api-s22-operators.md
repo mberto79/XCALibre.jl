@@ -9,3 +9,4 @@
 * added: `Schemes(interpolation=SkewCorrected())` takes the velocity to the centre of skewed faces. With `gradient=Midpoint()` the pressure drop on tetrahedra is within 0.3 % (was 9 %).
 * changed: `Zerogradient` states an outlet: the face takes the value of the cell. At walls use `Wall`, `Slip`, `Symmetry` or `Neumann(patch, 0)`, more accurate on cells oblique to the boundary.
 * fixed: Viscous dissipation is no longer set to zero in the cells beside `Slip` and `Symmetry` patches.
+* added: `Schemes(gradient=LsqMidpoint())`, the midpoint gradient from a least-squares start in one pass. It costs less than `Midpoint()`, which is unchanged, and is exact for linear fields.

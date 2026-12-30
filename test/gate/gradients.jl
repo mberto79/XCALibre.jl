@@ -49,22 +49,24 @@ struct Smooth <: GradientLimiter end
 end
 
 @testset "gradients" begin
-    @testset "LeastSquares exact on linear fields: $name" for (name, mesh, f, face) ∈ (
+    @testset "LeastSquares and LsqMidpoint exact on linear fields: $name" for (name, mesh, f, face) ∈ (
             ("skewed quads", QUAD, lin2d, lin2d_face), ("triangles", TRI, lin2d, lin2d_face),
             ("tetrahedra", TET, lin, lin_face))
         exact = c -> f === lin ? LIN_GRAD : SVector(2.0, -0.7, 0.0)
         g, _ = on_backend(tb -> gradient(tb, mesh, f, n -> DirichletFunction(n, face)); rtol=1e-10)
         @test cellerror(mesh, g, exact) < 1e-9*norm(LIN_GRAD)
+        s, _ = on_backend(tb -> gradient(tb, mesh, f, n -> DirichletFunction(n, face); scheme=LsqMidpoint()); rtol=1e-10)
+        @test cellerror(mesh, s, exact) < 1e-9*norm(LIN_GRAD)
         mesh === QUAD && continue # Green-Gauss with interpolated faces is not exact on skewed cells
         gg, _ = on_backend(tb -> gradient(tb, mesh, f, n -> DirichletFunction(n, face); scheme=Gauss()); rtol=1e-10)
         @test cellerror(mesh, gg, exact) > 1e-3*norm(LIN_GRAD)
     end
 
-    @testset "LeastSquares vector field: tensor exact, rows equal the component gradients" begin
-        g, _ = on_backend(tb -> gradient(tb, TRI, u_lin, n -> DirichletFunction(n, u_face)); rtol=1e-10)
+    @testset "$scheme of a vector field: tensor exact, rows equal the component gradients" for scheme ∈ (LeastSquares(), LsqMidpoint())
+        g, _ = on_backend(tb -> gradient(tb, TRI, u_lin, n -> DirichletFunction(n, u_face); scheme); rtol=1e-10)
         @test cellerror(TRI, g, _ -> A) < 1e-9
         gx, _ = on_backend(tb -> gradient(tb, TRI, (x, y, z) -> u_lin(x, y, z)[1],
-            n -> DirichletFunction(n, (c, t, i) -> u_lin(c...)[1])); rtol=1e-10)
+            n -> DirichletFunction(n, (c, t, i) -> u_lin(c...)[1]); scheme); rtol=1e-10)
         @test all(g[i][1, :] ≈ gx[i] for i ∈ eachindex(gx))
     end
 
@@ -74,11 +76,11 @@ end
     end
 
     # quads: the cell of a corner has two neighbours, enough for an exact fit of the cells alone
-    @testset "LeastSquares without conditions takes the value of the cell on the boundary; CellsOnly leaves it out" begin
+    @testset "$scheme without conditions takes the value of the cell on the boundary; CellsOnly leaves it out" for scheme ∈ on_device((LeastSquares(), LsqMidpoint()), 1)
         function fit(tb, bcs)
             m = backend_mesh(tb, QUAD)
             φ = ScalarField(m); initialise!(m, φ, lin2d)
-            ∇φ = Grad(φ; mesh=m, scheme=LeastSquares(), bcs=bcs isa Type ? bind_patches((phi=patch_bcs(QUAD, bcs),), m).phi : bcs)
+            ∇φ = Grad(φ; mesh=m, scheme, bcs=bcs isa Type ? bind_patches((phi=patch_bcs(QUAD, bcs),), m).phi : bcs)
             grad!(∇φ)
             host_cells(tb, m, ∇φ.result)
         end
@@ -86,12 +88,12 @@ end
         @test cellerror(QUAD, on_backend(tb -> fit(tb, XCALibre.Calculate.CellsOnly()); rtol=1e-10), _ -> SVector(2.0, -0.7, 0.0)) < 1e-9
     end
 
-    @testset "LeastSquares with empty patches adds no z-variation" begin
+    @testset "$scheme with empty patches adds no z-variation" for scheme ∈ on_device((LeastSquares(), LsqMidpoint()), 1)
         bc = n -> n ∈ (:back, :front) ? Empty(n) : Zerogradient(n)
-        g, _ = on_backend(tb -> gradient(tb, SLAB, lin2d, bc); rtol=1e-10)
+        g, _ = on_backend(tb -> gradient(tb, SLAB, lin2d, bc; scheme); rtol=1e-10)
         @test all(v -> all(isfinite, v), g)
         @test maximum(v -> abs(v[3]), g) < 1e-9
-        G, _ = on_backend(tb -> gradient(tb, SLAB, (x, y, z) -> SVector(lin2d(x, y, z), -lin2d(x, y, z), 0.0), bc); rtol=1e-10)
+        G, _ = on_backend(tb -> gradient(tb, SLAB, (x, y, z) -> SVector(lin2d(x, y, z), -lin2d(x, y, z), 0.0), bc; scheme); rtol=1e-10)
         @test all(i -> G[i][1, :] ≈ g[i] && G[i][2, :] ≈ -g[i], eachindex(g))
     end
 
@@ -123,7 +125,7 @@ end
 
     @testset "$TF mesh keeps $TF results" for (TF, TI) ∈ ((Float32, Int32), (Float64, Int64))
         mesh = test_mesh_2d(12, 10; jitter=0.2, cells=:tri, float_type=TF, integer_type=TI)
-        for (scheme, limiter) ∈ ((LeastSquares(), NoLimiter()), (Gauss(), Venkatakrishnan(5.0)))
+        for (scheme, limiter) ∈ ((LeastSquares(), NoLimiter()), (LsqMidpoint(), NoLimiter()), (Gauss(), Venkatakrishnan(5.0)))
             _, g = on_backend(tb -> gradient(tb, mesh, wave, Zerogradient; scheme, limiter); rtol=TF === Float32 ? 1e-4 : 1e-10)
             @test eltype(eltype(g)) == TF
             @test all(v -> all(isfinite, v), g)
@@ -144,14 +146,14 @@ linear_factors(mesh, limiter) = [l ⋅ SLOPE/(SLOPE ⋅ SLOPE) for l ∈ factors
     (x, y, z) -> SLOPE ⋅ SVector(x, y, z) + 2.0, limiter; set=(x, y, z) -> SLOPE)[2]]
 
 # grad! of a limited gradient over a raw one gives both
-@testset "limited copy of a raw gradient" begin
+@testset "limited copy of a raw gradient: $scheme" for scheme ∈ (Gauss(), LsqMidpoint())
     m = backend_mesh(TB, LQUAD)
     phi = ScalarField(m)
     initialise!(m, phi, ramp)
     bcs = bind_patches((phi=patch_bcs(LQUAD, Zerogradient),), m).phi
-    raw = Grad(phi; mesh=m, bcs)
-    lim = Grad(phi; mesh=m, limiter=MFaceBased(), bcs, raw)
-    alone = Grad(phi; mesh=m, limiter=MFaceBased(), bcs)
+    raw = Grad(phi; mesh=m, scheme, bcs)
+    lim = Grad(phi; mesh=m, scheme, limiter=MFaceBased(), bcs, raw)
+    alone = Grad(phi; mesh=m, scheme, limiter=MFaceBased(), bcs)
     host(g) = map(c -> Array(getfield(g.result, c).values), (:x, :y, :z))
     grad!(raw); grad!(lim); grad!(alone)
     @test host(lim) == host(alone)

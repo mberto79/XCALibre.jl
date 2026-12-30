@@ -194,7 +194,7 @@ end
 
 # the owned values of the solved components of a velocity and a pressure, and the parts of a Krylov vector that hold them
 function pair(s, U, p)
-    components = arrays(U)[eachindex(s.U_eqn.stats)]
+    components = solved_arrays(s.U_eqn, U)
     map(a -> owned(_mesh(s), a), (components..., arrays(p)...))
 end
 columns(v, s) = eachcol(reshape(v, :, length(s.U_eqn.stats) + 1))

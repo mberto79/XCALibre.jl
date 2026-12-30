@@ -66,14 +66,13 @@ _workspace(setup::SolverSetup, eqn, dir...) =
     _workspace(setup.precision, _check_serial(setup), eqn, _b(eqn, dir...))
 _workspace(::FullPrecision, setup, eqn, b) = _workspace(setup.solver, b, _index_type(_A(eqn)))
 
-# Cg() and Bicgstab() of a serial mesh are iterations of this package; with the diagonal as preconditioner they take the `n`
+# Cg() and Bicgstab() are iterations of this package, on a distributed mesh with the diagonal only; with the diagonal as preconditioner they take the `n`
 # components of a vector together
 iterates_here(s::SolverSetup) = _solver_column(s.precision, s.preconditioner) === :krylov && s.solver isa Union{Cg,Bicgstab}
 _together(s, n) = n > 1 && s.preconditioner isa Jacobi
-function iteration(setup, eqn, n, work)
-    _check_serial(setup)
+function iteration(setup, eqn, n, mesh, work)
     (; R) = eqn.equation
-    Iteration(setup.solver, setup.preconditioner, R, _together(setup, n) ? SVector{n,eltype(R)} : eltype(R), work)
+    Iteration(setup.solver, setup.preconditioner, R, _together(setup, n) ? SVector{n,eltype(R)} : eltype(R), mesh, work)
 end
 # serial meshes only: distributed mixed-precision solves go through PETSc and its preconditioners
 function _workspace(precision::AbstractMixedPrecision, setup, eqn, b)
@@ -142,7 +141,7 @@ function _solve_system!(w::Iteration, mesh, eqn, setup, φ, component; kw...)
     A, b, (; diag_nz) = _A(eqn), _b(eqn, component), eqn.equation
     given = _smooth_first!(setup.smoother, eqn, φ.values, component)
     before, stats... = solve_rows!(w, A, diag_nz, φ.values, b, _beside_diagonal(eqn.preconditioner), setup)
-    _checked((something(given, before), stats...), eqn, setup, component)
+    _checked((something(given, before), stats...), w, eqn, setup, component)
 end
 # the residual of the solution as it was given, which a smoother then improves
 _smooth_first!(::Nothing, eqn, x, component) = nothing
@@ -153,8 +152,8 @@ function _smooth_first!(smoother, eqn, x, component)
 end
 _beside_diagonal(P) = P
 _beside_diagonal(::Preconditioner{InertPreconditioner}) = nothing
-function _checked((before, after, iterations, converged, δ), eqn, setup, component)
-    converged || _warn_unconverged(eqn, setup, component, iterations ≥ setup.itmax ? "maximum number of iterations exceeded" : "breakdown", Int(iterations), δ)
+function _checked((before, after, iterations, converged, δ), w, eqn, setup, component)
+    converged || !is_report_rank(_mesh(w)) || _warn_unconverged(eqn, setup, component, iterations ≥ setup.itmax ? "maximum number of iterations exceeded" : "breakdown", Int(iterations), δ)
     before, after, Int(iterations), converged
 end
 
@@ -176,7 +175,7 @@ function _together!(::typeof(solve_system!), w, eqn, setup, x::Columns{N}, b) wh
     A, (; diag_nz) = _A(eqn), eqn.equation
     given = ntuple(k -> _smooth_first!(setup.smoother, eqn, arrays(x)[k], _DIRECTIONS[k]), Val(N))
     before, stats... = solve_rows!(w, A, diag_nz, x, b, nothing, setup)
-    ntuple(k -> _checked((something(given[k], before[k]), map(s -> s[k], stats)...), eqn, setup, _DIRECTIONS[k]), Val(N))
+    ntuple(k -> _checked((something(given[k], before[k]), map(s -> s[k], stats)...), w, eqn, setup, _DIRECTIONS[k]), Val(N))
 end
 function _together!(::typeof(solve_from_zero!), w, eqn, setup, x, b)
     foreach(v -> fill!(v, 0), arrays(x))

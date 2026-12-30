@@ -169,6 +169,27 @@ const BREAKDOWN = [(Bicgstab(), FullPrecision(), :lower, 1e-10, EVERY), (Bicgsta
     @test all(isfinite, x) && norm(x - xs)/norm(xs) < tol
 end
 
+@testset "a system without a residual is not converged, and its solution is left alone" begin
+    e = ls_system(ls_mesh(TB), setup(Cg(), Jacobi()); kind=:plain)
+    fill!(e.unknown.values, 3)
+    fill!(XCALibre.Solve.rhs(e), NaN)
+    st = with_logger(() -> linsolve!(e), Test.TestLogger())
+    @test !st.converged && st.iterations == 0 && all(==(3), Array(e.unknown.values))
+end
+
+# the components of a vector: a breakdown, a restart or the end of one leaves the others as they are solved alone
+TB.name === :cpu && @testset "$(nameof(typeof(s))) of a vector: every component as solved alone" for s ∈ (Cg(), Bicgstab())
+    kind = s isa Cg ? :plain : :lower
+    e = ls_system(LS_HOST, setup(s, Jacobi()); kind)
+    (; A, b, diag_nz) = e.eqn.equation
+    x0 = (zeros(LS_N), ones(LS_N), \(HOST[kind]...))
+    solve(x, b, E) = SV.solve_rows!(SV.Iteration(s, Jacobi(), e.eqn.equation.R, E, LS_HOST), A, diag_nz, x, b, nothing, (atol=1e-10, rtol=0.0, itmax=1000))
+    alone = map(x -> (x = copy(x); (solve(x, b, Float64)..., x)), x0)
+    x = [SVector(v) for v ∈ zip(x0...)]
+    _, _, iterations, converged, _ = solve(x, [SVector(v, v, v) for v ∈ b], SVector{3,Float64})
+    @test all(converged) && iterations[3] ≤ 1 && all(k -> abs(iterations[k] - alone[k][3]) ≤ 1 && getindex.(x, k) ≈ alone[k][6], 1:3)
+end
+
 if !is_distributed(TB)
     # coarsest-level Krylov solve of the AMG cycle (GPU backends), unit lower-bidiagonal
     @testset "AMG coarse $(nameof(typeof(s))) survives a shadow-vector breakdown" for s ∈ (Bicgstab(), Cgs())
@@ -966,9 +987,9 @@ if TB.name === :mpi
     @testset "transpose solve of the symmetric system" begin
         e = ls_system(LS_MESH, setup(Cg(), Jacobi(); rtol=1e-12); kind=:plain)
         linsolve!(e)
-        y = fill(15.0, length(e.unknown.values))
-        XCALibre.Distribute.psolve_transpose!(e.method.seam.solver, y)
-        n = LS_MESH.partition.n_owned
-        @test maximum(abs, y[1:n] - e.unknown.values[1:n]) ≤ 1e-8*maximum(abs, e.unknown.values[1:n])
+        y = similar(e.unknown)
+        fill!(y.values, 15)
+        @test linsolve_transpose!(y, e, copy(XCALibre.Solve.rhs(e))).converged
+        @test maxdiff(y.values, e.unknown.values) ≤ 1e-8*scale(e.unknown.values)
     end
 end

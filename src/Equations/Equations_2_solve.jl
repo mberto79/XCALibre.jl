@@ -234,7 +234,8 @@ Solve.rhs(e::Equation) = rhs(e.eqn)
 
 Adds to the face field `F` the flux of the unknown of the solved equation `eqn` out of the owner of each face, that of all
 its `Laplacian` and `Divergence` terms as the matrix balances them: the outward fluxes of a cell sum to its row of `A φ - b`,
-less sources. A non-orthogonal correction is the one last assembled. Where a condition lags the boundary value, the flux
+less sources. A non-orthogonal correction is the one last assembled; what else is explicit (`LUSTDC()`, a term marked `Explicit`) is taken at the present
+unknown, the same where the outer iterations have converged. Where a condition lags the boundary value, the flux
 takes the change of the solve; that of a pressure equation only on patches whose condition of its `velocity` leaves the flux
 free (`fixes_value`).
 """

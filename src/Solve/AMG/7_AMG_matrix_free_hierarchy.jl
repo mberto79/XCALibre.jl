@@ -517,9 +517,6 @@ function apply_scaled_coarse_correction!(st::MatrixFreeHierarchy, l::Int, child_
         apply_fused_operator!(sc, st, l, c, cy, cz)
         _amg_scale_factor(eltype(sc).(dot2(r, c, sc))...)
     else
-        # level 1's lv.r aliases the matfree chain scratch cz; with fused levels above it is stale by
-        # the time the up-sweep reaches l=1, so recompute (cz is free here: deeper levels are done)
-        l == 1 && st.fused_top > 0 && launch!(_amg_csr_residual!, lv.n, r, _rowptr(A), _colval(A), _nzval(A), lv.x, lv.rhs)
         _scaled_step!(sc, A, c, r)
     end
     launch!(_amg_correct!, lv.n, lv.x, r, sf, c, sc)
@@ -532,7 +529,8 @@ end
 matrix_free_cycle!(st::MatrixFreeHierarchy, rhs) = (_copy_amg!(st, st.levels[1].rhs, rhs); matrix_free_cycle!(st))
 function matrix_free_cycle!(st::MatrixFreeHierarchy)
     M = length(st.levels); T = eltype(st.coarse_rhs)
-    cy = st.levels[1].tmp; cz = st.levels[1].r  # finest-sized chain scratch (free once level 1 is done)
+    # finest-sized scratch, free while the levels below work; the residual of level 1 is read again by the scaled correction
+    cy, cz = st.levels[1].tmp, st.scale_correction ? st.levels[1].sc : st.levels[1].r
     # down sweep
     for l in 1:M
         lv = st.levels[l]

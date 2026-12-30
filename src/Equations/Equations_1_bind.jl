@@ -245,7 +245,7 @@ end
 # `eqn` with its solver and preconditioner, and what it solves through; a number type that carries derivatives has a
 # method of its own (ForwardDiff extension)
 function linear_solver(::Type, eqn, mesh, solver, preconditioner, unknown, region; kw...)
-    eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
+    eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown, region; kw...)
     eqn, wrap_eqn(eqn, mesh, solver; kw...)
 end
 # a scalar system for φ on the pattern of `eqn`, with a matrix and a right-hand side of its own in the number type of
@@ -546,15 +546,16 @@ _bind_relaxation(r, φ) = r
 _bind_relaxation(::FieldRelaxation, φ) = FieldRelaxation(_like(φ), false)
 
 # serial linear-solver workspace and preconditioner (shared with `preconditioner`, an equation); a
-# distributed mesh solves through PETSc, which has its own (method in Distribute)
-function _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
+# distributed mesh solves through PETSc, which has its own, or with the diagonal as here (method in Distribute)
+function _with_solver(mesh, eqn, solver, preconditioner, unknown, region; kw...)
     # rebuilt before each solve: the equations of a region share its vectors
     work(make, key) = pooled(make, preconditioner isa Own ? nothing : region, (Preconditioner, key...))
     P = preconditioner isa Union{Nothing,Own} ? set_preconditioner(solver, eqn; work) : preconditioner.eqn.preconditioner
-    ModelEquation(eqn.type, eqn.model, eqn.equation, Solve.iterates_here(solver) ?
-        Solve.iteration(solver, eqn, _solved(unknown, mesh), (make, key) -> pooled(make, region, key)) :
+    ModelEquation(eqn.type, eqn.model, eqn.equation, Solve.iterates_here(solver) ? _iteration(mesh, eqn, solver, unknown, region) :
         _shared_workspace(region, solver, eqn, _first_dir(unknown)...), P)
 end
+_iteration(mesh, eqn, solver, unknown, region) =
+    Solve.iteration(Solve._check_serial(solver), eqn, _solved(unknown, mesh), mesh, (make, key) -> pooled(make, region, key))
 
 # one Krylov workspace per solver type, array type and size in a region: its equations solve one at a time and start
 # from their unknowns

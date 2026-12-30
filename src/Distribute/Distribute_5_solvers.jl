@@ -2,7 +2,7 @@ export DistributedEqn
 
 # serial ModelEquation on the rank-local mesh plus its distributed solver, mesh and Partition; the
 # reference cell's local id is cached at construction, 0 when another rank owns it
-struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:DistributedMesh,P<:Partition,T}
+struct DistributedEqn{E<:ModelEquation,S,M<:DistributedMesh,P<:Partition,T}
     eqn::E
     solver::S
     mesh::M
@@ -10,11 +10,13 @@ struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:Distribut
     ref_cell::Int
     ref_lid::Int
     red::Vector{T}            # local (num, den) of the initial and final residual per component, all-reduced in one call
+    transposed::Base.RefValue{Any} # PETSc's solver of the transposed system, made at its first solve, where `solver` is an iteration of our own
 end
 function DistributedEqn(eqn, solver, dmesh::DistributedMesh)
     n = _n_components(eqn, dmesh)
-    DistributedEqn(eqn, solver, dmesh, getfield(dmesh, :partition), 1, _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 4n))
+    DistributedEqn(eqn, solver, dmesh, getfield(dmesh, :partition), 1, _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 4n), Ref{Any}(nothing))
 end
+const IteratedHere = DistributedEqn{<:ModelEquation,<:Solve.Iteration}
 
 _n_components(::ModelEquation{<:VectorModel}, dmesh) = n_components(dmesh) # solved components
 _n_components(_, dmesh) = 1
@@ -32,25 +34,37 @@ _comm(deqn::DistributedEqn) = getfield(deqn.mesh, :comm)
 # assembles its raw eqn but solves through the wrapper
 function Solve.wrap_eqn(eqn, dmesh::DistributedMesh, setup;
         petsc_options="", label="")
-    solver = _distributed_solver(setup.precision, eqn, dmesh, setup; petsc_options, label)
+    solver = eqn.solver isa Solve.Iteration ? eqn.solver : _distributed_solver(setup.precision, eqn, dmesh, setup; petsc_options, label)
     DistributedEqn(eqn, solver, dmesh)
 end
 
-# bound-equation seams: PETSc preconditions and keeps its workspace
-Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown, region) = eqn
+# PETSc preconditions and keeps its workspace; an equation without PETSc options that takes the diagonal is solved by the iterations of a serial mesh
+Equations._with_solver(mesh::DistributedMesh, eqn, solver, preconditioner, unknown, region; petsc_options="", label="") =
+    Solve.iterates_here(solver) && solver.preconditioner isa Jacobi && isnothing(solver.smoother) && isempty(_options_for(petsc_options, label)) ?
+        ModelEquation(eqn.type, eqn.model, eqn.equation, Equations._iteration(mesh, eqn, solver, unknown, region), Solve._inert_preconditioner()) : eqn
+# a String reaches every solve; a NamedTuple keyed by equation name (checked when the simulation binds) adds
+# per-equation options after `all`
+_options_for(o::AbstractString, label) = String(o)
+_options_for(o::NamedTuple, label) = strip(string(get(o, :all, ""), " ", isempty(label) ? "" : get(o, Symbol(label), "")))
+
+Solve.solve_system!(mesh, deqn::IteratedHere, setup, φ, component; kw...) = _then_exchange!(mesh, φ, solve_system!(mesh, deqn.eqn, setup, φ, component; kw...))
+Solve.solve_from_zero!(mesh, deqn::IteratedHere, setup, φ, component; kw...) = _then_exchange!(mesh, φ, solve_from_zero!(mesh, deqn.eqn, setup, φ, component; kw...))
+Solve.solve_components!(solve!, mesh, deqn::IteratedHere, setup, U, N; fresh=true) =
+    _then_exchange!(mesh, U, solve_components!(solve!, mesh, deqn.eqn, setup, U, N; fresh))
+_then_exchange!(mesh, φ, result) = (exchange!(mesh, φ); result)
 
 Solve.solve_system!(mesh, deqn::DistributedEqn, setup, φ, component; kw...) =
-    only(_solve_reduced!(deqn, φ, get_values(φ, nothing), _b(deqn.eqn, component), (_solve_owned!(deqn, φ, component; kw...) for _ ∈ 1:1)))
+    only(_solve_reduced!(mesh, deqn, φ, get_values(φ, nothing), _b(deqn.eqn, component), (_solve_owned!(deqn, φ, component; kw...) for _ ∈ 1:1)))
 # the components of a vector share the matrix and its preconditioner
 Solve._solve_components!(::Nothing, ::typeof(solve_system!), mesh, deqn::DistributedEqn, setup, U, ::Val{N}; fresh) where N =
-    _solve_reduced!(deqn, U, Columns(U, Val(N)), Columns(_b(deqn.eqn), Val(N)),
+    _solve_reduced!(mesh, deqn, U, Columns(U, Val(N)), Columns(_b(deqn.eqn), Val(N)),
         (_solve_owned!(deqn, parts(U)[k], (XDir(), YDir(), ZDir())[k]; fresh=fresh && k == 1) for k ∈ 1:N))
 
 # `solves` of the values `x` of φ, one by one: residuals before, on ghosts that are current, and after, one exchange and one all-reduce
-function _solve_reduced!(deqn, φ, x, b, solves)
+function _solve_reduced!(mesh, deqn, φ, x, b, solves)
     before = _local_residual(deqn, x, b)
     results = Tuple(collect(solves))
-    exchange!(deqn.mesh, φ)
+    exchange!(mesh, φ)
     after = _local_residual(deqn, x, b)
     red = deqn.red
     for k ∈ eachindex(results)
@@ -82,13 +96,16 @@ end
 function Equations.solve_transpose!(mesh, deqn::DistributedEqn, setup, λ, g)
     setup.precision isa Solve.FullPrecision || throw(ArgumentError(
         "the transposed solve on a distributed mesh is in full precision: give `precision=FullPrecision()`"))
+    solver = _transposing(mesh, deqn, setup)
     GC.@preserve g begin # PETSc borrows it
-        passemble!(deqn.solver, _nzval(_A(deqn.eqn)), g)
-        psolve_transpose!(deqn.solver, λ.values)
+        passemble!(solver, _nzval(_A(deqn.eqn)), g)
+        psolve_transpose!(solver, λ.values)
     end
     exchange!(mesh, λ)
-    NaN, NaN, piterations(deqn.solver), pconverged(deqn.solver)
+    NaN, NaN, piterations(solver), pconverged(solver)
 end
+_transposing(mesh, deqn::DistributedEqn, setup) = deqn.solver
+_transposing(mesh, deqn::IteratedHere, setup) = @something deqn.transposed[] (deqn.transposed[] = PETScSolver(deqn.eqn, mesh, setup))
 
 # all-reduces issued by the solver seams since load; budgeted per iteration in test/gate/distributed.jl
 const ALLREDUCE_COUNT = Ref(0)
@@ -155,6 +172,13 @@ Solve.global_any(flag::Bool, dm::DistributedMesh) =
 
 Solve.global_sum(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, +, getfield(dm, :comm)))
+# as the numbers they hold, whose sum is an operation of MPI's own
+function Solve.global_sum(v::SVector{N,E}, dm::DistributedMesh) where {N,E<:Union{Real,SVector}}
+    ALLREDUCE_COUNT[] += 1
+    r = Ref(v)
+    MPI.Allreduce!(MPI.RBuffer(MPI.IN_PLACE, r, N*_numbers(E), MPI.Datatype(eltype(E))), +, getfield(dm, :comm))
+    r[]
+end
 Solve.global_sum!(v, dm::DistributedMesh) = copyto!(v, Solve.global_sum(Array(v), dm))
 
 Solve.global_min(v, dm::DistributedMesh) =

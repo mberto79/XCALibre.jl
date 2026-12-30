@@ -26,7 +26,7 @@ import XCALibre.Equations: newton!, grad, solve!, advance!, relax!, eliminate!, 
 using XCALibre.Simulate: domain
 import XCALibre.Simulate: old
 using XCALibre.TimeIntegration: keeps_rate
-using XCALibre.Equations: AssembledSystem, assemble!, product!, keep_stats!, rhs, add_old_flux!, Own
+using XCALibre.Equations: AssembledSystem, assemble!, product!, keep_stats!, rhs, add_old_flux!, Own, solved_arrays
 using XCALibre.Solve: FlexibleGCR, flexible_solve!, anchor!, owned
 using XCALibre.Mesh: refuse_derivatives, n_owned_cells, owner_cells
 

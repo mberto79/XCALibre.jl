@@ -179,6 +179,7 @@ if TB.name === :cpu
             args = bc_args(vector_term, cID, mesh.cells, faces, fID, 1)
             coefficients, vc = coef(symmetry, args), U[cID]
             @test coefficients == coef(slip, args)
+            @test all(iszero, coef(Empty(BP(1, fID:fID), 0.0), args))
             if scheme isa Bounded
                 @test coef(wall, args) == coef(fixed, args)
                 wall_ac, wall_su = coef(wall, args)

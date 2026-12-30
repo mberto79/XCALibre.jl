@@ -335,6 +335,8 @@ Base.@propagate_inbounds Base.getindex(c::Columns{N}, i::Int) where N = SVector(
 Base.@propagate_inbounds Base.setindex!(c::Columns{N}, v, i::Int) where N = (ntuple(k -> (c.arrays[k][i] = v[k]; nothing), Val(N)); v)
 KernelAbstractions.get_backend(c::Columns) = KernelAbstractions.get_backend(first(c.arrays))
 Fields.arrays(c::Columns) = c.arrays
+Multithread.kernel_index_array(c::Columns) = first(c.arrays)
+Base.fill!(c::Columns, v) = (foreach((a, x) -> fill!(a, x), c.arrays, Tuple(convert(eltype(c), v))); c)
 
 # one matrix for the three components: no condition, relaxation or connection tells them apart
 struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP, TP} <: AbstractEquation

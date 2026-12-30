@@ -444,6 +444,6 @@ cell_constraints!(eqn, BCs, mesh, time) = nothing
             nzval[nzi] = z
         end
         nzval[diag_nz[cID]] = one(eltype(nzval))
-        b[cID] = z
+        b[cID] = zero(eltype(b))
     end
 end

@@ -463,13 +463,14 @@ if TB.name === :cpu
     end
 
     @testset "KOmegaLKE: the cross diffusion is a source, the diagonal of ω positive where it is large" begin
-        sim, rans = lke_setup(KOmegaLKE(Tu=0.01))
-        MF.start!(rans)
+        sim, _ = lke_setup(KOmegaLKE(Tu=0.01))
+        XCALibre.Driver.start_run!(sim)
         initialise!(LKEM, sim[:omega], (x, y, z) -> 1 + 1e3y)
         initialise!(LKEM, sim[:k], (x, y, z) -> 1e3y)
-        initialise!(sim[:kl], 0.0) # laminar: the molecular diffusion alone
-        MF.update!(rans)
-        (; A, diag_nz) = solved(sim, :omega).eqn.equation
+        initialise!(sim[:phif], 0.0) # its conditions are not assembled: diffusion and sources alone
+        e = solved(sim, :omega)
+        XCALibre.Equations.assemble!(e)
+        (; A, diag_nz) = e.eqn.equation
         @test minimum(XCALibre.Solve._nzval(A)[diag_nz]) > 0
     end
 

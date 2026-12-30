@@ -96,7 +96,7 @@ function _solve_system!(w::AMGWorkspace, mesh, eqn, setup, φ, component; fresh=
     before = residual(eqn, component)
     iterations, converged = _solve_by!(setup.preconditioner, mesh, eqn, setup, φ, component; fresh, renew)
     x, dinv, r = φ.values, eqn.equation.Fx, w.residual
-    before, _residual_size(i -> @inbounds(r[i]), x, dinv), iterations, converged
+    before, iszero(iterations) && isnothing(setup.smoother) ? before : _residual_size(i -> @inbounds(r[i]), x, dinv), iterations, converged
 end
 const AMGSetup = SolverSetup{S1,S2,<:AMG} where {S1,S2}
 _solve_path(setup::AMGSetup) = setup.preconditioner

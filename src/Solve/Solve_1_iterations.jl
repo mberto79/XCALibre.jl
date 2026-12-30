@@ -96,8 +96,8 @@ _size_sums(r::F, x, dinv, ::Type{E}, rows) where {F,E} =
 # a/b, zero where there is none, and for a component that has finished
 @inline _step(a, b, active) = (s = a/b; ifelse(active & isfinite(s), s, zero(a)))
 _usable(a) = isfinite(a) & !iszero(a)
-# the step a along d; none where a is zero, also of a direction that has overflowed
-@inline _along(a, d) = ifelse(iszero(a), zero(d), a*d)
+# x + a d; x where a is zero, also of a direction d that has overflowed
+@inline _along(x, a, d) = ifelse(iszero(a), x, x + a*d)
 
 # z = P⁻¹r and r⋅z
 _solved(::Nothing, w) = DiagonalSolve(w.dinv, w.r)
@@ -131,8 +131,8 @@ function advance_rows!(::Cg, w, A, x, P, r², target, active, itmax)
         α = _step.(ρ, pq, active)
         r², rz = sum_rows(zero(SVector{2,typeof(ρ)}), w) do i
             @inbounds begin
-                x[i] = x[i] .+ _along.(α, p[i])
-                s, d⁻¹ = r[i] .- _along.(α, q[i]), dinv[i]
+                x[i] = _along.(x[i], α, p[i])
+                s, d⁻¹ = _along.(r[i], .-α, q[i]), dinv[i]
                 r[i] = s
                 SVector(abs2.(d⁻¹.*s), s.*s.*d⁻¹)
             end
@@ -164,7 +164,7 @@ function advance_rows!(solver::Bicgstab, w, A, x, P, r², target, active, itmax)
             @inbounds (v[i] = scaled_row(A, y, i); c[i].*v[i])
         end
         α = _step.(ρ, cv, active)
-        foreach_row(i -> @inbounds(r[i] = r[i] .- _along.(α, v[i])), w)
+        foreach_row(i -> @inbounds(r[i] = _along.(r[i], .-α, v[i])), w)
         z = _direction!(P, get(w.vectors, :z, r), r, w.vectors)
         exchange!(_mesh(w), z)
         tr, tt, ct, cr = sum_rows(zero(SVector{4,typeof(ρ)}), w) do i
@@ -179,9 +179,9 @@ function advance_rows!(solver::Bicgstab, w, A, x, P, r², target, active, itmax)
         β = _step.(ρ⁺, ρ, active).*_step.(α, ω, active)
         r² = sum_rows(zero(ρ), w) do i
             @inbounds begin
-                x[i] = x[i] .+ _along.(α, y[i]) .+ _along.(ω, z[i])
-                rᵢ = r[i] .- _along.(ω, t[i])
-                p[i] = rᵢ .+ _along.(β, p[i] .- _along.(ω, v[i]))
+                x[i] = _along.(_along.(x[i], α, y[i]), ω, z[i])
+                rᵢ = _along.(r[i], .-ω, t[i])
+                p[i] = _along.(rᵢ, β, _along.(p[i], .-ω, v[i]))
                 r[i] = rᵢ
                 abs2.(rᵢ)
             end

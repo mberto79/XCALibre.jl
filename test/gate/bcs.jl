@@ -1,7 +1,7 @@
 # Boundary conditions: the contract (test_bc over every kind), physical constraints, NeumannFunction, Robin,
 # InletOutlet, a BC with host data, DirichletFunction face values and flux, boundary accumulation, periodic patches. Rows on src internals or host matrices run on the CPU only.
 include(joinpath(@__DIR__, "common.jl"))
-using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation, XDir, YDir, ZDir
+using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation
 using XCALibre.Discretise: discretise!, apply_boundary_conditions!
 using InteractiveUtils
 
@@ -83,7 +83,7 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     eqn = ModelEquation(Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m)), VectorEquation(m))
     A = XCALibre.ModelFramework._A(eqn)
     args = (eqn.model.terms, m.faces, m.boundary_cellsID, XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz,
-        eqn.equation.bx, XDir(), 0.0)
+        XCALibre.ModelFramework._b(eqn), 0.0)
     D = XCALibre.Discretise
     shared, io = D.shared(bcs), only(D.dependent(bcs))
     nb = length(m.boundary_cellsID)
@@ -107,9 +107,9 @@ end
 flow_cells(tb, sim) = [SVector(u..., p) for (u, p) ∈
     zip(host_cells(tb, sim.region.domain, sim[:U]), host_cells(tb, sim.region.domain, sim[:p]))]
 
-bc_args(term, cID, cells, faces, fID, i, comp) = (; term, face=XCALibre.Discretise.BoundaryFace(faces, fID, cID, i), comp)
+bc_args(term, cID, cells, faces, fID, i) = (; term, face=XCALibre.Discretise.BoundaryFace(faces, fID, cID, i))
 # (diagonal, right-hand side) of condition `bc` for one term at one face, from its law
-coef(bc, a) = XCALibre.Discretise.lower(a.term, bc, XCALibre.Discretise.respond(bc, a.face, 0.0), a.face, a.comp)
+coef(bc, a) = XCALibre.Discretise.lower(a.term, bc, XCALibre.Discretise.respond(bc, a.face, 0.0), a.face)
 
 # NEW SECTION: physical constraints (functor internals, CPU only)
 if TB.name === :cpu
@@ -133,13 +133,11 @@ if TB.name === :cpu
         slip, symmetry, extrapolated = Slip(BP(1, fID:fID), 0.0), Symmetry(BP(1, fID:fID), 0.0), Extrapolated(BP(1, fID:fID), 0.0)
         laplacian_ap = -term.sign[1]*term.flux[fID]*face.area/face.delta
         vn = dot(U[cID], normal)*normal
-        for component ∈ (XDir(), YDir(), ZDir())
-            args = bc_args(term, cID, mesh.cells, faces, fID, 1, component)
-            @test coef(wall, args) == coef(fixed, args)
-            @test coef(slip, args) == coef(symmetry, args)
-            ac, su = coef(slip, args)
-            @test ac*U[cID][component.value] - su ≈ laplacian_ap*vn[component.value] atol=10eps(Float64)
-        end
+        args = bc_args(term, cID, mesh.cells, faces, fID, 1)
+        @test coef(wall, args) == coef(fixed, args)
+        @test coef(slip, args) == coef(symmetry, args)
+        ac, su = coef(slip, args)
+        @test ac*U[cID] - su ≈ laplacian_ap*vn atol=10eps(Float64)
 
         Uf = FaceVectorField(mesh)
         n = original.normal
@@ -155,7 +153,7 @@ if TB.name === :cpu
         XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, XCALibre.Discretise.NeighbourCells(mesh), 0.0, fID)
         @test phif[fID] == phi[cID]
 
-        ex_ap, ex_su = coef(extrapolated, bc_args(Laplacian{Linear}(ConstantScalar(2.0), phi), cID, mesh.cells, faces, fID, 1, nothing))
+        ex_ap, ex_su = coef(extrapolated, bc_args(Laplacian{Linear}(ConstantScalar(2.0), phi), cID, mesh.cells, faces, fID, 1))
         @test ex_ap != 0.0
         @test ex_ap*phi[cID] - ex_su == 0.0
 
@@ -178,24 +176,21 @@ if TB.name === :cpu
         for scheme ∈ (Linear(), Upwind(), LUST(), Bounded(Upwind())), flux ∈ (-3.0, 3.0)
             mdot[fID] = flux
             vector_term, scalar_term = Divergence(scheme, mdot, U), Divergence(scheme, mdot, phi)
-            for component ∈ (XDir(), YDir(), ZDir())
-                args = bc_args(vector_term, cID, mesh.cells, faces, fID, 1, component)
-                k = component.value
-                coefficients = coef(symmetry, args)
-                @test coefficients == coef(slip, args)
-                if scheme isa Bounded
-                    @test coef(wall, args) == coef(fixed, args)
-                    wall_ac, wall_su = coef(wall, args)
-                    @test wall_ac*U[cID][k] - wall_su ≈ flux*(wall_value[k] - U[cID][k])
-                    rot_ac, rot_su = coef(rotating, args)
-                    @test rot_ac*U[cID][k] - rot_su ≈ flux*(rotating.value(face.centre)[k] - U[cID][k])
-                end
-                ac, su = coefficients
-                vc = U[cID]
-                vp = vc - dot(vc, normal)*normal
-                @test ac*vc[k] - su ≈ (scheme isa Bounded ? flux*(vp[k] - vc[k]) : flux*vp[k])
+            args = bc_args(vector_term, cID, mesh.cells, faces, fID, 1)
+            coefficients, vc = coef(symmetry, args), U[cID]
+            @test coefficients == coef(slip, args)
+            @test all(iszero, coef(Empty(BP(1, fID:fID), 0.0), args))
+            if scheme isa Bounded
+                @test coef(wall, args) == coef(fixed, args)
+                wall_ac, wall_su = coef(wall, args)
+                @test wall_ac*vc - wall_su ≈ flux*(wall_value - vc)
+                rot_ac, rot_su = coef(rotating, args)
+                @test rot_ac*vc - rot_su ≈ flux*(rotating.value(face.centre) - vc)
             end
-            args = bc_args(scalar_term, cID, mesh.cells, faces, fID, 1, nothing)
+            ac, su = coefficients
+            vp = vc - dot(vc, normal)*normal
+            @test ac*vc - su ≈ (scheme isa Bounded ? flux*(vp - vc) : flux*vp)
+            args = bc_args(scalar_term, cID, mesh.cells, faces, fID, 1)
             coefficients = coef(symmetry, args)
             @test coefficients == coef(slip, args)
             ac, su = coefficients
@@ -256,7 +251,7 @@ function nf_laplace(mesh, BCs; time)
     T = ScalarField(mesh)
     model = ModelEquation(-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0)), ScalarEquation(mesh))
     discretise!(mesh, model, (T,))
-    apply_boundary_conditions!(mesh, model, BCs, nothing, time)
+    apply_boundary_conditions!(mesh, model, BCs, time)
     Matrix(model.equation.A.parent) \ copy(model.equation.b)
 end
 
@@ -331,12 +326,11 @@ end
                     st, vt = sgn > 0 ? (st0, vt0) : (-st0, -vt0)
                     for (i, fID) ∈ enumerate(right)
                         cID = boundary_cellsID[fID]
-                        sargs = bc_args(st, cID, cells, faces, fID, i, nothing)
+                        sargs = bc_args(st, cID, cells, faces, fID, i)
                         @test coef(nf, sargs) == coef(Neumann(BP(2, right), NF_G), sargs)
                         @test all(coef(nf0, sargs) .== coef(zg, sargs))
-                        for comp ∈ (XDir(), YDir(), ZDir())
-                            @test coef(nfv, bc_args(vt, cID, cells, faces, fID, i, comp)) == coef(Neumann(BP(2, right), NF_GV[comp.value]), sargs)
-                        end
+                        a, b = coef(nfv, bc_args(vt, cID, cells, faces, fID, i))
+                        @test all(k -> (a, b[k]) == coef(Neumann(BP(2, right), NF_GV[k]), sargs), 1:3)
                     end
                 end
             end
@@ -489,7 +483,7 @@ function robin_equation(mesh, bcs, terms; fields=(;))
     T = ScalarField(mesh)
     eqn = ModelEquation(terms(T) == Source(ConstantScalar(0.0)), ScalarEquation(mesh))
     discretise!(mesh, eqn, (T,); clock=Clock(Float64; dt=1.0))
-    apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0)
+    apply_boundary_conditions!(mesh, eqn, bcs, 0.0)
     eqn.equation
 end
 

@@ -8,16 +8,21 @@ _thermal_conductivity(fluid::N2, args...) = thermal_conductivity_N2(args...)
     HelmholtzEnergy(name=N2())(T, p)
 
 The properties of a real fluid (`N2()`, `H2()` or `H2_para()`) at `T` and `p`, in SI units: `rho`, `cv`, `cp`, `u`, `h`, `s`,
-`beta`, `mu` and `k`, each of the liquid and of the vapour (the phase that is not stable is that of saturation at `p`; both are
-the same above the critical temperature), and `sigma`, `L_vap` and `T_sat`.
+`beta`, `mu` and `k`, each of the liquid and of the vapour, and `sigma`, `L_vap` and `T_sat`, in the precision of `T` and `p`. The phase
+that is not stable is that of saturation at `p`, and `L_vap` the latent heat there. Above the critical temperature or pressure, or below the
+pressure of the triple point, both are the same and `L_vap` and `T_sat` are zero.
 """
 function (eos::HelmholtzEnergy)(T, p)
-    # specific energies in kJ, which the conductivity takes
-    rho, cv, cp, kT, kT_ref, u, h, s, beta, L_vap, T_sat = EOS_wrapper(eos.name, T, p, helmholtz_constants(eos.name, typeof(T)))
-    mu = _mu_high_fidelity.(Ref(eos.name), T, rho) # μPa s
-    k = _thermal_conductivity.(Ref(eos.name), rho, T, cp, cv, kT, kT_ref, mu)
-    (; rho, cv=1000cv, cp=1000cp, u=1000u, h=1000h, s=1000s, beta, mu=1e-6mu, k, sigma=calculate_surface_tension(eos.name, T),
-        L_vap=1000L_vap, T_sat)
+    F = float(promote_type(typeof(T), typeof(p)))
+    # the pressure of a liquid is a small difference of large terms: at least double precision
+    T, p = convert.(promote_type(F, Float64), (T, p))
+    phases, L_vap, T_sat = EOS_wrapper(eos.name, T, p, helmholtz_constants(eos.name, typeof(T)))
+    of(f) = F[f(s) for s ∈ phases]
+    viscosity(s) = 1e-6*_mu_high_fidelity(eos.name, s.T, s.rho)
+    # specific energies in kJ from the equation of state
+    (; rho=of(s -> s.rho), cv=of(s -> 1000s.cv), cp=of(s -> 1000s.cp), u=of(s -> 1000s.u), h=of(s -> 1000s.h), s=of(s -> 1000s.s), beta=of(s -> s.beta),
+        mu=of(viscosity), k=of(s -> _thermal_conductivity(eos.name, s.rho, s.T, 1000s.cp, 1000s.cv, s.kT, s.kT_ref, viscosity(s))),
+        sigma=F(calculate_surface_tension(eos.name, T)), L_vap=F(1000L_vap), T_sat=F(T_sat))
 end
 
 """

@@ -54,12 +54,12 @@ struct CellsOnly end
 # inverse normal matrices for those with a least-squares fit (built in Calculate_1_least_squares.jl)
 const Fitted = Union{LeastSquares,LsqMidpoint}
 _grad_correctors(::Type{S}, mesh, region, bcs) where S = one(_get_int(mesh))
-# G⁻¹ is of the mesh and its open patches only: one per region, refreshed with its geometry
+# G⁻¹ is of the mesh and the patches it does not fit only: one per region, refreshed with its geometry
 function _grad_correctors(::Type{<:Fitted}, mesh, region::Region, bcs)
-    open = _open_faces(bcs, mesh)
-    LSQGeometry(get!(() -> _lsq_geometry(mesh, region, open).Ginv, region.cache, (LSQGeometry, open...)))
+    skip = _unfitted_faces(bcs, mesh)
+    LSQGeometry(get!(() -> _lsq_geometry(mesh, region, skip).Ginv, region.cache, (LSQGeometry, skip...)))
 end
-_grad_correctors(::Type{<:Fitted}, mesh, ::Nothing, bcs) = _lsq_geometry(mesh, nothing, _open_faces(bcs, mesh))
+_grad_correctors(::Type{<:Fitted}, mesh, ::Nothing, bcs) = _lsq_geometry(mesh, nothing, _unfitted_faces(bcs, mesh))
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)

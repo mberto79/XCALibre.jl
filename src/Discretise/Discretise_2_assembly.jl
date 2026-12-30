@@ -9,61 +9,8 @@ _flux_of(t) = t.flux
 _assembly_sources(model, extra) = map(assembly_source, (extra..., model.sources...))
 
 function discretise!(mesh,
-    eqn::ModelEquation{T,M,E,S,P}, prev; rho_prev=(_time_flux(eqn),), clock=Clock(float_type(mesh)), extra=()
-    ) where {T<:VectorModel,M,E,S,P}
-    check_clock(find_term(Time, eqn.model.terms), clock)
-    step = StepData(clock)
-
-    model = eqn.model
-
-    nzval = _nzval(_A(eqn))
-    (; bx, by, bz, diag_nz, face_nz, assembled) = eqn.equation
-    shared = _shares_entries(nzval, mesh)
-    shared && fill_nzval!(nzval)
-
-    (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
-    launch!(_discretise_vector_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
-        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev, shared)
-    stash!(assembled, nzval)
-end
-
-@kernel function _discretise_vector_model!(
-    terms::TERMS, sources::SRCS, cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign,
-    nzval::AbstractArray{F}, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev, shared) where {F,TERMS,SRCS}
-    i = @index(Global)
-
-    @inbounds begin
-        # Define workitem cell and extract required fields
-        faces_range = cells.faces_range[i]
-
-        cIndex = diag_nz[i]
-
-        ac_sum = zero(F)
-        bf = zero(SVector{3,F}) # explicit face fluxes
-        for fi in faces_range
-            fID = cell_faces[fi]
-            ns = cell_nsign[fi] # normal sign
-            nID = cell_neighbours[fi]
-            nIndex = face_nz[fi]
-
-            ac, an, bf = _face_coeffs(terms, bf, OrientedFace(faces, cells, fID, ns), i, nID, face_gDiff)
-            ac_sum += ac
-            nzval[nIndex] = shared ? nzval[nIndex] + an : an
-        end
-
-
-        ac, b1 = _cell_fold(terms, zero(F), zero(SVector{3,F}), cells, i, prev, step, rho_prev)
-        as, b2 = _sources!(sources, first(terms).phi, cells, i, step, zero(SVector{3,F}))
-        nzval[cIndex] = _with_diagonal(ac_sum + ac, as)
-        bx[i] = b1[1] + b2[1] + bf[1]
-        by[i] = b1[2] + b2[2] + bf[2]
-        bz[i] = b1[3] + b2[3] + bf[3]
-    end
-end
-
-function discretise!(mesh,
-    eqn::ModelEquation{T,M,E,S,P}, prev; rho_prev=(_time_flux(eqn),), clock=Clock(float_type(mesh)), extra=()
-    ) where {T<:ScalarModel,M,E,S,P}
+    eqn::ModelEquation{T,M,E,S,P}, prev; rho_prev=(_time_flux(eqn),), clock=Clock(float_type(mesh)), extra=(), face_values=nothing
+    ) where {T,M,E,S,P}
 
     check_clock(find_term(Time, eqn.model.terms), clock)
     step = StepData(clock)
@@ -82,7 +29,8 @@ function discretise!(mesh,
     shared && fill_nzval!(nzval)
 
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
-    launch!(_discretise_scalar_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
+    source = kept(FaceSource(model.terms, faces, cells), face_values, length(mesh.boundary_cellsID))
+    launch!(_discretise!, length(cells), model.terms, source, _assembly_sources(model, extra), cells, faces,
         face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, b, prev, step, rho_prev, shared)
 end
 
@@ -97,8 +45,8 @@ fill_nzval!(nzval) = begin
     end
 end
 
-@kernel function _discretise_scalar_model!(
-    terms::TERMS, sources::SRCS, cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign,
+@kernel function _discretise!(
+    terms::TERMS, source, sources::SRCS, cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign,
     nzval::AbstractArray{F}, diag_nz, face_nz, b, prev, step, rho_prev, shared) where {F,TERMS,SRCS}
 
     i = @index(Global)
@@ -110,31 +58,32 @@ end
         cIndex = diag_nz[i]
 
         ac_sum = zero(F)
-        bf = zero(F) # explicit face fluxes
+        bf = zero(eltype(b)) # explicit face fluxes
         for fi in faces_range
             fID = cell_faces[fi]
             ns = cell_nsign[fi] # normal sign
             nID = cell_neighbours[fi]
             nIndex = face_nz[fi]
 
-            ac, an, bf = _face_coeffs(terms, bf, OrientedFace(faces, cells, fID, ns), i, nID, face_gDiff)
+            ac, an, bf = _face_fold(row_coeffs, terms, zero(F), zero(F), bf, OrientedFace(faces, cells, fID, ns), i, nID, face_gDiff)
+            bf = _add_flux(bf, scaled(ns, source[fID]))
             ac_sum += ac
             nzval[nIndex] = shared ? nzval[nIndex] + an : an
         end
         
-        ac, b1 = _cell_fold(terms, zero(F), zero(F), cells, i, prev, step, rho_prev)
-        as, b2 = _sources!(sources, first(terms).phi, cells, i, step, zero(F))
+        ac, b1 = _cell_fold(terms, zero(F), zero(eltype(b)), cells, i, prev, step, rho_prev)
+        as, b2 = _sources!(sources, first(terms).phi, cells, i, step, zero(eltype(b)))
         nzval[cIndex] = _with_diagonal(ac_sum + ac, as)
         b[i] = b2 + b1 + bf
     end
 end
 
 # term sums are left folds from zero in term order, in the matrix float type; `bf` runs on over the faces of the cell
-@inline _face_coeffs(terms, bf, face, P, N, gDiff) = (z = zero(eltype(bf)); _face_fold(terms, z, z, bf, face, P, N, gDiff))
-@inline _face_fold(::Tuple{}, AC, AN, bf, args...) = (AC, AN, bf)
-@inline function _face_fold(terms::Tuple{Any,Vararg}, AC::F, AN::F, bf, face, P, N, gDiff) where F
-    ac, an, b = face_coeffs(first(terms), face, P, N, gDiff)
-    _face_fold(Base.tail(terms), AC + F(ac), AN + F(an), _add_flux(bf, b), face, P, N, gDiff)
+@inline _face_coeffs(terms, bf, face, P, N, gDiff) = (z = zero(eltype(bf)); _face_fold(face_coeffs, terms, z, z, bf, face, P, N, gDiff))
+@inline _face_fold(coeffs, ::Tuple{}, AC, AN, bf, args...) = (AC, AN, bf)
+@inline function _face_fold(coeffs::C, terms::Tuple{Any,Vararg}, AC::F, AN::F, bf, face, P, N, gDiff) where {C,F}
+    ac, an, b = coeffs(first(terms), face, P, N, gDiff)
+    _face_fold(coeffs, Base.tail(terms), AC + F(ac), AN + F(an), _add_flux(bf, b), face, P, N, gDiff)
 end
 
 # a vector unknown sums SVector sources (a term without one returns a scalar zero)

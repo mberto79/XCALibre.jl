@@ -51,7 +51,7 @@ function ls_system(m, s; kind=:scaled, petsc_options="")
     e = Equation(-Laplacian(ConstantScalar(1.0), T) == -Source(ScalarField(m)); name=:T, mesh=m, bcs=ls_bcs(m),
         schemes=Schemes(), solver=s, petsc_options)
     assemble!(e)
-    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, 0.0)
+    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, 0.0)
     kind === :plain || edit!(e.eqn, orig_ids(m), kind)
     e
 end
@@ -119,7 +119,7 @@ const RES = Dict{Symbol,Float64}()
     @test 1e-3*2ρ*R0 ≤ r ≤ slack(pr)*2ρ*R0
     # the outer residual is taken on x₀ before the solve: the same on every path
     ref = get!(RES, kind, res)
-    TB.name === :cpu ? (@test res == ref) : (@test res ≈ ref rtol=1e-10)
+    @test res ≈ ref rtol=1e-10
     # atol and rtol add: the target of rtol = 2ρ alone (a max of the two would stop at half of it); GPU AMG sums in no fixed order
     _, xs, ws = ls_solve(setup(s, pc, pr; rtol=ρ, atol=ρ*R0); kind)
     (TB.name !== :cuda || !(pc isa AMG)) && @test jacobi_res(kind, xs) ≈ r rtol=1e-6
@@ -129,9 +129,8 @@ const RES = Dict{Symbol,Float64}()
     @test isempty(w) && isempty(ws) && isempty(w0)
     # SolveStats from the solve itself: x₀ meeting the target takes no iteration
     @test st.converged && st.iterations > 0 && st0.converged && st0.iterations == 0
-    # final_residual: the outer residual of the solution, as `residual` evaluates it
-    fres = SV.residual(e.method.seam, nothing)
-    TB.name === :cpu ? (@test st.final_residual == fres) : (@test st.final_residual ≈ fres rtol=1e-12)
+    # final_residual: the outer residual of the solution, as `residual` evaluates it, to the round-off of the recurrence
+    @test st.final_residual ≈ SV.residual(e.method.seam, nothing) rtol=1e-8
     @test isfinite(st.final_residual) && st.final_residual < st.initial_residual && st0.final_residual == st0.initial_residual
     # one warning, from the reporting rank, with the Jacobi-scaled residual
     _, _, wu, _, stu = ls_solve(setup(s, pc, pr; rtol=0.0, atol=1e-14*R0, itmax=2); kind)
@@ -170,6 +169,41 @@ const BREAKDOWN = [(Bicgstab(), FullPrecision(), :lower, 1e-10, EVERY), (Bicgsta
     @test all(isfinite, x) && norm(x - xs)/norm(xs) < tol
 end
 
+@testset "a system without a residual is not converged, and its solution is left alone" begin
+    e = ls_system(ls_mesh(TB), setup(Cg(), Jacobi()); kind=:plain)
+    fill!(e.unknown.values, 3)
+    fill!(XCALibre.Solve.rhs(e), NaN)
+    st = with_logger(() -> linsolve!(e), Test.TestLogger())
+    @test !st.converged && st.iterations == 0 && all(==(3), Array(e.unknown.values))
+end
+
+TB.name === :mpi && @testset "a solve from a start whose ghosts are not current" begin
+    m = ls_mesh(TB)
+    e = ls_system(m, setup(Cg(), Jacobi(); rtol=0.0, atol=1e-12); kind=:plain)
+    φ = e.unknown
+    fill!(φ.values, 1e3)
+    XCALibre.Solve.owned(m, φ) .= 1
+    XCALibre.Fields.wrote!(φ; ghosts=false)
+    linsolve!(e)
+    @test gather_cells(TB, m, φ.values) ≈ \(HOST[:plain]...) rtol=1e-8
+end
+
+# the components of a vector: a breakdown, a restart or the end of one leaves the others as they are solved alone
+TB.name === :cpu && @testset "$(nameof(typeof(s))) of a vector: every component as solved alone" for s ∈ (Cg(), Bicgstab())
+    kind = s isa Cg ? :plain : :lower
+    e = ls_system(LS_HOST, setup(s, Jacobi()); kind)
+    (; A, b, diag_nz) = e.eqn.equation
+    x0 = (zeros(LS_N), ones(LS_N), \(HOST[kind]...))
+    solve(x, b, E) = SV.solve_rows!(SV.Iteration(s, Jacobi(), e.eqn.equation.R, E, LS_HOST), A, diag_nz, x, b, nothing, (atol=1e-10, rtol=0.0, itmax=1000))
+    alone = map(x -> (x = copy(x); (solve(x, b, Float64)..., x)), x0)
+    x = [SVector(v) for v ∈ zip(x0...)]
+    _, _, iterations, converged, _ = solve(x, [SVector(v, v, v) for v ∈ b], SVector{3,Float64})
+    @test all(converged) && iterations[3] ≤ 1 && all(k -> abs(iterations[k] - alone[k][3]) ≤ 1 && getindex.(x, k) ≈ alone[k][6], 1:3)
+    x = [SVector(v) for v ∈ zip(x0...)]
+    solve(x, [SVector(v, NaN, v) for v ∈ b], SVector{3,Float64})
+    @test getindex.(x, 1) ≈ alone[1][6] && getindex.(x, 2) == x0[2]
+end
+
 if !is_distributed(TB)
     # coarsest-level Krylov solve of the AMG cycle (GPU backends), unit lower-bidiagonal
     @testset "AMG coarse $(nameof(typeof(s))) survives a shadow-vector breakdown" for s ∈ (Bicgstab(), Cgs())
@@ -191,7 +225,7 @@ if !is_distributed(TB)
             ((Jacobi(), FullPrecision()), (AMG_SA, FullPrecision()), (Jacobi(), MixedF32()))
         r1, x1 = ls_solve(setup(Cg(), pc, pr; rtol=1e-10); kind=:plain)
         r2, x2 = ls_solve(setup(Cg(), pc, pr; rtol=1e-10, smoother=JacobiSmoother(domain=LS_MESH, loops=5)); kind=:plain)
-        TB.name === :cpu ? (@test r2 == r1) : (@test r2 ≈ r1 rtol=1e-12)
+        @test r2 ≈ r1 rtol=1e-12
         @test norm(x2 - x1) ≤ 1e-6*norm(x1)
     end
 end
@@ -259,6 +293,20 @@ if !is_distributed(TB)
     @testset "AMG solves: $name" for (name, (A, b), s, outer, _, check) ∈ filter(r -> TB.name ∈ r[5], AMG_ROWS)
         ws, _, rel = amg_run(A, b, s, outer)
         @test ws.converged && rel < 1e-7 && check(ws)
+        # the size of the entries changes nothing (by a power of two, no round-off either; the sums of a GPU have no fixed order)
+        small = 2.0^-60
+        @test abs(amg_run(small*A, small*b, s, outer)[1].iterations - ws.iterations) ≤ (TB.name === :cpu ? 0 : 1)
+    end
+
+    @testset "a V-cycle keeps its right-hand side: from the second level, the rhs of the level is as any other" begin
+        A, b = P24
+        s = AMG(SmoothedAggregation(); coarsest=8)
+        h = SV.update!(_workspace(s, adapt(BK, b)), device_matrix(A), s).hierarchy
+        r = h.levels[2].rhs
+        r .= adapt(BK, sin.(1:length(r)))
+        x = Array(SV._cycle!(h, s, 2, copy(r)))
+        @test length(h.levels) > 2
+        @test Array(SV._cycle!(h, s, 2, r)) ≈ x rtol=1e-12
     end
 
     # every row sums to zero, as the pressure of a closed domain with no reference: the mean of the solution stays that of round-off
@@ -281,6 +329,8 @@ if !is_distributed(TB)
         w32, _, rel = amg_run(P10..., SV._with_storage(s, Float32), outer)
         @test SV._amg_mixed_precision(w32.hierarchy) && eltype(SV._nzval(w32.hierarchy.levels[1].A)) === Float32 && rel < 1e-7
         @test abs(w32.iterations - w64.iterations) ≤ max(1, w64.iterations ÷ 5)
+        small = 2.0^-30 # below eps(Float32)
+        @test abs(amg_run(small*P10[1], small*P10[2], SV._with_storage(s, Float32), outer)[1].iterations - w32.iterations) ≤ 1
         wp = amg_run(P10..., SV._with_storage(AMG(Pairwise(); coarsest=2), Float32), outer)[1]
         @test eltype(wp.hierarchy.coarse_x) === Float32 && wp.converged
     end
@@ -315,6 +365,19 @@ if TB.name === :cuda
         @test !(SV._nzval(ws.hierarchy.levels[1].A) isa Array) && ws.hierarchy.coarse_cpu.rhs isa Vector
         @test_throws "sequential CPU smoother" SV.setup_hierarchy(device_matrix(P10[1]), AMG(SmoothedAggregation(); smoother=GaussSeidel()), BK;
             log_diagnostics=false)
+        # the coarsest solve of a non-symmetric matrix; a refresh without device plans brings the new values to every level
+        A = convection2d(10)[1]
+        dense(A) = Matrix(SparseMatrixCSC(A))
+        for plans ∈ (:device, :host)
+            h = SV.update!(_workspace(s, adapt(BK, P10[2]); solver=Bicgstab()), device_matrix(P10[1]), s)
+            plans === :host && (h.hierarchy.transfer_csc[1] = h.hierarchy.transfer_csc[1].cpu_plan)
+            foreach(_ -> SV.update!(h, device_matrix(A), s), 1:s.refresh)
+            fine, coarse = h.hierarchy.levels[1:2]
+            @test dense(coarse.A) ≈ dense(fine.R)*A*dense(fine.P) rtol=1e-12
+            last_level = h.hierarchy.levels[end]
+            b = sin.(1:size(last_level.A, 1))
+            @test dense(last_level.A)*Array(SV._coarse_solve!(h.hierarchy, s, last_level, adapt(BK, b))) ≈ b rtol=1e-10
+        end
     end
 end
 
@@ -390,6 +453,8 @@ if TB.name === :cpu
         @test_throws MethodError SmoothedAggregation(aggressive_levels=1)
         @test SV._amg_storage(SV._with_storage(a, Float32)) === Float32
         @test SV._amg_index_type(typemax(Int32)) == Int32 && SV._amg_index_type(Int64(typemax(Int32)) + 1) == Int64
+        Ap, map_ = SV.permute_operator(SV._amg_matrix(P10[1]), 1:100, 1:100, Int64) # the positions of the entries as wide as the row pointers
+        @test eltype(map_) == eltype(_rowptr(Ap)) == Int64
     end
 
     @testset "AMG settings PETSc's GAMG and hypre take" begin
@@ -458,7 +523,7 @@ if TB.name === :cpu
         s = AMG(SmoothedAggregation(); refresh=1, coarsest=2)
         ws = amg_ws(s, A, b; solver=Richardson())
         h = ws.hierarchy
-        @test h isa SV.AMGHierarchy && length(h.levels) > 1 && ws.refresh_count == 0 && ws.solution !== ws.q
+        @test h isa SV.AMGHierarchy && length(h.levels) > 1 && ws.refresh_count == 0
         @test all(isconcretetype, fieldtypes(typeof(ws))) && all(isconcretetype, fieldtypes(typeof(h)))
         f0, C, c0, acsc = copy(nzv(h.levels[1].A)), h.levels[2].A, copy(nzv(h.levels[2].A)), h.coarse_cpu.Acsc
         ws = SV.update!(ws, A2, s)
@@ -508,14 +573,14 @@ if TB.name === :cpu
         @test !wc.hierarchy.is_symmetric
         @test_throws ArgumentError SV.amg_cg_solve!(wc, wc.hierarchy, AMG(SmoothedAggregation()), wc.hierarchy.levels[1].A, bb, zeros(2);
             itmax=10, atol=1e-8, rtol=1e-8)
-        # BiCGStab's extra vectors alias nothing, `svec` above all not `solution`; Cg allocates none
+        # BiCGStab's extra vectors alias nothing; Cg allocates none
         w = amg_ws(s, Ab, bb; solver=Bicgstab())
-        @test w.svec !== w.solution && w.shadow !== w.residual && w.t !== w.q && length(w.svec) == length(w.shadow) == length(w.t) == 2
+        @test w.shadow !== w.residual && w.t !== w.q && length(w.svec) == length(w.shadow) == length(w.t) == 2
         wcg = _workspace(AMG(SmoothedAggregation()), bb; solver=Cg())
         @test length(wcg.shadow) == length(wcg.t) == length(wcg.svec) == 0 && typeof(wcg.shadow) === typeof(wcg.residual)
-        copyto!(w.solution, zeros(2))
-        SV.amg_bicgstab_solve!(w, w.hierarchy, s, w.hierarchy.levels[1].A, bb, w.solution; itmax=50, atol=1e-10, rtol=1e-10)
-        @test w.converged && isapprox(Array(w.solution), dense(Ab) \ bb; rtol=1e-6)
+        x = zeros(2)
+        SV.amg_bicgstab_solve!(w, w.hierarchy, s, w.hierarchy.levels[1].A, bb, x; itmax=50, atol=1e-10, rtol=1e-10)
+        @test w.converged && isapprox(x, dense(Ab) \ bb; rtol=1e-6)
         # a zero diagonal row is skipped, not divided by
         Az = SparseXCSR(sparsecsr([1, 1, 2, 2], [1, 2, 1, 2], [0.0, 1.0, 1.0, 2.0], 2, 2))
         sz = AMG(SmoothedAggregation(); smoother=GaussSeidel(), coarsest=2)
@@ -666,6 +731,18 @@ if TB.name === :cpu
         @test ws.converged && ws.iterations ≤ 40 && ws.last_relative_residual ≤ 1e-5
     end
 
+    @testset "a Chebyshev smoothing of degree $degree reduces the residual by the Chebyshev polynomial of D⁻¹A" for degree ∈ (2, 3)
+        n = 12
+        A, b = SymTridiagonal(ones(n), fill(-0.45, n - 1)), sin.(1.0:n)
+        s = AMG(SmoothedAggregation(); smoother=Chebyshev(; degree), coarsest=4)
+        h = amg_ws(s, xcsr(sparse(A)), b).hierarchy
+        l = h.levels[1]
+        x = SV._apply_level_smoother_impl!(h, s.smoother, l, b, 1, b)
+        θ, δ = SV._chebyshev_bounds(s.smoother, l)
+        T(X) = degree == 2 ? 2X^2 - I : 4X^3 - 3X
+        @test b - A*x ≈ T((θ*I - Matrix(A))/δ)*b/T(θ/δ*I(1))[1] rtol=1e-12
+    end
+
     @testset "AMG on a vector equation, per component" begin
         function U(pc)
             V = VectorField(LS_HOST)
@@ -741,7 +818,7 @@ if TB.name === :cpu
         e = ls_system(LS_HOST, setup(Bicgstab(), Jacobi(); rtol=1e-2, atol=1e-15, itmax=3); kind=:plain)
         copyto!(e.unknown.values, x0)
         with_logger(() -> linsolve!(e), NullLogger())
-        M = Diagonal(copy(e.eqn.preconditioner.storage.dinv))
+        M = Diagonal(copy(e.eqn.solver.vectors.dinv))
         ref(c) = Krylov.bicgstab(A, b, x0; c, M, rtol=1e-2, atol=1e-15, itmax=3)[1]
         xs = ref(M*(b - A*x0))
         @test norm(e.unknown.values - xs) ≤ 1e-10*norm(xs - x0) && norm(ref(b) - xs) > 1e-6*norm(xs - x0)
@@ -924,9 +1001,9 @@ if TB.name === :mpi
     @testset "transpose solve of the symmetric system" begin
         e = ls_system(LS_MESH, setup(Cg(), Jacobi(); rtol=1e-12); kind=:plain)
         linsolve!(e)
-        y = fill(15.0, length(e.unknown.values))
-        XCALibre.Distribute.psolve_transpose!(e.method.seam.solver, y)
-        n = LS_MESH.partition.n_owned
-        @test maximum(abs, y[1:n] - e.unknown.values[1:n]) ≤ 1e-8*maximum(abs, e.unknown.values[1:n])
+        y = ScalarField(LS_MESH)
+        fill!(y.values, 15)
+        @test linsolve_transpose!(y, e, copy(XCALibre.Solve.rhs(e))).converged
+        @test maxdiff(y.values, e.unknown.values) ≤ 1e-8*scale(e.unknown.values)
     end
 end

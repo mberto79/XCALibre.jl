@@ -77,15 +77,15 @@ end
 @inline _rest(fs::Tuple) = Base.tail(fs)
 
 """
-    neighbour_sum!(g, result, mesh; op=+, init=zero)
+    neighbour_sum!(g, result, mesh; op=+, init=zero, last=(sum, i) -> sum)
 
 Reduces over the neighbours `j` of each cell `i`, those across a connection included, as `surface_sum!`:
-`result[i] = op(…op(init(result[i]), g(d, i, j))…)`, with `d` from the centre of `i` to the centre of their face.
+`result[i] = last(op(…op(init(result[i]), g(d, i, j))…), i)`, with `d` from the centre of `i` to the centre of their face.
 """
-function neighbour_sum!(g::G, result, mesh; op=+, init=zero) where G
+function neighbour_sum!(g::G, result, mesh; op=+, init=zero, last=_as_summed) where G
     (; faces, cells) = mesh
     offset(f, i) = faces.centre[f] - cells.centre[i]
-    surface_sum!((f, s, i, j) -> g(offset(f, i), i, j), result, mesh; op, init, boundary=nothing,
+    surface_sum!((f, s, i, j) -> g(offset(f, i), i, j), result, mesh; op, init, last, boundary=nothing,
         pair=side -> (i = own_cell(side); g(offset(_own_face(side), i), i, other_cell(side))))
 end
 

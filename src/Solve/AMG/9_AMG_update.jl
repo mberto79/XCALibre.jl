@@ -91,10 +91,17 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
     return workspace
 end
 
+# as every solve, with the residual the iteration leaves
+function _solve_system!(w::AMGWorkspace, mesh, eqn, setup, φ, component; fresh=true, renew=fresh)
+    before = residual(eqn, component)
+    iterations, converged = _solve_by!(setup.preconditioner, mesh, eqn, setup, φ, component; fresh, renew)
+    x, dinv, r = φ.values, eqn.equation.Fx, w.residual
+    before, iszero(iterations) && isnothing(setup.smoother) ? before : _residual_size(i -> @inbounds(r[i]), x, dinv), iterations, converged
+end
 const AMGSetup = SolverSetup{S1,S2,<:AMG} where {S1,S2}
 _solve_path(setup::AMGSetup) = setup.preconditioner
 
-function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component; fresh=true, renew=fresh)
+function _solve_by!(solver::AMG, mesh, phiEqn, setup, result, component; fresh=true, renew=fresh)
     (; itmax, atol, rtol) = setup
     A = _A(phiEqn)
     b = _b(phiEqn, component)
@@ -102,17 +109,14 @@ function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component; fre
     values = result.values
     fresh && update!(workspace, A, solver, mesh; renew)
     _smooth!(setup.smoother, phiEqn, values, component)
-    x = workspace.solution
-    _copy_amg!(workspace.hierarchy, x, values)
 
     outer_A = outer_operator(workspace.hierarchy, A)
     # 1/|diag(A)| for the stopping norm ‖D⁻¹r‖, in Fx (scratch once `residual` has run)
     (; R, Fx, diag_nz) = phiEqn.equation
     _inv_abs_diagonal!(Fx, _nzval(A), diag_nz)
-    _amg_solve_mode!(workspace, workspace.hierarchy, solver, setup.solver, outer_A, b, x;
+    _amg_solve_mode!(workspace, workspace.hierarchy, solver, setup.solver, outer_A, b, values;
         itmax, atol, rtol, dscale=Fx, start=R)
 
-    _copy_amg!(workspace.hierarchy, values, x)
     workspace.converged || _warn_unconverged(phiEqn, setup, component, _amg_reason(workspace, itmax),
         workspace.iterations, values)
     return workspace.iterations, workspace.converged

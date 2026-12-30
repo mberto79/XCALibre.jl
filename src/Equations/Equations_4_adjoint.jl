@@ -81,13 +81,15 @@ function Base.getproperty(w::FieldsAt, name::Symbol)
     φ = get!(fields, name) do
         φ = lookup(region, name)
         isnothing(φ) && throw(ArgumentError("the objective reads `$name`, no field of the region"))
-        adapt(CPU(), φ)
+        adapt(CPU(), _made_now(φ))
     end
     φ isa ConstantScalar && return φ.values
     at = φ isa Union{FaceScalarField,FaceVectorField} || φ isa Formula && !_in_cells(φ) ? getfield(w, :face) : getfield(w, :cell)
     isnothing(at) && throw(ArgumentError("the objective reads the face field `$name` in a cell"))
     φ[at]
 end
+_made_now(φ) = refresh!(φ)
+_made_now(φ::Formula) = (foreach(_made_now, φ.fields); φ)
 # the places of the sum, (cell, value) each
 contributions((; f)::CellSum, h, p) = ((i, f(FieldsAt(h, i, nothing), h.geometry.cells[i], p)) for i ∈ eachindex(h.geometry.cells))
 function contributions((; patch, f)::PatchSum, h, p)

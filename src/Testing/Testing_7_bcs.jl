@@ -124,16 +124,15 @@ end
 function _assemble(mesh, s, mdotf, sp, φ::ScalarField, bcs, clock)
     eqn = ModelEquation(_terms(s, mdotf, sp, φ) == Source(ConstantScalar(zero(eltype(φ.values)))), ScalarEquation(mesh))
     discretise!(mesh, eqn, (φ,); clock)
-    apply_boundary_conditions!(mesh, eqn, bcs, nothing, clock.time)
+    apply_boundary_conditions!(mesh, eqn, bcs, clock.time)
     [_rows(_A(eqn), eqn.equation.b, φ.values)]
 end
 
 function _assemble(mesh, s, mdotf, sp, U::VectorField, bcs, clock)
     eqn = ModelEquation(_terms(s, mdotf, sp, U) == Source(VectorField(mesh)), VectorEquation(mesh))
     discretise!(mesh, eqn, (U,); clock)
-    map(((XDir(), :bx, U.x), (YDir(), :by, U.y), (ZDir(), :bz, U.z))) do (dir, b, c)
-        unstash!(eqn.equation.assembled, _nzval(_A(eqn)))
-        apply_boundary_conditions!(mesh, eqn, bcs, dir, clock.time)
+    apply_boundary_conditions!(mesh, eqn, bcs, clock.time)
+    map(((:bx, U.x), (:by, U.y), (:bz, U.z))) do (b, c)
         _rows(_A(eqn), getproperty(eqn.equation, b), c.values)
     end
 end

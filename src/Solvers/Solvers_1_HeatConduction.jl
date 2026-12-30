@@ -17,15 +17,15 @@ closes_pass(::Type{HeatConduction}) = true
 restart_flux(::Bound{<:HeatConduction}) = nothing
 
 @maths function iterate!((; T, rhocp, kappa, self)::HeatConduction)
+    # ρcₚ ∂T/∂t: a ρcₚ that varies adds no T ∂(ρcₚ)/∂t
+    storage = rhocp isa ConstantScalar ? Time(rhocp, T) : Time(rhocp, T) - Si(ddt(rhocp), T)
     if moves(self)
         ϕ = convection(self)
-        solve!(Time(rhocp, T) + Divergence(ϕ, T) - Si(div(ϕ), T) - Laplacian(kappa, T) == 0; relaxation=nothing)
+        solve!(storage + Divergence(ϕ, T) - Si(div(ϕ), T) - Laplacian(kappa, T) == 0; relaxation=nothing)
     else
-        solve!(Time(rhocp, T) - Laplacian(kappa, T) == 0; relaxation=nothing)
+        solve!(storage - Laplacian(kappa, T) == 0; relaxation=nothing)
     end
 end
 moves(self) = !isnothing(lookup(self.region, :phif))
 # ρcₚ u⋅∇T = ∇⋅(ρcₚ ϕ T) - T ∇⋅(ρcₚ ϕ): a ρcₚ that varies adds no T u⋅∇(ρcₚ)
 @maths convection((; rhocp, phif)::HeatConduction) = rhocp*phif
-
-

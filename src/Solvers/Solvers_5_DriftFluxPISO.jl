@@ -6,6 +6,8 @@ export DriftFluxPISO
 Transient flow of a mixture whose dispersed phase drifts through the continuous one (`DriftFlux`): the drift velocity
 from drag, buoyancy and the inertia of the grains, the volume fraction as a bounded explicit transport with the drift and the turbulent dispersion, then
 a PISO step for `U` and `p_rgh` with the stress of the drift. An `Adaptive` step follows the faster of the two phases. `ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref).
+The flux of `U` has no divergence, as that of the volume of the mixture; its momentum equation takes `U` for the velocity of the mass as well. The two differ by
+`α(1 - α)(ρ₁ - ρ₂)/ρ Ur`, small for a dilute phase or a slow drift.
 """
 @kwdef struct DriftFluxPISO{P,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
     pref::P = nothing

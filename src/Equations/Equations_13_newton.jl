@@ -76,6 +76,7 @@ end
 
 # the arrays of a field like the unknown of `e` that the equation solves
 solved_arrays(e, φ) = arrays(φ)[eachindex(e.stats)]
+solved_arrays(e, φ::AbstractScalarField) = map(_ -> φ.values, e.stats) # the same for every component
 unknowns(equations) = map(e -> e.unknown, equations)
 # f(row values of v, array) for each solved array of `fields`, one per equation, `v` a vector over the rows
 function each_component(f, v, w, equations, fields)

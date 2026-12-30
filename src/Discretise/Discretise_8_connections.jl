@@ -37,16 +37,13 @@ end
 # the terms of face fID of a boundary cell on a pair, the rows of an interior face: a_P φ_P + a_N φ_N - b out of the owning
 # cell, the same with the opposite sign into the other. Returns this side's diagonal and source; its entry in the column of
 # the cell across is written here (one writer per entry)
-@inline function pair_row!(terms, s, gDiff, w)
-    (; component) = w
-    φ, z = first(terms).phi, _zero_of(component, eltype(w.nzval))
+@inline function pair_row!(terms, s, gDiff, w, z)
+    φ = first(terms).phi
     aP, aN, b = _face_coeffs(map(_conservative, terms), z, s.face, s.face.P, s.face.N, gDiff)
     own, other = s.owning ? (aP, aN) : (-aN, -aP)
     a0, b0 = fold_terms(_with_own_part, (zero(aP), z), terms, s)
-    own - a0, pick(b0 + (s.owning ? b : -to_side(s, b)), component) + _off_diagonal!(w, s, other_cell(s), other, φ)
+    own - a0, b0 + (s.owning ? b : -to_side(s, b)) .+ _off_diagonal!(w, s, other_cell(s), other, φ)
 end
-@inline _zero_of(::Nothing, ::Type{F}) where F = zero(F)
-@inline _zero_of(component, ::Type{F}) where F = zero(SVector{3,F})
 
 # the terms without what a bounded scheme takes off the diagonal, each side's own share: a_0 φ_P, at the current values of a deferred term
 @inline _conservative(t::Operator) = Operator(t.flux, t.phi, t.sign, _conservative(t.type), t.grad)
@@ -66,18 +63,17 @@ end
 # NEW SECTION: vectors across a connection that turns
 
 # a_N φ_N of a vector beyond a turn mixes its components, R φ_N: the matrix, one for the three, takes the part
-# a_N cos(θ) φ_N and each solve the rest from the present values. No larger part converges on every mesh
+# a_N cos(θ) φ_N and the right-hand side the rest from the present values. No larger part converges on every mesh
 @inline implicit_share(R) = max((tr(R) - one(eltype(R)))/2, zero(eltype(R)))
 @inline explicit_share(φ, j) = φ[j] - implicit_share(j.rotation)*φ[j.id]
 
 # the entry a of this side's row for the cell j across; returns what it leaves to the right-hand side
 @inline _off_diagonal!(w, s, j, a, φ) = (_add_entry!(w, local_index(j), a); zero(a))
-@inline _off_diagonal!(w, s, j::Across, a, φ) = _turned_entry!(w.component, w, s, j, a, φ)
-@inline _turned_entry!(::Nothing, w, s, j, a, φ) = (_add_entry!(w, j.id, a); zero(a))
-@inline function _turned_entry!(component, w, s, j, a, φ)
+@inline _off_diagonal!(w, s, j::Across, a, φ) = (_add_entry!(w, j.id, a); zero(a))
+@inline function _off_diagonal!(w, s, j::Across, a, φ::AbstractVectorField)
     _add_entry!(w, j.id, a*implicit_share(j.rotation))
-    f, rest = _own_face(s), -a*pick(explicit_share(φ, j), component)
+    f, rest = _own_face(s), -a*explicit_share(φ, j)
     w.turned.coefficient[f] = a
-    w.turned.rest[component.value][f] = rest
+    w.turned.rest[f] = rest
 end
 @inline _add_entry!((; nzval, rowptr, colval, cellID), j, a) = (nzval[spindex(rowptr, colval, cellID, j)] += a; nothing)

@@ -135,6 +135,6 @@ end
 function diverged(log::RunLog, d)
     any(log.names) do n
         r = log.series[n].initial_residual
-        length(r) > d.window && r[end] >= d.growth*r[end-d.window]
+        length(r) > d.window && r[end] >= d.growth*r[end-d.window] > 0 # nothing grows from zero
     end
 end

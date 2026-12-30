@@ -203,32 +203,29 @@ impermeable(r::Tangential) = iszero(r.uₙ)
 upwind_biased(scheme) = true
 upwind_biased(::Union{Linear,SkewCorrected}) = false
 
-# component i of a boundary value; a number stands for every component
-@inline pick(x::Number, i) = x
-@inline pick(x::SVector, i) = x[i.value]
-@inline pick(x::SVector, ::Nothing) = x
+# a number given for a vector stands for every component
 @inline expand(x::Number, φP::SVector) = zero(φP) .+ x
 @inline expand(x, φP) = x
 
 # NEW SECTION: lowering into the owner row
-# (diagonal, right-hand side) of the owner row, in the operation order of the replaced bodies (bitwise)
+# (diagonal, right-hand side) of the owner row: a number, and a value like that of the unknown
 
 # term level: Time and implicit sources take nothing at a boundary face
-@inline lower(t::Operator, bc, r, face, i) = lower_term(t.type, t, bc, r, face, i)
-@inline function lower_term(::Deferred, t, bc, r, face, i)
+@inline lower(t::Operator, bc, r, face) = lower_term(t.type, t, bc, r, face)
+@inline function lower_term(::Deferred, t, bc, r, face)
     t = unmarked(t)
-    a, b = lower_term(t.type, t, bc, r, face, i)
-    zero(a), b - a*owner(t.phi, face, i)
+    a, b = lower_term(t.type, t, bc, r, face)
+    zero(a), b .- a*owner(t.phi, face)
 end
-@inline lower_term(::Union{Time,Si}, t, bc, r, face, i) = (z = zero(_float(face)); (z, z))
-@inline lower_term(::FaceFlux, t, bc, r, face, i) = (F = t.sign*(@inbounds t.flux[face.index]); (zero(F), -F))
-@inline function lower_term(op::Laplacian, t, bc, r, face, i)
-    a, b = lower(op, nothing, bc, r, face, t.sign, (@inbounds t.flux[face.index]), t.phi, i)
-    a, _explicit_rhs(b, _explicit_sum(t.grad, t, bc, r, face), t.sign, i)
+@inline lower_term(::Union{Time,Si}, t, bc, r, face) = (z = zero(_float(face)); (z, z))
+@inline lower_term(::FaceFlux, t, bc, r, face) = (F = t.sign*(@inbounds t.flux[face.index]); (zero(F), -F))
+@inline function lower_term(op::Laplacian, t, bc, r, face)
+    a, b = lower(op, nothing, bc, r, face, t.sign, (@inbounds t.flux[face.index]), t.phi)
+    a, _explicit_rhs(b, _explicit_sum(t.grad, t, bc, r, face), t.sign)
 end
 
-@inline _explicit_rhs(b, ::Nothing, σ, i) = b
-@inline _explicit_rhs(b, flux, σ, i) = b - σ*pick(flux, i)
+@inline _explicit_rhs(b, ::Nothing, σ) = b
+@inline _explicit_rhs(b, flux, σ) = b .- σ*flux
 
 # the normal gradient of the law from the value at the foot of the normal, less that from the value of the cell, which the row has
 @inline function explicit_flux(p::NonOrthogonal, t, bc, r, face)
@@ -255,75 +252,74 @@ end
 @inline _gradient_at(∇U, U, bc, r, face) = (∇UP = @inbounds ∇U[face.cell];
     _patch_gradient(∇UP, normal_gradient(bc, r, at_foot((@inbounds U[face.cell]), ∇UP, face), face), face.normal))
 # convection carries the value of the condition with that of the centre of the cell: taken anywhere beside the flow through it, it is unstable
-@inline function lower_term(op::Divergence, t, bc, r, face, i)
+@inline function lower_term(op::Divergence, t, bc, r, face)
     ϕ = t.sign*(@inbounds t.flux[face.index])
-    bounded(op.scheme) ? lower_bounded(bc, r, face, ϕ, t.phi, i) :
-        lower(op, op.scheme, bc, r, face, ϕ, t.phi, i)
+    bounded(op.scheme) ? lower_bounded(bc, r, face, ϕ, t.phi) :
+        lower(op, op.scheme, bc, r, face, ϕ, t.phi)
 end
 
 # BC level: the defaults ignore the condition and the scheme
-@inline lower(op::Laplacian, scheme, bc, r, face, σ, Γ, φ, i) = lower(op, r, face, σ, Γ, φ, i)
-@inline lower(op::Divergence, scheme, bc, r, face, ϕ, φ, i) =
-    (impermeable(bc) && r isa Value) ? (zero(ϕ), zero(ϕ)) : lower(op, r, face, ϕ, φ, i)
+@inline lower(op::Laplacian, scheme, bc, r, face, σ, Γ, φ) = lower(op, r, face, σ, Γ, φ)
+@inline lower(op::Divergence, scheme, bc, r, face, ϕ, φ) =
+    (impermeable(bc) && r isa Value) ? (zero(ϕ), zero(ϕ)) : lower(op, r, face, ϕ, φ)
 
 # Bounded(s): the boundary takes the bounded-upwind coefficients, -ϕ on the diagonal
-@inline function lower_bounded(bc, r, face, ϕ, φ, i)
-    impermeable(bc) && r isa Value && return (-ϕ, -ϕ*pick(r.value, i))
-    a, b = lower(Divergence(Upwind()), Upwind(), bc, r, face, ϕ, φ, i)
+@inline function lower_bounded(bc, r, face, ϕ, φ)
+    impermeable(bc) && r isa Value && return (-ϕ, -ϕ*r.value)
+    a, b = lower(Divergence(Upwind()), Upwind(), bc, r, face, ϕ, φ)
     (a - ϕ, b)
 end
-@inline lower_bounded(bc, ::Tangential, face, ϕ, φ::AbstractScalarField, i) = (zero(ϕ), zero(ϕ))
-@inline function lower_bounded(bc, r::Tangential, face, ϕ, U::AbstractVectorField, i)
+@inline lower_bounded(bc, ::Tangential, face, ϕ, φ::AbstractScalarField) = (zero(ϕ), zero(ϕ))
+@inline function lower_bounded(bc, r::Tangential, face, ϕ, U::AbstractVectorField)
     n = face.normal
     vn = ((@inbounds U[face.cell])⋅n - r.uₙ)*n
-    (zero(ϕ), ϕ*pick(vn, i))
+    (zero(ϕ), ϕ*vn)
 end
 
-# owner-cell value (a component of a vector unknown when assembling one)
-@inline owner(φ, face, i) = pick((@inbounds φ[face.cell]), i)
+@inline owner(φ, face) = @inbounds φ[face.cell]
 
 # response level: implicit diffusion, Γ the face diffusivity and σ the term's sign
 @inline diffusive_coefficient(σ, Γ, face) = σ*(-(Γ*face.area/face.delta))
-@inline function lower(::Laplacian, r::Value, face, σ, Γ, φ, i)
+@inline function lower(::Laplacian, r::Value, face, σ, Γ, φ)
     ap = diffusive_coefficient(σ, Γ, face)
-    ap, ap*pick(r.value, i)
+    ap, ap*r.value
 end
-@inline lower(::Laplacian, r::Gradient, face, σ, Γ, φ, i) = (zero(Γ), -σ*Γ*face.area*pick(r.g, i))
-@inline lower(::Laplacian, r::DiffusiveFlux, face, σ, Γ, φ, i) = (zero(Γ), -σ*pick(r.q, i)*face.area)
-@inline function lower(::Laplacian, ::LaggedValue, face, σ, Γ, φ, i)
+@inline lower(::Laplacian, r::Gradient, face, σ, Γ, φ) = (zero(Γ), -σ*Γ*face.area*r.g)
+@inline lower(::Laplacian, r::DiffusiveFlux, face, σ, Γ, φ) = (zero(Γ), -σ*r.q*face.area)
+@inline function lower(::Laplacian, ::LaggedValue, face, σ, Γ, φ)
     ap = diffusive_coefficient(σ, Γ, face)
-    ap, ap*owner(φ, face, i)
+    ap, ap*owner(φ, face)
 end
-@inline function lower(::Laplacian, r::Mixed, face, σ, Γ, φ, i)
+@inline function lower(::Laplacian, r::Mixed, face, σ, Γ, φ)
     coeff = Γ*face.area/(r.a*face.delta + r.b)
-    σ*(-coeff*r.a), σ*(-coeff*pick(r.v, i))
+    σ*(-coeff*r.a), σ*(-coeff*r.v)
 end
-@inline lower(::Laplacian, ::Tangential, face, σ, Γ, φ::AbstractScalarField, i) = (zero(Γ), zero(Γ))
+@inline lower(::Laplacian, ::Tangential, face, σ, Γ, φ::AbstractScalarField) = (zero(Γ), zero(Γ))
 # full coefficient on the diagonal for dominance; the deferred face value cancels at convergence
-@inline function lower(::Laplacian, r::Union{Tangential,Directed}, face, σ, Γ, U::AbstractVectorField, i)
+@inline function lower(::Laplacian, r::Union{Tangential,Directed}, face, σ, Γ, U::AbstractVectorField)
     ap = diffusive_coefficient(σ, Γ, face)
-    ap, ap*pick(face_value(r, (@inbounds U[face.cell]), face), i)
+    ap, ap*face_value(r, (@inbounds U[face.cell]), face)
 end
 
 # response level: implicit convection, ϕ the face flux times the term's sign
-@inline lower(::Divergence, r::Value, face, ϕ, φ, i) = (zero(ϕ), -ϕ*pick(r.value, i))
-@inline lower(::Divergence, r::Gradient, face, ϕ, φ, i) = (ϕ, -pick(r.g, i)*ϕ*face.delta)
-@inline function lower(::Divergence, r::Mixed, face, ϕ, φ, i)
+@inline lower(::Divergence, r::Value, face, ϕ, φ) = (zero(ϕ), -ϕ*r.value)
+@inline lower(::Divergence, r::Gradient, face, ϕ, φ) = (ϕ, -r.g*ϕ*face.delta)
+@inline function lower(::Divergence, r::Mixed, face, ϕ, φ)
     ap = ϕ/(r.a*face.delta + r.b)
-    ap*r.b, -ap*pick(r.v, i)*face.delta
+    ap*r.b, -ap*r.v*face.delta
 end
-@inline lower(::Divergence, ::Union{DiffusiveFlux,LaggedValue}, face, ϕ, φ, i) = (ϕ, zero(ϕ))
-@inline function lower(::Divergence, ::Tangential, face, ϕ, φ::AbstractScalarField, i)
+@inline lower(::Divergence, ::Union{DiffusiveFlux,LaggedValue}, face, ϕ, φ) = (ϕ, zero(ϕ))
+@inline function lower(::Divergence, ::Tangential, face, ϕ, φ::AbstractScalarField)
     z = zero(ϕ)
-    max(ϕ, z), -min(ϕ, z)*owner(φ, face, i)
+    max(ϕ, z), -min(ϕ, z)*owner(φ, face)
 end
-@inline lower(::Divergence, r::Directed, face, ϕ, U::AbstractVectorField, i) =
-    (zero(ϕ), -ϕ*pick(face_value(r, (@inbounds U[face.cell]), face), i))
+@inline lower(::Divergence, r::Directed, face, ϕ, U::AbstractVectorField) =
+    (zero(ϕ), -ϕ*face_value(r, (@inbounds U[face.cell]), face))
 # full coefficient on the diagonal on outflow, its deferred part cancels at convergence; an inflow explicit
-@inline function lower(::Divergence, r::Tangential, face, ϕ, U::AbstractVectorField, i)
+@inline function lower(::Divergence, r::Tangential, face, ϕ, U::AbstractVectorField)
     UP = @inbounds U[face.cell]
-    Ub, outflow, inflow = pick(face_value(r, UP, face), i), max(ϕ, zero(ϕ)), min(ϕ, zero(ϕ))
-    outflow, -inflow*Ub - outflow*(Ub - pick(UP, i))
+    Ub, outflow, inflow = face_value(r, UP, face), max(ϕ, zero(ϕ)), min(ϕ, zero(ϕ))
+    outflow, -inflow*Ub - outflow*(Ub - UP)
 end
 
 # NEW SECTION: face values

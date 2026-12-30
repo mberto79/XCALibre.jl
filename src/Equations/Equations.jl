@@ -21,7 +21,7 @@ using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, Mu
     Increment, TimeHistory, integrated!, extrapolated!, held!, rate_source
 using XCALibre.Discretise
 using XCALibre.Solve
-using XCALibre.Solve: anchor!, solve_from_zero!, residual, bound_setup, _scaled_residual, FlexibleGCR, flexible_solve!, global_norm, filled
+using XCALibre.Solve: solve_components!, anchor!, solve_from_zero!, residual, bound_setup, _scaled_residual, FlexibleGCR, flexible_solve!, global_norm, filled
 import XCALibre.Discretise: patch_flux, assembly_source
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
@@ -38,7 +38,7 @@ using XCALibre.ModelFramework: TurnedPairs, turned_pairs
 using XCALibre.Fields: FieldName
 using XCALibre.Discretise: foot_gradient, respond, check_bound, joins_cells, other_cell, cell_sources!, cell_constraints!, check_cell_sources, leaves_value, NonOrthogonal, TransposeStress, ElasticRest, NormalDiffusivity, CrossDiffusion,
     PointSource, coefficients, SolvedPart, solved_part, source_coefficients!, has_cell_constraint,
-    face_flux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, conductance, own_cell, other_cell, _own_face, explicit_share, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
+    face_flux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, conductance, own_cell, other_cell, _own_face, explicit_share, makes_face_source, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme
 using XCALibre.Calculate
 using XCALibre.Calculate: Fitted, _unfitted_faces, _in as _among, face_term!, pair_sum!, zero_boundary_faces!, with_condition, _fixes_value, face_work, cell_work

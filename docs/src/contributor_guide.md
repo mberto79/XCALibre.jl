@@ -184,7 +184,7 @@ Two models may not own the same name: `Scoped(:water, model; reads=(:U,))` renam
 
 ### What it reads
 
-A name in a signature is looked up in this order: the fields of the component; its parameters (one that is `nothing` is skipped); the fields of the region (table below); `Δt` and `time`; the geometry; the parameters of the flow, the material, the energy and the turbulence model (`gravity`, `Tref`, `sigma`, `Pr_t`). The geometry is `centre` and `volume` of the cells, `centre`, `normal`, `area` and `delta` (the distance between the two cells) of the faces, and `filter_width` for an LES model. `flow`, `material`, `energy` and `turbulence` are those parts whole, and `self` is the bound component: `self.params`, `self.region`, and what you pass to another `@maths` function of the component. In a laminar flow `nut` is zero.
+A name in a signature is looked up in this order: the fields of the component; its parameters (one that is `nothing` is skipped); the fields of the region (table below); `Δt` and `time`; the geometry; the parameters of the flow, the material, the energy and the turbulence model (`gravity`, `Tref`, `sigma`, `Pr_t`). The geometry is `centre` and `volume` of the cells, `centre`, `normal`, `area` and `delta` (the distance between the two cells) of the faces, and `cell_length`, `V^(1/d)` or the length in the plane of a one-cell-thick mesh, which an LES model reads as `filter_width`. `flow`, `material`, `energy` and `turbulence` are those parts whole, and `self` is the bound component: `self.params`, `self.region`, and what you pass to another `@maths` function of the component. In a laminar flow `nut` is zero.
 
 | Provider | Names |
 |---|---|

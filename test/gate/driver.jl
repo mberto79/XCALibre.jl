@@ -221,6 +221,8 @@ if TB.name === :cpu
         append!(XCALibre.Driver._series!(log, :p).initial_residual, [1e-3, 1e-2, 2.0])
         @test XCALibre.Driver.diverged(log, Diverged(growth=1e3, window=2))
         @test !XCALibre.Driver.diverged(log, Diverged(growth=1e4, window=2))
+        append!(empty!(log.series[:p].initial_residual), [0.0, 0.0, 0.0]) # as of a field at rest
+        @test !XCALibre.Driver.diverged(log, Diverged(growth=1e3, window=2))
     end
     @testset "BC prepare! at start-up and on every outer pass" begin
         model, c, kw = incompressible(TB; iterations=3, transient=true, outer_loops=2)

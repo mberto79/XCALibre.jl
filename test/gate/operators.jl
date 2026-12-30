@@ -2,7 +2,7 @@
 # round-off); matrices against hand values, scheme identities, stress exactness, boundary gradients, Equation and
 # gradients shared, exact and periodic node values on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
-using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation, XDir, YDir, ZDir, get_sparse_fields
+using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation, get_sparse_fields
 using XCALibre.Discretise: discretise!, apply_boundary_conditions!
 using XCALibre.Equations: Bindings, bind!
 using Base.CoreLogging: with_logger, NullLogger
@@ -62,7 +62,7 @@ function convection(tb, scheme, vector)
         g = Grad(φ; mesh=m, limiter=CellBased(), bcs); grad!(g)
         eqn = ModelEquation(Divergence(scheme, mdotf, φ, g.result) - Laplacian{Linear}(ConstantScalar(0.01), φ) == Source(ScalarField(m)), ScalarEquation(m))
         discretise!(m, eqn, (φ,))
-        apply_boundary_conditions!(m, eqn, bcs, nothing, 0.0)
+        apply_boundary_conditions!(m, eqn, bcs, 0.0)
         r = residual(eqn.equation.A, φ.values, eqn.equation.b)
         [SVector(b, r) for (b, r) ∈ zip(gather_cells(tb, m, eqn.equation.b), gather_cells(tb, m, r))]
     end
@@ -102,15 +102,15 @@ function residual_and_rows(tb, scheme, vector, explicit)
         solver=SolverSetup(solver=Bicgstab()))
     exchange!(m, φ)
     R = residual!(zero(φ), e)
-    function rows(x, dir)
-        assemble!(e)
-        apply_boundary_conditions!(m, e.eqn, e.bcs, dir, 0.0)
-        r, a, aN, b = ScalarField(m), diagonal(e), neighbour_sum(e, x), vector ? getfield(e.eqn.equation, (:bx, :by)[dir.value]) : rhs(e)
+    assemble!(e)
+    apply_boundary_conditions!(m, e.eqn, e.bcs, 0.0)
+    function rows(x, b)
+        r, a, aN = ScalarField(m), diagonal(e), neighbour_sum(e, x)
         foreach_cell(i -> (@inbounds r[i] = a[i]*x[i] + aN[i] - b[i]; nothing), r)
         gather_cells(tb, m, r.values)
     end
-    vector ? (map(x -> gather_cells(tb, m, x.values), (R.x, R.y)), (rows(φ.x, XDir()), rows(φ.y, YDir()))) :
-        ((gather_cells(tb, m, R.values),), (rows(φ, nothing),))
+    vector ? (map(x -> gather_cells(tb, m, x.values), (R.x, R.y)), (rows(φ.x, e.eqn.equation.bx), rows(φ.y, e.eqn.equation.by))) :
+        ((gather_cells(tb, m, R.values),), (rows(φ, rhs(e)),))
 end
 
 @testset "residual! is A φ - b of the assembled rows: $name" for (name, row...) ∈ on_device(RESIDUAL_ROWS, (1, lastindex(RESIDUAL_ROWS)))
@@ -181,11 +181,8 @@ function stress_source(mu, gradU, BCs, t; cell=nothing)
     rhs(parts) = begin
         eqn = ModelEquation(Operator(mu, U, -1, Laplacian{Linear}(), parts) == Source(VectorField(m)), VectorEquation(m))
         discretise!(m, eqn, (U,))
-        map(((XDir(), :bx), (YDir(), :by), (ZDir(), :bz))) do (dir, b)
-            XCALibre.Multithread.unstash!(eqn.equation.assembled, XCALibre.ModelFramework._nzval(eqn.equation.A))
-            apply_boundary_conditions!(m, eqn, BCs, dir, t)
-            copy(getproperty(eqn.equation, b))
-        end
+        apply_boundary_conditions!(m, eqn, BCs, t)
+        map(copy, (eqn.equation.bx, eqn.equation.by, eqn.equation.bz))
     end
     with, without = rhs((D.TransposeStress(gradU, cell),)), rhs(())
     s = VectorField(m)
@@ -341,7 +338,7 @@ function steady_matrix(scheme, bcs, φ=ScalarField(STEP); limiter=NoLimiter())
     g = Grad(φ; mesh=STEP, limiter, bcs=BCs); grad!(g)
     eqn = ModelEquation(Divergence(scheme, face_flux(STEP, _ -> SVector(1.0, 0.6, 0.0)), φ, g.result) == Source(ConstantScalar(0.0)), ScalarEquation(STEP))
     discretise!(STEP, eqn, (φ,))
-    apply_boundary_conditions!(STEP, eqn, BCs, nothing, 0.0)
+    apply_boundary_conditions!(STEP, eqn, BCs, 0.0)
     eqn.equation.A, eqn.equation.b
 end
 
@@ -464,7 +461,7 @@ if TB.name === :cpu
             lap = Laplacian{Linear}(ConstantScalar(1.0), T)
             eqn = ModelEquation((sign > 0 ? lap : -lap) == Source(ConstantScalar(0.0)), ScalarEquation(mesh))
             discretise!(mesh, eqn, (T,))
-            apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0)
+            apply_boundary_conditions!(mesh, eqn, bcs, 0.0)
             dense(eqn.equation.A), copy(eqn.equation.b)
         end
         ij = [ceil.(Int, 3c[1:2]) for c ∈ mesh.cells.centre]
@@ -494,7 +491,7 @@ if TB.name === :cpu
             e = Equation((σ > 0 ? lap : -lap) == 0; name=:φ, mesh, bcs, solver, schemes=Schemes(laplacian=Corrected()),
                 grad=Grad(φ; mesh, bcs), relaxation=nothing)
             EQ._assemble!(e, ())
-            apply_boundary_conditions!(mesh, e.eqn, bcs, nothing, 0.0)
+            apply_boundary_conditions!(mesh, e.eqn, bcs, 0.0)
             A, b = dense(e.eqn.equation.A), e.eqn.equation.b
             @test cells(diagonal(e)) == [A[i, i] for i ∈ axes(A, 1)] && cells(row_sum(e)) ≈ vec(sum(A; dims=2)) && rhs(e) === b
             @test cells(neighbour_sum(e, φ)) ≈ (A - Diagonal(A))*φ.values
@@ -516,7 +513,7 @@ if TB.name === :cpu
             solver=SolverSetup(solver=Bicgstab()),
             relaxation=nothing)
         EQ._assemble!(e, ())
-        apply_boundary_conditions!(mesh, e.eqn, bcs, nothing, 0.0)
+        apply_boundary_conditions!(mesh, e.eqn, bcs, 0.0)
         A, b = dense(e.eqn.equation.A), e.eqn.equation.b
         G = FaceScalarField(mesh)
         add_flux!(G, e)
@@ -685,16 +682,13 @@ if TB.name === :cpu
             U = VectorField(mesh); initialise!(mesh, U, (x, y, z) -> SVector(1 + 0.2sin(3x), 0.1cos(2y), 0.0))
             eqn = ModelEquation(Divergence(scheme, mdotf, U, TensorField(mesh)) == Source(VectorField(mesh)), VectorEquation(mesh))
             discretise!(mesh, eqn, (U,))
-            map(((XDir(), U.x.values, :bx), (YDir(), U.y.values, :by))) do (dir, x, b)
-                XCALibre.Multithread.unstash!(eqn.equation.assembled, XCALibre.ModelFramework._nzval(eqn.equation.A))
-                apply_boundary_conditions!(mesh, eqn, BCs, dir, 0.0)
-                rows(eqn.equation.A, x, getfield(eqn.equation, b))
-            end
+            apply_boundary_conditions!(mesh, eqn, BCs, 0.0)
+            map((x, b) -> rows(eqn.equation.A, x, b), (U.x.values, U.y.values), (eqn.equation.bx, eqn.equation.by))
         else
             φ = ScalarField(mesh); initialise!(mesh, φ, (x, y, z) -> 0.3 + sin(3x)*cos(2y) + 0.01sin(40x*y))
             eqn = ModelEquation(Divergence(scheme, mdotf, φ, VectorField(mesh)) == Source(ScalarField(mesh)), ScalarEquation(mesh))
             discretise!(mesh, eqn, (φ,))
-            apply_boundary_conditions!(mesh, eqn, BCs, nothing, 0.0)
+            apply_boundary_conditions!(mesh, eqn, BCs, 0.0)
             (rows(eqn.equation.A, φ.values, eqn.equation.b),)
         end
     end
@@ -1141,6 +1135,14 @@ if TB.name === :cpu
         interpolate!(v)
         inner = [n for n ∈ eachindex(m.node_coords) if length(m.node_cells_range[n]) == 4]
         @test length(inner) == 15 && all(n -> isapprox(v.result[n], lin(m.node_coords[n]); atol=1e-14), inner)
+        # a formula of cell fields, scalar or vector: the node values of its values
+        U = VectorField(m)
+        foreach((c, k) -> c.values .= k .* φ.values, XCALibre.Fields.parts(U), 1:3)
+        for (f, w) ∈ ((map(x -> 2x, φ), n -> 2v.result[n]), (map((x, u) -> 2u, φ, U), n -> 2v.result[n]*SVector(1.0, 2.0, 3.0)))
+            vf = NodeView(f; mesh=m)
+            interpolate!(vf)
+            @test all(n -> isapprox(vf[n], w(n); atol=1e-12), eachindex(m.node_coords))
+        end
         # a symmetric tensor: each of its six components as a scalar, its node value symmetric
         S = SymmetricTensorField(m)
         foreach((c, k) -> c.values .= k .* φ.values, XCALibre.Fields.parts(S), 1:6)

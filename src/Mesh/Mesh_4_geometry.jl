@@ -205,8 +205,8 @@ function _cell_centroids(mesh::Mesh3)
     centres, volumes
 end
 
-# 2D: area centroid of the triangles fanning each cell about its vertex average; the cell volume
-# is its area
+# 2D: area centroid of the triangles fanning each cell about its vertex average, those outside a concave cell negative;
+# the cell volume is its area
 function _cell_centroids(mesh::Mesh2)
     (; faces, nodes, face_nodes, boundary_cellsID) = mesh
     TF = float_type(mesh)
@@ -214,10 +214,10 @@ function _cell_centroids(mesh::Mesh2)
     estimates = _vertex_averages(mesh)
     areas = zeros(TF, length(estimates))
     moments = fill(zero(SVector{3,TF}), length(estimates))
-    for (fID, face) ∈ enumerate(faces), (c, _) ∈ _roles(face, fID, n_bfaces)
+    for (fID, face) ∈ enumerate(faces), (c, s) ∈ _roles(face, fID, n_bfaces)
         a, b = nodes[face_nodes[face.nodes_range[1]]].coords, nodes[face_nodes[face.nodes_range[2]]].coords
         c0 = estimates[c]
-        area = norm((a - c0) × (b - c0))/2
+        area = s*(((a - c0) × (b - c0)) ⋅ up(mesh, c))/2 # the owner is on the left of a -> b
         areas[c] += area
         moments[c] += area*(c0 + a + b)/3
     end
@@ -236,9 +236,10 @@ _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
 
 # the normal (b - a) × n of the edge from `a` to `b` of a mesh in the plane of normal n, of the edge's length
 @inline edge_normal(a, b, n=SVector{3,eltype(a)}(0, 0, 1)) = (b - a) × n
-# the normal of the surface at a face of a 2D mesh, the mean of its cells'
-up(mesh::Mesh2, face) = SVector{3,float_type(mesh)}(0, 0, 1)
-up((; cell_normal)::SurfaceMesh, face) = normalize(sum(c -> cell_normal[c], face.ownerCells))
+# the normal of the surface of a 2D mesh in cell `c`, and at a face, the mean of its cells'
+up(mesh::Mesh2, c::Integer) = SVector{3,float_type(mesh)}(0, 0, 1)
+up((; cell_normal)::SurfaceMesh, c::Integer) = cell_normal[c]
+up(mesh::Mesh2, face) = normalize(sum(c -> up(mesh, c), face.ownerCells))
 # the part of `v` tangential to the plane of unit normal `n`
 @inline tangential(v, n) = v - (v ⋅ n)*n
 # the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis

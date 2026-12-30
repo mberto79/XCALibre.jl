@@ -1,19 +1,18 @@
 # NEW SECTION: the assembled system of an equation, applied and solved many times
 
-# the matrix of an equation kept for products and solves with several right-hand sides (the blocks of a coupled solver):
-# `diagonal` holds that of each component of a vector, whose conditions may differ; `uniform` when they do not
+# the matrix of an equation kept for products and solves with several right-hand sides (the blocks of a coupled solver), its
+# diagonal beside it: the equations of a region share the storage of a matrix
 mutable struct AssembledSystem{E,D}
     const equation::E
     const diagonal::D
-    uniform::Bool
     fresh::Bool # no solve since `assemble!`
 end
-AssembledSystem(e::Equation) = AssembledSystem(e, zero(e.unknown), true, true)
+AssembledSystem(e::Equation) = AssembledSystem(e, zero(first(parts(e.unknown))), true)
 nonvalue(@nospecialize(T::Type{<:AssembledSystem})) = true
 
 _directions(e::Equation{<:AbstractScalarField}) = (nothing,)
 _directions(e::Equation{<:AbstractVectorField}) = (XDir(), YDir(), ZDir())[eachindex(e.stats)]
-_diagonal_of(s, k) = Stash(s.equation.eqn.equation.diag_nz, arrays(s.diagonal)[k])
+_diagonal_of(s) = Stash(s.equation.eqn.equation.diag_nz, s.diagonal.values)
 
 """
     assemble!(s::AssembledSystem, sources...; reference=nothing)
@@ -25,15 +24,10 @@ component at the current values, as `solve!` reports it.
 function assemble!(s::AssembledSystem, extra...; reference=nothing)
     e = s.equation
     e.unknown isa AbstractScalarField && _keep_start!(e)
-    _assemble!(e, extra)
-    residuals = map(enumerate(_directions(e))) do (k, dir)
-        _component_system!(e, parts(e.unknown)[k], dir, k == 1; reference)
-        stash!(_diagonal_of(s, k), _nzval(_A(e.eqn)))
-        residual(e.method.seam, dir)
-    end
+    assemble_system!(e, extra; reference)
+    stash!(_diagonal_of(s), _nzval(_A(e.eqn)))
+    residuals = map(dir -> residual(e.method.seam, dir), _directions(e))
     _remove_turned!(e)
-    D = map(d -> owned(e, d), arrays(s.diagonal)[eachindex(residuals)])
-    s.uniform = length(D) == 1 || !global_any(any(d -> mapreduce(!=, |, d, D[1]), Base.tail(D)), mesh(e))
     s.fresh = true
     residuals
 end
@@ -46,7 +40,7 @@ end
 """
 product!(y, s::AssembledSystem, φ) = (_product!(y, neighbour_sum(s.equation, φ), s.diagonal, φ); add_turned!(y, s.equation, φ))
 product!(y, e::Equation{<:AbstractScalarField}, φ) = _product!(y, neighbour_sum(e, φ), diagonal(e), φ)
-_product!(y, ΣN, D, φ) = foreach_cell(i -> @inbounds(y[i] = ΣN[i] + D[i] .* φ[i]), y)
+_product!(y, ΣN, D, φ) = foreach_cell(i -> @inbounds(y[i] = ΣN[i] + D[i]*φ[i]), y)
 
 """
     solve!(s::AssembledSystem)
@@ -55,13 +49,12 @@ Solves the equation of `s` for its unknown from zero, with the right-hand side a
 """
 function solve!(s::AssembledSystem; setup=s.equation.method.setup)
     e = s.equation
-    for (k, dir) ∈ enumerate(_directions(e))
-        s.uniform || unstash!(_diagonal_of(s, k), _nzval(_A(e.eqn)))
-        _linear_solve!(e, parts(e.unknown)[k], dir, solve_from_zero!; setup, fresh=(s.fresh && k == 1) || !s.uniform)
-    end
+    _from_zero!(e, e.unknown, setup, s.fresh)
     s.fresh = false
     nothing
 end
+_from_zero!(e, φ, setup, fresh) = _linear_solve!(e, φ, nothing, solve_from_zero!; setup, fresh)
+_from_zero!(e, U::AbstractVectorField, setup, fresh) = solve_components!(solve_from_zero!, mesh(e), e.method.seam, setup, U, Val(length(e.stats)); fresh)
 
 # the statistics of an equation solved together with others, from the residuals `initial` of its components and the
 # iterations, the reduction of the residual and whether it converged, common to all
@@ -128,7 +121,7 @@ function solve!(j::JointSystem, residuals; rtol, itmax)
     reduction ≤ target || @warn "the coupled solve of $(join((s.equation.name for s ∈ systems), ", ")) did not converge in $iterations iterations: " *
         "the residual fell to $(Float64(reduction)) of its start, not $(Float64(target)): give its regions a smaller `rtol`, or `Monolithic` a larger `itmax`" maxlog=10
     foreach_equation(j) do k, e, φ
-        unstash!(_diagonal_of(systems[k], 1), _nzval(_A(e.eqn)))
+        unstash!(_diagonal_of(systems[k]), _nzval(_A(e.eqn)))
         φ .= start[k]
         owned(e, φ) .+= view(krylov.x, rows[k])
         exchange!(mesh(e), φ)

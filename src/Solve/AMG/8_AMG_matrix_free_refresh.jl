@@ -44,7 +44,7 @@ end
     @inbounds begin
         idx = diag_index[i]
         aii = idx == 0 ? one(T) : nzval[idx]
-        invdiag[i] = abs(aii) > eps(T) ? inv(aii) : one(T)
+        invdiag[i] = _inv_diagonal(aii)
     end
 end
 
@@ -156,11 +156,7 @@ end
 
 @kernel function _amg_invert_diag!(d)
     i = @index(Global)
-    T = eltype(d)
-    @inbounds begin
-        aii = d[i]
-        d[i] = abs(aii) > eps(T) ? inv(aii) : one(T)
-    end
+    @inbounds d[i] = _inv_diagonal(d[i])
 end
 
 # NEW SECTION

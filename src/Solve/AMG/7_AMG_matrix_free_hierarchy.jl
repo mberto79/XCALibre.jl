@@ -32,15 +32,14 @@ function aggregate_permutation(fine_to_macro, n_macro)
 end
 
 # Build Pc·A·Pcᵀ (symmetric permutation) in CSR + the slot map back to the original nzval (value-only
-# refresh restreams through it). Int32 indices: the MF cycle drives A_perm through KA kernels, not cuSPARSE.
-function permute_operator(A, cell_perm, cell_perm_inv)
+# refresh restreams through it). `TI`: the smallest index type that numbers its entries (no cuSPARSE reads it).
+function permute_operator(A, cell_perm, cell_perm_inv, ::Type{TI}=_amg_index_type(max(_m(A), length(_nzval(A)) + 1))) where TI
     rp = _rowptr(A); cv = _colval(A); nz = _nzval(A)
     n = _m(A); nnz = length(nz); T = eltype(nz)
-    TI = _amg_index_type(max(n, nnz + 1))
     new_rowptr = Vector{TI}(undef, n + 1); new_rowptr[1] = 1
     new_colval = Vector{TI}(undef, nnz)
     new_nzval = Vector{T}(undef, nnz)
-    perm_value_map = Vector{Int32}(undef, nnz)
+    perm_value_map = Vector{TI}(undef, nnz)
     cols = Int[]; slots = Int[]
     slot = 1
     @inbounds for k in 1:n
@@ -114,12 +113,6 @@ end
 @kernel function _amg_residual_in_place!(r, @Const(b))
     i = @index(Global)
     @inbounds r[i] = b[i] - r[i]
-end
-
-# Weighted-Jacobi correction x[i] += omega·invdiag[i]·r[i] (matrix-free: r is b - A·x precomputed).
-@kernel function _amg_jacobi_correction!(x, @Const(r), @Const(invdiag), omega)
-    i = @index(Global)
-    @inbounds x[i] += omega * invdiag[i] * r[i]
 end
 
 # NEW SECTION: per-level device state + multilevel state
@@ -234,8 +227,8 @@ function _mf_coarse!(st, c::_MFSmoothedCoarse)
     lv.x === st.coarse_x || (st.coarse_x .= lv.x)
 end
 
-_mf_coarse_smooth!(::Jacobi, lv, k) = smooth_level!(lv, lv.rhs, k, true)
-_mf_coarse_smooth!(s::Chebyshev, lv, k) = _chebyshev_sweeps!(lv, s, lv.rhs, k, lv.r, true, (r, x, b) ->
+_mf_coarse_smooth!(::Jacobi, lv, k) = smooth_level!(lv, lv.rhs, k, lv.rhs)
+_mf_coarse_smooth!(s::Chebyshev, lv, k) = _chebyshev_sweeps!(lv, s, lv.rhs, k, lv.r, lv.rhs, (r, x, b) ->
     launch!(_amg_csr_residual!, lv.n, r, _rowptr(lv.A), _colval(lv.A), _nzval(lv.A), x, b))
 
 # NativeAMG(coarse=Iterative(...)): Jacobi-preconditioned Krylov on the device coarsest level
@@ -335,7 +328,7 @@ function build_matrix_free_hierarchy(A, merge_levels::Integer, backend; pre::Int
     # Per-level permutation (aggregate-contiguous) + child permutation for coarse_pos.
     cps = Vector{Vector{Int32}}(undef, M); cpis = Vector{Vector{Int32}}(undef, M)
     aos = Vector{Vector{Int32}}(undef, M)
-    A_perms = Vector{Any}(undef, M); pvms = Vector{Vector{Int32}}(undef, M)
+    A_perms = Vector{Any}(undef, M); pvms = Vector{Vector}(undef, M)
     for l in 1:M
         nc = maximum(aggs[l])
         cp, cpi, ao = aggregate_permutation(aggs[l], nc)
@@ -393,13 +386,18 @@ function build_matrix_free_hierarchy(A, merge_levels::Integer, backend; pre::Int
 end
 
 # k weighted-Jacobi sweeps on lv.A with rhs, result guaranteed in lv.x (ping-pong + copy if odd).
-# `from_zero`, here and below: lv.x is zero, so the first sweep takes rhs as its residual
-function smooth_level!(lv::MatrixFreeLevel, rhs, k::Int, from_zero=false)
+# `residual`, here and below: that of lv.x where it is known (`rhs` of an lv.x that is zero), which spares the first sweep a product
+function smooth_level!(lv::MatrixFreeLevel, rhs, k::Int, residual=nothing)
     rp, cv, nz = _rowptr(lv.A), _colval(lv.A), _nzval(lv.A)
     src, dst = lv.x, lv.tmp
-    for s in 1:k
-        from_zero && s == 1 ? launch!(_amg_jacobi_from_zero!, lv.n, dst, rhs, lv.invdiag, lv.omega) :
-            launch!(_amg_jacobi_step!, lv.n, dst, src, rhs, rp, cv, nz, lv.invdiag, lv.omega)
+    if !isnothing(residual)
+        k -= 1
+        to = isodd(k) ? dst : src # so that the last sweep ends in lv.x
+        launch!(_amg_jacobi_correction!, lv.n, to, src, residual, lv.invdiag, lv.omega)
+        to === src || ((src, dst) = (dst, src))
+    end
+    for _ in 1:k
+        launch!(_amg_jacobi_step!, lv.n, dst, src, rhs, rp, cv, nz, lv.invdiag, lv.omega)
         src, dst = dst, src
     end
     src === lv.x || launch!(_amg_copy!, lv.n, lv.x, src)
@@ -435,11 +433,11 @@ function apply_fused_operator!(out_l, st::MatrixFreeHierarchy, l::Int, x_l, cy, 
 end
 
 # k matrix-free weighted-Jacobi sweeps at level l (x += omega·invdiag·(rhs - A_l·x)), A_l never stored.
-function smooth_fused_level!(st::MatrixFreeHierarchy, l::Int, rhs, k::Int, cy, cz, from_zero)
+function smooth_fused_level!(st::MatrixFreeHierarchy, l::Int, rhs, k::Int, cy, cz, residual)
     lv = st.levels[l]
     for s in 1:k
-        r = from_zero && s == 1 ? rhs : _mf_residual!(st, l, lv.r, lv.x, rhs, cy, cz)
-        launch!(_amg_jacobi_correction!, lv.n, lv.x, r, lv.invdiag, lv.omega)
+        r = s == 1 && !isnothing(residual) ? residual : _mf_residual!(st, l, lv.r, lv.x, rhs, cy, cz)
+        launch!(_amg_jacobi_correction!, lv.n, lv.x, lv.x, r, lv.invdiag, lv.omega)
     end
     return lv.x
 end
@@ -459,31 +457,28 @@ function _mf_residual!(st::MatrixFreeHierarchy, l::Int, r, x, rhs, cy, cz)
     return r
 end
 
-_mf_smooth!(st::MatrixFreeHierarchy, l::Int, rhs, k::Int, cy, cz, from_zero=false) =
-    k > 0 ? _mf_smooth!(st.smoother, st, l, rhs, k, cy, cz, from_zero) : st.levels[l].x
+_mf_smooth!(st::MatrixFreeHierarchy, l::Int, rhs, k::Int, cy, cz, residual=nothing) =
+    k > 0 ? _mf_smooth!(st.smoother, st, l, rhs, k, cy, cz, residual) : st.levels[l].x
 
-_mf_smooth!(::Jacobi, st, l, rhs, k, cy, cz, from_zero) = is_fused_level(st, l) ?
-    smooth_fused_level!(st, l, rhs, k, cy, cz, from_zero) : smooth_level!(st.levels[l], rhs, k, from_zero)
+_mf_smooth!(::Jacobi, st, l, rhs, k, cy, cz, residual) = is_fused_level(st, l) ?
+    smooth_fused_level!(st, l, rhs, k, cy, cz, residual) : smooth_level!(st.levels[l], rhs, k, residual)
 
-# the post-smoothing rhs of a stored level is lv.r, so the residual goes to lv.tmp there
-function _mf_smooth!(s::Chebyshev, st, l, rhs, k, cy, cz, from_zero)
+function _mf_smooth!(s::Chebyshev, st, l, rhs, k, cy, cz, residual)
     lv = st.levels[l]
-    r = rhs === lv.r ? lv.tmp : lv.r
-    _chebyshev_sweeps!(lv, s, rhs, k, r, from_zero, (r, x, b) -> _mf_residual!(st, l, r, x, b, cy, cz))
+    _chebyshev_sweeps!(lv, s, rhs, k, lv.r, residual, (r, x, b) -> _mf_residual!(st, l, r, x, b, cy, cz))
 end
 
-function _chebyshev_sweeps!(lv::MatrixFreeLevel, s::Chebyshev, rhs, k, r, from_zero, residual!)
+function _chebyshev_sweeps!(lv::MatrixFreeLevel, s::Chebyshev, rhs, k, r, residual, residual!)
     T = eltype(lv.x)
     lmax = max(T(s.lambda_scale) * lv.lambda, one(T)); lmin = lmax / T(s.eig_ratio)
     center, radius = (lmax + lmin) / 2, (lmax - lmin) / 2
     for sweep in 1:k
         alpha = inv(center)
-        zero_x = from_zero && sweep == 1
-        zero_x || residual!(r, lv.x, rhs)
-        launch!(_amg_chebyshev_first_step!, lv.n, lv.x, lv.dir, zero_x ? rhs : r, lv.invdiag, alpha)
-        for _ in 2:s.degree
-            beta = (T(0.5) * radius * alpha)^2
-            alpha = inv(center - beta / alpha)
+        known = sweep == 1 && !isnothing(residual)
+        known || residual!(r, lv.x, rhs)
+        launch!(_amg_chebyshev_first_step!, lv.n, lv.x, lv.dir, known ? residual : r, lv.invdiag, alpha)
+        for step in 2:s.degree
+            alpha, beta = _chebyshev_coefficients(alpha, center, radius, step)
             residual!(r, lv.x, rhs)
             launch!(_amg_chebyshev_step!, lv.n, lv.x, lv.dir, r, lv.invdiag, alpha, beta)
         end
@@ -492,7 +487,7 @@ function _chebyshev_sweeps!(lv::MatrixFreeLevel, s::Chebyshev, rhs, k, r, from_z
 end
 
 # Gauss-Seidel/SOR sweeps run on the host over stored (CPU) levels, through the stored hierarchy's sweeps
-function _mf_smooth!(s::SweepSmoother, st, l, rhs, k, cy, cz, from_zero)
+function _mf_smooth!(s::SweepSmoother, st, l, rhs, k, cy, cz, residual)
     lv = st.levels[l]
     order, omega = _sweep_order(s), eltype(lv.x)(_sweep_omega(s))
     diagonal = _StoredDiagonal(_nzval(lv.A), lv.diag_index)
@@ -510,28 +505,22 @@ end
 Base.@propagate_inbounds Base.getindex(d::_StoredDiagonal, i) =
     (p = d.index[i]; iszero(p) ? zero(eltype(d.nzval)) : d.nzval[p])
 
-# GAMG scale_correction up-sweep: x += sf·c with sf=(r_l·c)/(c·Ac) instead of plain x += P·xc.
-# r_l = lv.r from the down-sweep is still valid (lv.x untouched since), so no residual recompute is paid.
-# Matrix-free levels get Ac via the Galerkin chain (apply_fused_operator!, one fine SpMV).
+# x += sf·c, c = P·xc, with sf=(r_l·c)/(c·Ac) instead of plain x += P·xc. r_l = lv.r from the down-sweep is still valid (lv.x untouched
+# since) and follows x, for the post-smoothing. Matrix-free levels get Ac via the Galerkin chain (apply_fused_operator!, one fine SpMV).
 function apply_scaled_coarse_correction!(st::MatrixFreeHierarchy, l::Int, child_x, cy, cz)
     lv = st.levels[l]
-    T = eltype(lv.x)
+    (; A, r, sc) = lv
     c = lv.tmp
     launch!(_amg_matrix_free_prolong_set!, lv.n, c, child_x,
                         lv.row_macro, lv.inv_sqrt_w, lv.coarse_pos)
-    if is_fused_level(st, l)
-        apply_fused_operator!(lv.sc, st, l, c, cy, cz)                                      # Ac
+    sf = if is_fused_level(st, l)
+        apply_fused_operator!(sc, st, l, c, cy, cz)
+        _amg_scale_factor(eltype(sc).(dot2(r, c, sc))...)
     else
-        rp, cv, nz = _rowptr(lv.A), _colval(lv.A), _nzval(lv.A)
-        launch!(_amg_csr_matvec!, lv.n, lv.sc, rp, cv, nz, c)          # Ac
-        # level 1's lv.r aliases the matfree chain scratch cz; with fused levels above it is stale by
-        # the time the up-sweep reaches l=1, so recompute (cz is free here: deeper levels are done)
-        l == 1 && st.fused_top > 0 &&
-            launch!(_amg_csr_residual!, lv.n, lv.r, rp, cv, nz, lv.x, lv.rhs)
+        _scaled_step!(sc, A, c, r)
     end
-    sf = _amg_scale_factor(T.(dot2(lv.r, c, lv.sc))...)
-    launch!(_amg_axpy_at!, lv.n, lv.x, sf, c)
-    return lv.x
+    launch!(_amg_correct!, lv.n, lv.x, r, sf, c, sc)
+    r
 end
 
 # Apply ONE V-cycle (x init 0) to the rhs of level 1 (finest permuted order), or to `rhs` copied there. The top `fused_top` coarse
@@ -540,12 +529,13 @@ end
 matrix_free_cycle!(st::MatrixFreeHierarchy, rhs) = (_copy_amg!(st, st.levels[1].rhs, rhs); matrix_free_cycle!(st))
 function matrix_free_cycle!(st::MatrixFreeHierarchy)
     M = length(st.levels); T = eltype(st.coarse_rhs)
-    cy = st.levels[1].tmp; cz = st.levels[1].r  # finest-sized chain scratch (free once level 1 is done)
+    # finest-sized scratch, free while the levels below work; the residual of level 1 is read again by the scaled correction
+    cy, cz = st.levels[1].tmp, st.scale_correction ? st.levels[1].sc : st.levels[1].r
     # down sweep
     for l in 1:M
         lv = st.levels[l]
         _fill_amg!(st, lv.x, zero(T))
-        _mf_smooth!(st, l, lv.rhs, _pre_sweeps(st.sweeps, l), cy, cz, true)
+        _mf_smooth!(st, l, lv.rhs, _pre_sweeps(st.sweeps, l), cy, cz, lv.rhs)
         _mf_residual!(st, l, lv.r, lv.x, lv.rhs, cy, cz)
         child_rhs = l < M ? st.levels[l + 1].rhs : st.coarse_rhs
         launch!(_amg_matrix_free_restrict!, lv.n_coarse, child_rhs, lv.r,
@@ -557,21 +547,13 @@ function matrix_free_cycle!(st::MatrixFreeHierarchy)
     for l in M:-1:1
         lv = st.levels[l]
         child_x = l < M ? st.levels[l + 1].x : st.coarse_x
-        if st.scale_correction
+        residual = if st.scale_correction
             apply_scaled_coarse_correction!(st, l, child_x, cy, cz)
         else
-            launch!(_amg_matrix_free_prolong_add!, lv.n, lv.x, child_x,
-                                lv.row_macro, lv.inv_sqrt_w, lv.coarse_pos)
+            launch!(_amg_matrix_free_prolong_add!, lv.n, lv.x, child_x, lv.row_macro, lv.inv_sqrt_w, lv.coarse_pos)
+            nothing
         end
-        # Coarse levels post-smooth against lv.r (the pre-smoothing residual), matching the reference
-        # _cycle! rhs aliasing (level.rhs is overwritten by _residual! at levels >= 2). Empirically a
-        # stronger cycle: F1 standalone 151 -> 121 iters, == reference; Cg iters unchanged (89 == 89).
-        post_rhs = l == 1 ? lv.rhs : lv.r
-        if is_fused_level(st, l) && l > 1
-            _copy_amg!(st, lv.tmp, post_rhs)  # fused smoothing uses lv.r as scratch; avoid aliasing
-            post_rhs = lv.tmp
-        end
-        _mf_smooth!(st, l, post_rhs, _post_sweeps(st.sweeps, l), cy, cz)
+        _mf_smooth!(st, l, lv.rhs, _post_sweeps(st.sweeps, l), cy, cz, residual)
     end
     return st.levels[1].x
 end

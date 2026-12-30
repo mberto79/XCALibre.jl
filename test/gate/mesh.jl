@@ -87,7 +87,7 @@ coord_extrema(mesh) = (SVector{3}(ntuple(d -> minimum(c[d] for c ∈ mesh.node_c
 function box_delta(tb, slab)
     m = backend_mesh(tb, slab)
     pmin, pmax = bounding_box(m)
-    distance, power = XCALibre.ModelPhysics.delta_scaling(m, slab_bcs(m))
+    distance, power = XCALibre.Calculate.length_scaling(m, slab_bcs(m))
     [pmin, pmax, SVector(distance, power, 0.0)]
 end
 
@@ -115,7 +115,7 @@ figures(r) = Float64[r.dim, r.cells, r.faces, last.(r.patches)..., r.bounding_bo
             interior = Mesh3(m.cells, m.cell_nodes, m.cell_faces, m.cell_neighbours, m.cell_nsign,
                 m.faces, m.face_nodes, similar(m.boundaries, 0), m.nodes, m.node_cells, m.boundary_cellsID)
             @test total_boundary_faces(interior) == 0 && bounding_box(interior) == coord_extrema(m)
-            @test XCALibre.ModelPhysics.delta_scaling(interior, ()) == (1.0, 1/3)
+            @test XCALibre.Calculate.length_scaling(interior, ()) == (1.0, 1/3)
             @test eltype(bounding_box(test_mesh_3d(2, 2, 2; float_type=Float32))[1]) == Float32
         end
 
@@ -480,8 +480,25 @@ if TB.name === :cpu
             @test count(node14, unv) == 1
             file = joinpath(mktempdir(), "dart.unv")
             write(file, replace(unv, node14 => "   8.0000000000000002E-02   8.0000000000000002E-02   0.0000000000000000E+00"))
-            closure, nsign_ok, area = closure_2d(UNV2D_mesh(file))
+            m = UNV2D_mesh(file)
+            closure, nsign_ok, area = closure_2d(m)
             @test closure < 1e-12 && nsign_ok && area ≈ 1.0
+            @test all(c -> c.centre ≈ polygon_centroid([m.nodes[n].coords for n ∈ m.cell_nodes[c.nodes_range]])[1], m.cells)
+            box = test_mesh_3d(2, 2, 1)
+            box.node_coords .= map(x -> x[1] == x[2] == 0.5 ? SVector(0.1, 0.1, x[3]) : x, box.node_coords)
+            @test sum(surface_mesh(compute_geometry!(box), :back).cell_volume) ≈ 1.0
+        end
+
+        @testset "UNV2D_mesh reads Fortran's D exponents, blank lines and a group without elements" begin
+            unv = joinpath(GRIDS, "laplace_unit_3by3.unv")
+            file = joinpath(mktempdir(), "fortran.unv")
+            group(k, name) = "         $k         0         0         0         0         0         0         0\n$name\n"
+            write(file, replace(read(unv, String), r"(\d)E([+-]\d)" => s"\1D\2", "    -1\n    -1\n" => "    -1\n\n    -1\n",
+                "upper_wall\n" => "none\n" * group(5, "upper_wall"), r"(\n    -1\n)\z" => SubstitutionString("\n" * group(6, "last") * "    -1\n")))
+            a, b = UNV2D_mesh(unv), UNV2D_mesh(file)
+            @test a.node_coords == b.node_coords && a.face_ownerCells == b.face_ownerCells && a.boundary_cellsID == b.boundary_cellsID
+            @test [p.name => length(p.IDs_range) for p ∈ b.boundaries] ==
+                [:left_wall => 3, :none => 0, :upper_wall => 3, :right_wall => 3, :bottom_wall => 3, :last => 0]
         end
 
         # UNV3D_mesh builds faces in arbitrary node order and relies on orient_faces!

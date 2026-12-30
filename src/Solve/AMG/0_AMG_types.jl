@@ -383,6 +383,7 @@ mutable struct AMGLevel{MA,MP,MR,VD,VI,VX,T}
     x::VX
     tmp::VX
     direction::VX
+    product::VX
     aggregate_ids::VI
     lambda_max::T
     level_id::Int
@@ -425,7 +426,6 @@ end
 mutable struct AMGWorkspace{H,V,T,RH} <: AbstractAMGWorkspace
     hierarchy::H
     refresh_count::Int
-    solution::V
     residual::V
     correction::V
     search::V
@@ -433,7 +433,7 @@ mutable struct AMGWorkspace{H,V,T,RH} <: AbstractAMGWorkspace
     q::V
     # BiCGStab only, zero-length in other modes (see `_workspace`). None may alias:
     # `shadow` is held fixed for the whole solve, `t = A*M^-1*s` is a second matvec
-    # target, and `svec` must not be `solution`, which `solve_system!` solves in place.
+    # target.
     shadow::V
     t::V
     svec::V
@@ -465,8 +465,9 @@ function _empty_amg_level(backend, ::Type{T}, ::Type{TI}=Int) where {T,TI}
     x = KernelAbstractions.zeros(backend, T, 0)
     tmp = KernelAbstractions.zeros(backend, T, 0)
     direction = KernelAbstractions.zeros(backend, T, 0)
+    product = KernelAbstractions.zeros(backend, T, 0)
     aggregate_ids = KernelAbstractions.zeros(backend, TI, 0)
-    return AMGLevel(A, P, R, diag, invdiag, diag_index, rhs, x, tmp, direction, aggregate_ids, zero(T), 0, false)
+    return AMGLevel(A, P, R, diag, invdiag, diag_index, rhs, x, tmp, direction, product, aggregate_ids, zero(T), 0, false)
 end
 
 function _empty_cpu_coarse_level(::Type{T}, ::Type{TI}=Int) where {T,TI}
@@ -530,8 +531,7 @@ function _workspace(amg::AMG, b, ::Type{TI}=Int; solver=Cg()) where {TI<:Integer
         _amg_empty_hierarchy(amg_hierarchy_kind(amg, backend), backend, T, TS, TI, amg.smoother),
         0,
         similar(x),
-        similar(x),
-        similar(x),
+        solver isa Cg ? similar(x, 0) : similar(x), # correction
         similar(x),
         similar(x),
         similar(x),

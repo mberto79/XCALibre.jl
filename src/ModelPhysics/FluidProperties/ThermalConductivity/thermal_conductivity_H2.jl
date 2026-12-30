@@ -118,6 +118,7 @@ function delta_lambda_c(rho::F, T::F, cp::F, cv::F, kT::F,
 end
 
 
+# in SI units: cp and cv in J/(kg K), the viscosity nu_bar in Pa s
 function thermal_conductivity_H2(fluid::H2, rho::F, T::F, cp::F, cv::F, kT::F, 
     kT_ref::F, nu_bar::F) where F <:Real
 
@@ -161,7 +162,7 @@ function thermal_conductivity_H2(fluid::H2_para, rho::F, T::F, cp::F, cv::F, kT:
         F(1.5e-10), #xi_0
         F(0.052), #GAMMA_0
         F(1.0 / 5.0e-10), #qD
-        F(49.7175), #T_ref
+        F(49.407), #T_ref
         F(1.380649e-23) #k_B
     )
 

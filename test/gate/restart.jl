@@ -180,6 +180,12 @@ end
         write(latest, replace(read(latest, String), r"julia = \"[^\"]*\"" => "julia = \"1.0.0\""))
         @test occursin("binary state written by Julia 1.0.0", msg(() -> restart("simple_orthogonal")))
     end
+    cd(shared_dir(TB)) do # the solver state of an equation is that of its solver: with another one it starts afresh
+        plain, amg = (cell(incompressible, 0, (transient=true, p_preconditioner=pc)) for pc ∈ (Jacobi(), AMG()))
+        run(c; kw...) = finish!(step!(start_run!(case_on(c, 1, nothing; kw..., overwrite=true)))).clock.step
+        @test run(amg; checkpoint=Checkpoint(every=Iterations(1))) == 1 && run(plain; restart=LatestCheckpoint()) == 2
+        @test run(plain; checkpoint=Checkpoint(every=Iterations(1))) == 1 && run(amg; restart=LatestCheckpoint()) == 2
+    end
     cd(shared_dir(TB)) do # killed while writing: a directory left behind that `latest` does not name is ignored
         write1("heat_steady")
         mkpath(part(".2.tmp/uniform/xcalibre"))

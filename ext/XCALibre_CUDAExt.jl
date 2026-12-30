@@ -55,9 +55,6 @@ using XCALibre.Solve: host_csr
 _m(A::SPARSEGPU) = A.dims[1]
 _n(A::SPARSEGPU) = A.dims[2]
 
-# cuSPARSE SpMV for MixedF32; the half-width precisions build their own operator
-XCALibre.Solve._lowprecision_operator(A::SPARSEGPU, nzval::CuVector{T}) where T<:Float32 = with_values(A, nzval)
-
 _amg_setup_backend(::BACKEND) = CPU()
 
 _amg_setup_matrix(A::SPARSEGPU, ::CPU) = SparseXCSR(host_csr(A))
@@ -70,7 +67,7 @@ factorise!(::Type{ILU0GPU}, A::SPARSEGPU) = ilu02!(A)
 import XCALibre.Solve: _matvec!, _residual!, _prolongate_add!, _amg_jacobi!,
     _amg_finalize_device_levels, _amg_finalize_transfer_plans, _refresh_coarse_level!,
     _level_jacobi_omega, 
-    _amg_weighted_diagonal_correction!, AMGHierarchy, AbstractAMGHierarchy, AMGLevel, AMGMatrixCSR, Jacobi,
+    _amg_jacobi_correction!, AMGHierarchy, AbstractAMGHierarchy, AMGLevel, AMGMatrixCSR, Jacobi,
     AMGRAPPlanCPU, _refresh_coarse_operators!, _refresh_level_device!, _refresh_coarse_cpu!,
     refresh_hierarchy!, _sync_device_levels_numeric!, _build_coarse_inverse!,
     _build_host_coarse_inverse!, Direct
@@ -94,7 +91,7 @@ function _amg_finalize_device_levels(::BACKEND, levels)
         R = lvl.has_transfer ? _amg_csr_to_cusparse(lvl.R) : lvl.R
         new_levels[k] = AMGLevel(
             A, P, R, lvl.diagonal, lvl.inv_diagonal, lvl.diagonal_index,
-            lvl.rhs, lvl.x, lvl.tmp, lvl.direction, lvl.aggregate_ids,
+            lvl.rhs, lvl.x, lvl.tmp, lvl.direction, lvl.product, lvl.aggregate_ids,
             lvl.lambda_max, lvl.level_id, lvl.has_transfer
         )
     end
@@ -119,8 +116,8 @@ function _amg_jacobi!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AMGLevel
     for _ in 1:loops
         _residual!(hierarchy, level.tmp, A, level.x, b)
         launch!(
-            _amg_weighted_diagonal_correction!,
-            length(level.x), level.x, level.tmp, level.inv_diagonal, omega
+            _amg_jacobi_correction!,
+            length(level.x), level.x, level.x, level.tmp, level.inv_diagonal, omega
         )
     end
     return level.x
@@ -181,19 +178,9 @@ function _amg_finalize_transfer_plans(::BACKEND, transfer_csc, host_levels, devi
     return new_plans
 end
 
-# Dispatch refresh for CUDA plan: plain on-device RAP, then sync coarse nzval to host.
-function _refresh_coarse_level!(coarse_A_host, fine_level::AMGLevel, plan::AMGRAPPlanCUDA{T}) where T
-    try
-        coarse_A_dev = (plan.R_dev * plan.A_dev) * plan.P_dev
-        CUDA.synchronize()
-        if _cuda_rap_pattern_matches_host(coarse_A_dev, coarse_A_host)
-            copyto!(coarse_A_host.nzval, Array(coarse_A_dev.nzVal))
-            return coarse_A_host
-        end
-    catch
-    end
-    return XCALibre.Solve._refresh_coarse_level!(coarse_A_host, fine_level, plan.cpu_plan)
-end
+# a refresh of the host levels, taken when a level has no device plan
+_refresh_coarse_level!(coarse_A_host, fine_level::AMGLevel, plan::AMGRAPPlanCUDA) =
+    _refresh_coarse_level!(coarse_A_host, fine_level, plan.cpu_plan)
 
 # Device-resident coarse-operator refresh: Galerkin RAP, diag and lambda_max all on the GPU.
 # Avoids host RAP (CPU fallback for coarse levels). Same math.
@@ -233,16 +220,18 @@ function _device_coarse_refresh!(hierarchy::AMGHierarchy, solver)
     return hierarchy
 end
 
-# coarsest operator densified and factored on device (Cholesky if SPD, else LU), with the shift of the host factors; the host
-# dense inverse above the rebuild-cost cap
+# coarsest operator densified and factored on device (Cholesky if symmetric positive definite, else LU), with the shift of the
+# host factors; the host dense inverse above the rebuild-cost cap
 function _build_coarse_inverse!(::BACKEND, hierarchy::AMGHierarchy, cs::Direct)
     coarseA = hierarchy.levels[end].A
     n = size(coarseA, 1)
     (n == 0 || n > cs.max_rows) && return _build_host_coarse_inverse!(hierarchy, cs.max_rows)
     Adense = CuMatrix(coarseA)
     @views Adense[diagind(Adense)] .+= eltype(Adense)(hierarchy.coarse_cpu.shift)
+    # Cholesky reads one triangle; the values are tested, as a refresh may have brought other ones
+    symmetric = norm(Adense .- transpose(Adense)) <= sqrt(eps(eltype(Adense)))*norm(Adense)
     hierarchy.coarse_inv[] = try
-        cholesky(Hermitian(Adense))
+        symmetric ? cholesky(Hermitian(Adense)) : lu(Adense)
     catch err
         err isa LinearAlgebra.PosDefException || rethrow(err)
         lu(Adense)
@@ -252,9 +241,6 @@ end
 
 function _refresh_coarse_operators!(::BACKEND, hierarchy::AMGHierarchy, solver::XCALibre.Solve.AMG)
     _all_cuda_rap_plans(hierarchy) && return _device_coarse_refresh!(hierarchy, solver)
-    # mixed CUDA/CPU plans (a device RAP pattern failed to verify): CUDA-plan levels read plan.A_dev,
-    # stale during this host-ordered refresh, so their coarse operators lag one update; warn, not hide
-    @warn "AMG: mixed RAP plan types; coarse refresh may use stale device operators — prefer a rebuild" maxlog=1
     refresh_hierarchy!(hierarchy, solver)
     _sync_device_levels_numeric!(hierarchy)
     return hierarchy

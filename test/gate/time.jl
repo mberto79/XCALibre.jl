@@ -46,7 +46,8 @@ end
 
 adaptive(; kw...) = Adaptive(; initial=0.01, max_courant=1.0, kw...)
 lts(rule=:min) = LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=4, turbulence_dt=rule)
-const CO = (ConvectiveCo(),)
+const UNIT_CO = ConvectiveCo(cell_length!(ScalarField(TS_MESH), TS_MESH, ()))
+const CO = (UNIT_CO,)
 
 # mode, criteria, keywords, |U|, iteration, then the expected dt and Courant numbers (at the dt before the update)
 const TS_ROWS = [
@@ -56,7 +57,7 @@ const TS_ROWS = [
     ("adaptive, explicit: never above the stability limit", adaptive(min_shrink=0.5), CO, (explicit=true,), 200.0, 2,
         1/2000, (20.0,)),
     ("adaptive: most restrictive criterion, each at its target", adaptive(max_grow=10.0),
-        (ConvectiveCo(), UniformRate(5.0, 0.1)), (;), 2.0, 2, 0.02, (0.2, 0.05)),
+        (UNIT_CO, UniformRate(5.0, 0.1)), (;), 2.0, 2, 0.02, (0.2, 0.05)),
     ("fixed with a limit", 0.01, CO, (limits=(FixedBound(0.004),),), 2.0, 2, 0.004, (0.08,)),
     ("adaptive with a limit", adaptive(max_grow=10.0), CO, (limits=(FixedBound(0.03),),), 2.0, 2, 0.03, (0.2,)),
     ("user mode", Steps(0.01), CO, (;), 2.0, 3, 0.015, (0.1,)),
@@ -113,8 +114,18 @@ end
     courant_rate!(rate, c, model)
     @test all(≈(20.0), gather_cells(TB, TS_MESH, rate))
     name === :phase && (courant_rate!(rate, phase(0.1), model); @test minimum(gather_cells(TB, TS_MESH, rate)) ≈ 20 + 0.1*4/0.1^2) # D Σ A/δ/V
-    courant_rate!(rate, ConvectiveCo(), model)
+    courant_rate!(rate, UNIT_CO, model)
     @test all(≈(20.0), gather_cells(TB, TS_MESH, rate))
+end
+
+TB.name === :cpu && @testset "convective Courant number of a mesh one cell thick between Empty patches: the length in its plane" begin
+    slab = test_mesh_3d(10, 10, 1) # 0.1 × 0.1 × 1
+    model = declare(Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=slab))
+    initialise!(model.flow.U, [2.0, 0.0, 0.0])
+    U = bind_patches((U=[(n ∈ (:back, :front) ? Empty : Zerogradient)(n) for n ∈ getproperty.(slab.boundaries, :name)],), slab)
+    region = Region(:main, slab, Clock(Float64), (;), (; boundaries=U))
+    c = XCALibre.Maths.refresh_reads!(region, ConvectiveCo(region))
+    @test all(≈(20.0), courant_rate!(similar(slab.cells.volume), c, model))
 end
 
 # the step of the implicit turbulence equations under local time stepping: min, mean or max over all ranks
@@ -135,7 +146,7 @@ if TB.name === :cpu
         update_time_step!(quiet, model, 2)
         @test only(courant_numbers(quiet.courant)) == 0 # fixed dt, not monitored: not evaluated
         model, rt = ts_case(lts(), 2.0)
-        @test_throws ArgumentError TimeStepControl((ConvectiveCo(), UniformRate(1.0, 1.0)), model; rt..., explicit=true)
+        @test_throws ArgumentError TimeStepControl((UNIT_CO, UniformRate(1.0, 1.0)), model; rt..., explicit=true)
         @test_throws UndefKeywordError Adaptive(max_courant=0.5)
     end
 

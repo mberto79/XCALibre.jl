@@ -40,21 +40,21 @@ function interpolate!((; result, field, weights, mesh)::NodeView)
     # the owned cells' sum at each node, then the sums of other ranks and periodic partners, over the cell count; in one
     # pass when a node's cells are all local
     local_only = isnothing(weights.shared) && isnothing(weights.groups)
-    foreach((n, c) -> _node_sums!(n.values, c.values, mesh, local_only ? weights.inv : nothing), Fields.parts(result), Fields.parts(field))
+    _node_sums!(result, field, mesh, local_only ? weights.inv : nothing)
     local_only && return nothing
     _combine!(result, weights, mesh)
     foreach(n -> n.values .*= weights.inv, Fields.parts(result))
 end
 
-_node_sums!(out, vals, mesh, scale) = launch!(_sum_node_cells!, length(out), out, vals, mesh.node_cells_range,
+_node_sums!(out, φ, mesh, scale) = launch!(_sum_node_cells!, length(out), out, φ, mesh.node_cells_range,
     mesh.node_cells, n_owned_cells(mesh), scale)
 
-@kernel inbounds=true function _sum_node_cells!(out, vals, cells_range, node_cells, nowned, scale)
+@kernel inbounds=true function _sum_node_cells!(out, φ, cells_range, node_cells, nowned, scale)
     n = @index(Global)
-    s = zero(eltype(out))
+    s = zero(out[n])
     for j ∈ cells_range[n]
         c = node_cells[j]
-        c <= nowned && (s += vals[c])
+        c <= nowned && (s += φ[c])
     end
     out[n] = _scaled(s, scale, n)
 end

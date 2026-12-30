@@ -4,7 +4,7 @@ using XCALibre, MPI, PETSc
 using PETSc: LibPETSc
 using XCALibre.Distribute
 import XCALibre.Distribute: PETScSolver, passemble!, owe_renewal!, prhs!, psolve!, psolve_transpose!, piterations, pconverged,
-    _parallel_partition
+    _parallel_partition, _options_for
 import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, checkpoint_state, restore_state!
 using XCALibre.ModelFramework: BinaryState
 import XCALibre.Multithread: value_type
@@ -162,11 +162,6 @@ function _check_gamg_ids(version, ::Type{TR}, opts, N) where TR
         "FullPrecision() on a Float64 mesh, use another preconditioner (e.g. Jacobi()), or use " *
         "a PETSc development build (3.26.99 or later), which keeps the ids as integers.")
 end
-
-# a String reaches every solve; a NamedTuple keyed by equation name (checked when the simulation binds) adds
-# per-equation options after `all`
-_options_for(o::AbstractString, label) = String(o)
-_options_for(o::NamedTuple, label) = strip(string(get(o, :all, ""), " ", isempty(label) ? "" : get(o, Symbol(label), "")))
 
 # hypre's memory-location query reports device memory on every build (a CPU-only hypre maps device
 # memory to the host), so the execution policy (HYPRE_EXEC_DEVICE = 1) is the real answer. Querying

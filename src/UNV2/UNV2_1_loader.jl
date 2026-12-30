@@ -1,3 +1,10 @@
+# Zero-allocation float parse; allocates only when legacy FORTRAN 'D' notation is detected.
+@inline function parse_unv_float(::Type{F}, s::AbstractString) where F
+    if occursin('D', s) || occursin('d', s)
+        return parse(F, replace(replace(s, 'D' => 'e'), 'd' => 'e'))
+    end
+    return parse(F, s)
+end
 
 function read_UNV2(meshFile, TI, TF)
     blockStart = false
@@ -17,7 +24,8 @@ function read_UNV2(meshFile, TI, TF)
     
     @inbounds for (indx, line) in enumerate(eachline(meshFile))
         sline = split(line)
-    
+        isempty(sline) && continue
+
         if !blockStart && sline[1] == "-1"
             blockStart = true
             # println("Block start found, ", indx)
@@ -52,9 +60,9 @@ function read_UNV2(meshFile, TI, TF)
         # Read points
         if processDataset2411
             if length(split(sline[1], ".")) > 1
-                x = parse(TF, sline[1])
-                y = parse(TF, sline[2])
-                z = parse(TF, sline[3])
+                x = parse_unv_float(TF, sline[1])
+                y = parse_unv_float(TF, sline[2])
+                z = parse_unv_float(TF, sline[3])
                 push!(points, UNV2.Point(SVector{3, TF}(x, y, z)))
                 continue
             end

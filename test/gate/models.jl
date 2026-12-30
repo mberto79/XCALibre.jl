@@ -300,6 +300,13 @@ end
     @test T ≈ [spin_exact(c) for c ∈ SPIN.cells.centre] rtol=1e-10
 end
 
+TB.name === :cpu && @testset "a solid whose cₚ follows T, heated: ∫ρcₚ dT is the heat it took, $(nameof(typeof(scheme)))" for (scheme, rtol) ∈ ((Euler(), 5e-3), (BDF2(), 2e-4))
+    model = Physics(material=ConductingSolid(rho=1.0, cp=Polynomial(:T, (1.0, 1.0)), kappa=1.0), energy=Conduction(), sources=(T=(1.0,),), domain=test_mesh_2d(2, 1))
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), rtol=1e-12),), schemes=(T=Schemes(),), boundaries=(T=patch_bcs(model.domain, Zerogradient),), initial=(T=1.0,))
+    T = run!(Simulation(model, config; time=Transient(scheme; dt=0.02, iterations=50, outer_loops=4), output=nothing))[:T]
+    @test T.values ≈ fill(sqrt(6) - 1, 2) rtol=rtol # T + T²/2 = 3/2 + t
+end
+
 # NEW SECTION: the feature layer on every backend
 # every kind of feature against what it reads; pack! on the owned cells equals the serial matrix
 const FEATURES = (:p, :U, grad(:U), :nu, :wall_distance, :cell_volume, invariants(grad(:U)))
@@ -455,6 +462,18 @@ if TB.name === :cpu
         @test [Γ[f] for f ∈ inlet] ≈ nu .+ rans.params.sigma_kl .* sqrt(kl) .* y rtol=1e-12
     end
 
+    @testset "KOmegaLKE: the cross diffusion is a source, the diagonal of ω positive where it is large" begin
+        sim, _ = lke_setup(KOmegaLKE(Tu=0.01))
+        XCALibre.Driver.start_run!(sim)
+        initialise!(LKEM, sim[:omega], (x, y, z) -> 1 + 1e3y)
+        initialise!(LKEM, sim[:k], (x, y, z) -> 1e3y)
+        initialise!(sim[:phif], 0.0) # its conditions are not assembled: diffusion and sources alone
+        e = solved(sim, :omega)
+        XCALibre.Equations.assemble!(e)
+        (; A, diag_nz) = e.eqn.equation
+        @test minimum(XCALibre.Solve._nzval(A)[diag_nz]) > 0
+    end
+
     # NEW SECTION: viscous work
     # U = (γ y, 0, 0): ∇·(τ·U) = Σ_f U_f·F_f integrates to the boundary work (zero between walls at rest, μγ U_w A with
     # a moving top wall), while the dissipation τ:∇U = μγ² integrates to μγ²V; interior cells give μγ² either flux way
@@ -572,7 +591,7 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: equations of state against NIST data
-    # worst relative error over each isobar; conductivity loosens at the critical pressure
+    # worst relative error over each isobar
     @testset "Helmholtz EOS within NIST limits: $name" for (name, eos, Tc, file, pressures) ∈ (
             ("para-H2", H2_para(), 32.938, "NIST_H2", [1.0, 3.0, 10.0, 12.858]),
             ("normal H2", H2(), 33.145, "NIST_H2_NORMAL", [1.0, 3.0, 10.0, 12.964]),
@@ -589,8 +608,39 @@ if TB.name === :cpu
                 i = T <= Tc && T >= r.T_sat ? 2 : 1 # vapour branch, else liquid or supercritical (T_sat NaN)
                 err .= max.(err, abs.((r.rho[i], r.mu[i], r.k[i]) .- (ρ, 1e-6μ, k)) ./ (ρ, 1e-6μ, k))
             end
-            @test err[1] <= 1e-3 && err[2] <= 0.02 && err[3] <= (p == 33.958 ? 0.4 : 0.15)
+            @test err[1] <= 1e-4 && err[2] <= 1e-4 && err[3] <= 2e-3
         end
+    end
+
+    # conductivity (W/(m K)) at (T, ρ) with its critical enhancement: Lemmon and Jacobsen 2004, Table V; Assael et al. 2011, Table 7, whose
+    # older viscosity is not printed: 3.474 μPa s gives both its fluids. Viscosity of H2: erratum (2022) of Muzny et al. 2013
+    @testset "transport properties of real fluids: published check values" begin
+        function conductivity(fluid, T, ρ, μ)
+            c = MP.helmholtz_constants(fluid, Float64)
+            _, cv, cp, kT, kT_ref = MP.params_computation(ρ/c.M, T, c, fluid)
+            MP._thermal_conductivity(fluid, ρ, T, 1000cp, 1000cv, kT, kT_ref, μ)
+        end
+        for (fluid, T, ρ, μ, k) ∈ ((N2(), 200.0, 10*28.01348, 21.0810e-6, 36.0099e-3), (N2(), 126.195, 11.18*28.01348, 18.2978e-6, 675.800e-3),
+                (H2(), 35.0, 30.0, 3.474e-6, 75.594e-3), (H2_para(), 35.0, 30.0, 3.474e-6, 70.335e-3))
+            @test conductivity(fluid, T, ρ, μ) ≈ k rtol=2e-5
+        end
+        @test all(((ρ, μ),) -> isapprox(MP.mu_high_fidelity_H2(40.0, ρ), μ; rtol=2e-5), ((0.0, 1.9772), (50.0, 5.9905), (100.0, 49.034)))
+    end
+
+    # the stable phase at T, the other at saturation, and the latent heat there at 1 atm: Leachman et al. 2009 and Span et al. 2000
+    @testset "Helmholtz EOS off saturation, in both precisions: $(nameof(typeof(fluid)))" for (fluid, T_sat, ρ, L) ∈ (
+            (N2(), 77.355, (806.08, 4.6121), 199.18e3), (H2(), 20.369, (70.848, 1.3322), 448.71e3), (H2_para(), 20.271, (70.828, 1.3385), 446.06e3))
+        eos = HelmholtzEnergy(name=fluid)
+        for F ∈ (Float64, Float32)
+            cold, hot = eos(F(T_sat - 2), F(101325)), eos(F(T_sat + 5), F(101325))
+            @test all(x -> eltype(x) === F, hot)
+            @test all(r -> isapprox(r.T_sat, T_sat; rtol=3e-5) && isapprox(r.L_vap, L; rtol=1e-4), (cold, hot))
+            @test hot.rho[1] ≈ ρ[1] rtol=1e-4
+            @test cold.rho[2] ≈ ρ[2] rtol=1e-4
+        end
+        r = eos(0.95*MP.helmholtz_constants(fluid, Float64).T_c, 5e6) # a liquid above the critical pressure
+        @test allequal(r.rho) && r.rho[1] > MP.helmholtz_constants(fluid, Float64).rho_c*MP.helmholtz_constants(fluid, Float64).M && r.T_sat == r.L_vap == 0
+        @test all(isfinite, eos(MP.helmholtz_constants(fluid, Float64).T_triple, 101325.0).cv)
     end
 
     # published saturation values of nitrogen at 1 bar (Span et al. 2000)

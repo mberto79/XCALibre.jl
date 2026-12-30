@@ -57,9 +57,9 @@ function read_UNV3(unv_mesh; scale=1.0, integer::Type{I}=Int64, float::Type{F}=F
             if dataset_id == "2411"
                 # Coordinates always appear on lines with exactly 3 parameters
                 if n_tokens == 3
-                    x = _parse_unv_float(F, sline_buffer[1]) * scale_F
-                    y = _parse_unv_float(F, sline_buffer[2]) * scale_F
-                    z = _parse_unv_float(F, sline_buffer[3]) * scale_F
+                    x = parse_unv_float(F, sline_buffer[1]) * scale_F
+                    y = parse_unv_float(F, sline_buffer[2]) * scale_F
+                    z = parse_unv_float(F, sline_buffer[3]) * scale_F
                     push!(points, Point(SVector{3, F}(x, y, z)))
                 end
                 
@@ -144,14 +144,4 @@ function read_UNV3(unv_mesh; scale=1.0, integer::Type{I}=Int64, float::Type{F}=F
     end
     cellgroups = [Symbol(b.name) => b.facesID .- face_counter for b ∈ boundaryElements if is_volume(b)]
     return points, faces, cells, filter(!is_volume, boundaryElements), cellgroups
-end
-
-# UTILITY AND AUXILIARY FUNCTIONS
-
-# Zero-allocation float parse; allocates only when legacy FORTRAN 'D' notation is detected.
-@inline function _parse_unv_float(::Type{F}, s::AbstractString) where F
-    if occursin('D', s) || occursin('d', s)
-        return parse(F, replace(replace(s, 'D' => 'e'), 'd' => 'e'))
-    end
-    return parse(F, s)
 end

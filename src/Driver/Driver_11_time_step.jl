@@ -119,12 +119,10 @@ set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing)
     courant_criteria(solver)
 
 The Courant criteria a transient algorithm holds its step to, on the bound algorithm (a criterion may
-read its fields). Default `(ConvectiveCo(),)` with a flow, none without; `VOFPISO` adds `FluxCo(:interface, ...)`, `DriftFluxPISO`
+read its fields). Default the convective Courant number with a flow, none without; `VOFPISO` adds `FluxCo(:interface, ...)`, `DriftFluxPISO`
 `FluxCo(:phase, ...)`.
 """
-courant_criteria(solver::Bound) = flow_criteria(hasproperty(solver.region.models, :flow) ? solver.region.models.flow : nothing)
-flow_criteria(::Nothing) = ()
-flow_criteria(flow) = (ConvectiveCo(),)
+courant_criteria(solver::Bound) = (r = solver.region; hasproperty(r.models, :flow) && !isnothing(r.models.flow) ? (ConvectiveCo(r),) : ())
 
 """
     time_step_limits(solver)

@@ -143,10 +143,6 @@ end
 function lambda_c_N2(rho::F, T::F, cp::F, cv::F, kT::F, 
     kT_ref::F, nu_bar::F, constants::constants_k_N2) where F <:Real
 
-    cp = cp * F(1.0e3)
-    cv = cv * F(1.0e3)
-    nu_bar = nu_bar * F(1.0e-6)
-
     (; T_c, rho_c, P_CRIT, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B) = constants
 
     tol=1.0e-12
@@ -168,6 +164,7 @@ end
 
 
 
+# in SI units: cp and cv in J/(kg K), the viscosity nu_bar in Pa s
 function thermal_conductivity_N2(rho::F, T::F, cp::F, cv::F, kT::F, 
     kT_ref::F, nu_bar::F) where F <:Real
 
@@ -204,7 +201,5 @@ function thermal_conductivity_N2(rho::F, T::F, cp::F, cv::F, kT::F,
     lambda_crit_val = lambda_c_N2(rho, T, cp, cv, kT, kT_ref, nu_bar, constants)
 
 
-    thermal_conductivity = lambda_0_val + lambda_r_val + lambda_crit_val
-
-    return thermal_conductivity / F(1000.0) # Convert mW into W
+    return (lambda_0_val + lambda_r_val)/F(1000.0) + lambda_crit_val # the first two are in mW/(m K)
 end

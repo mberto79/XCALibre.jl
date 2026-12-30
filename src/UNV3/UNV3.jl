@@ -35,6 +35,7 @@ using Statistics
 using XCALibre.Mesh
 
 using XCALibre.Mesh: length_scale, cells_beside, classify_faces, check_outer_faces, faces_at, name_interior_faces!, _check_index_capacity, _with_index_capacity
+using XCALibre.UNV2: parse_unv_float
 include("UNV3_0_types.jl")
 include("UNV3_1_reader.jl")
 include("UNV3_2_builder.jl")

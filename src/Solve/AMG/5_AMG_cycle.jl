@@ -269,7 +269,7 @@ function amg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, so
     it = 0
     while it < itmax && rnorm > ε
         it += 1
-        amg_apply_preconditioner!(workspace.correction, hierarchy, solver, workspace.residual)
+        _precondition!(workspace.correction, workspace, hierarchy, solver, workspace.residual)
         _add_amg!(hierarchy, x, workspace.correction)
         _residual!(hierarchy, workspace.residual, A, x, b)
         rnorm = _scaled_norm(workspace.residual, dscale)

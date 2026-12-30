@@ -28,7 +28,7 @@ function _ref_local(dm::DistributedMesh, cellID)
     lid === nothing ? 0 : Int(lid)
 end
 
-_comm(deqn::DistributedEqn) = getfield(deqn.mesh, :comm)
+_comm(deqn::DistributedEqn) = getfield(Solve._mesh(deqn), :comm)
 
 # seam method: below-API distributed layer. wrap_eqn builds the DistributedEqn; an Equation
 # assembles its raw eqn but solves through the wrapper
@@ -51,7 +51,7 @@ Solve.solve_system!(mesh, deqn::IteratedHere, setup, φ, component; kw...) =
     (read_ghosts!(mesh, φ); _then_exchange!(mesh, φ, solve_system!(mesh, deqn.eqn, setup, φ, component; kw...)))
 Solve.solve_from_zero!(mesh, deqn::IteratedHere, setup, φ, component; kw...) = _then_exchange!(mesh, φ, solve_from_zero!(mesh, deqn.eqn, setup, φ, component; kw...))
 Solve.solve_components!(solve!, mesh, deqn::IteratedHere, setup, U, N; fresh=true) =
-    (read_ghosts!(mesh, U); _then_exchange!(mesh, U, solve_components!(solve!, mesh, deqn.eqn, setup, U, N; fresh)))
+    (solve! === solve_from_zero! || read_ghosts!(mesh, U); _then_exchange!(mesh, U, solve_components!(solve!, mesh, deqn.eqn, setup, U, N; fresh)))
 _then_exchange!(mesh, φ, result) = (exchange!(mesh, φ); result)
 
 Solve.solve_system!(mesh, deqn::DistributedEqn, setup, φ, component; kw...) =
@@ -116,6 +116,7 @@ const ALLREDUCE_COUNT = Ref(0)
 function Solve.residual(deqn::DistributedEqn, component)
     red = deqn.red
     fill!(red, zero(eltype(red)))
+    read_ghosts!(Solve._mesh(deqn), get_phi(deqn.eqn))
     red[1], red[2] = map(only, _local_residual(deqn, get_values(get_phi(deqn.eqn), component), _b(deqn.eqn, component)))
     _allreduce!(deqn)
     Solve._scaled_residual(red[1], red[2])
@@ -135,7 +136,7 @@ _allreduce!(deqn) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce!(deqn.red, +, _comm(d
 # `cellID` is an original global cell id; only the owning rank edits its row
 function Solve.setReference!(deqn::DistributedEqn, pRef, cellID)
     pRef === nothing && return nothing
-    lid = cellID == deqn.ref_cell ? deqn.ref_lid : _ref_local(deqn.mesh, cellID)
+    lid = cellID == deqn.ref_cell ? deqn.ref_lid : _ref_local(Solve._mesh(deqn), cellID)
     lid == 0 || setReference!(deqn.eqn, pRef, lid)
     nothing
 end

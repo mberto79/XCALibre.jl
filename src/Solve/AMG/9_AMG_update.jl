@@ -44,7 +44,46 @@ end
 function update!(workspace::AMGWorkspace, A, solver::AMG, mesh=nothing; renew=true)
     hierarchy = workspace.hierarchy
     hierarchy.backend = get_backend(_nzval(A))
-    return _amg_update!(hierarchy, workspace, A, solver, mesh; renew)
+    return _amg_update!(hierarchy, workspace, _shaped!(workspace, A, something(solver.native.near_null, 0)), solver, mesh; renew)
+end
+
+# A⋅diag(w), its columns scaled by the solution w > 0 of Aw = 0 after some damped sweeps from 1
+function _shaped!(workspace, A, sweeps)
+    rowptr, colval, a = _rowptr(A), _colval(A), _nzval(A)
+    n = iszero(sweeps) ? 0 : _m(A)
+    length(workspace.near_null) == n || (workspace.near_null = similar(workspace.residual, n); workspace.shaped = similar(workspace.residual, iszero(n) ? 0 : length(a)))
+    iszero(n) && return A
+    (; near_null, shaped) = workspace
+    w, next = near_null, workspace.residual
+    fill!(w, one(eltype(w)))
+    for _ ∈ 1:sweeps
+        _sweep_positive!(next, A, w)
+        w, next = next, w
+    end
+    w === near_null || copyto!(near_null, w)
+    foreach_cell(k -> @inbounds(shaped[k] = a[k]*near_null[colval[k]]), shaped)
+    AMGMatrixCSR(rowptr, colval, shaped, _m(A), _n(A))
+end
+# w - ω D⁻¹Aw, positive whatever the signs beside the diagonal
+function _sweep_positive!(next, A, w)
+    rowptr, colval, a = _rowptr(A), _colval(A), _nzval(A)
+    ω = eltype(a)(2/3)
+    foreach_cell(next) do i
+        aw, d = zero(ω), zero(ω)
+        @inbounds for k ∈ rowptr[i]:rowptr[i+1]-1
+            aw += a[k]*w[colval[k]]
+            d += ifelse(colval[k] == i, a[k], zero(ω))
+        end
+        @inbounds next[i] = max(w[i] - ω*aw/d, (1 - ω)*w[i])
+    end
+end
+
+# z = diag(w) M r, M the cycle on A⋅diag(w)
+function _precondition!(z, workspace::AMGWorkspace, hierarchy, solver, r)
+    amg_apply_preconditioner!(z, hierarchy, solver, r)
+    w = workspace.near_null
+    isempty(w) || foreach_cell(i -> @inbounds(z[i] *= w[i]), z)
+    z
 end
 
 function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solver::AMG, _mesh; renew=true)
@@ -110,11 +149,10 @@ function _solve_by!(solver::AMG, mesh, phiEqn, setup, result, component; fresh=t
     fresh && update!(workspace, A, solver, mesh; renew)
     _smooth!(setup.smoother, phiEqn, values, component)
 
-    outer_A = outer_operator(workspace.hierarchy, A)
     # 1/|diag(A)| for the stopping norm ‖D⁻¹r‖, in Fx (scratch once `residual` has run)
     (; R, Fx, diag_nz) = phiEqn.equation
     _inv_abs_diagonal!(Fx, _nzval(A), diag_nz)
-    _amg_solve_mode!(workspace, workspace.hierarchy, solver, setup.solver, outer_A, b, values;
+    _amg_solve_mode!(workspace, workspace.hierarchy, solver, setup.solver, A, b, values;
         itmax, atol, rtol, dscale=Fx, start=R)
 
     workspace.converged || _warn_unconverged(phiEqn, setup, component, _amg_reason(workspace, itmax),
@@ -131,10 +169,6 @@ _amg_solve_mode!(workspace, hierarchy, solver::AMG, ::Bicgstab, A, b, x; kw...) 
     amg_bicgstab_solve!(workspace, hierarchy, solver, A, b, x; kw...)
 _amg_solve_mode!(workspace, hierarchy, solver::AMG, ::Cg, A, b, x; kw...) =
     amg_cg_solve!(workspace, hierarchy, solver, A, b, x; kw...)
-
-# Mixed precision / matrix-free: FP32 finest cannot carry the outer residual, so use raw system matrix
-outer_operator(hierarchy::AMGHierarchy, A) = _amg_mixed_precision(hierarchy) ? A : hierarchy.levels[1].A
-outer_operator(::MatrixFreeHierarchy, A) = A
 
 # NEW SECTION
 

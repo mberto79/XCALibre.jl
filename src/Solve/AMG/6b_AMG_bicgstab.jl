@@ -103,7 +103,7 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
         end
         _bicg_p!(hierarchy, p, r, v, beta, omega)
 
-        amg_apply_preconditioner!(y, hierarchy, solver, p)
+        _precondition!(y, workspace, hierarchy, solver, p)
         _matvec!(hierarchy, v, A, y)
 
         rhat_v = _dot(rhat, v)
@@ -129,7 +129,7 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
         if snorm <= eps_target
             broke = true
         else
-            amg_apply_preconditioner!(z, hierarchy, solver, s)
+            _precondition!(z, workspace, hierarchy, solver, s)
             _matvec!(hierarchy, t, A, z)
             tt, ts = dot2(t, t, s)
             if !isfinite(tt) || tt <= zero(T)

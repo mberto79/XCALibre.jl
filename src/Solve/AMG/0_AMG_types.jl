@@ -88,19 +88,23 @@ struct Pairwise <: AbstractAMGCoarsening
 end
 
 """
-    SmoothedAggregation(; threshold=0.0, weight=4/3, near_nullspace=nothing)
+    SmoothedAggregation(; threshold=0.0, weight=nothing, near_nullspace=nothing)
 
 Smoothed-aggregation AMG: aggregates of strongly coupled cells (`|aᵢⱼ|² ≥ threshold²·|aᵢᵢ aⱼⱼ|`) with
-a Jacobi-smoothed interpolation (`weight` scaled by the largest eigenvalue of D⁻¹A). Fewer
-iterations than `Pairwise` on hard symmetric problems, at a higher setup and memory cost.
+a Jacobi-smoothed interpolation (`weight` scaled by the largest eigenvalue of D⁻¹A, 0 for none). Fewer
+iterations than `Pairwise` on hard symmetric problems, at a higher setup and memory cost. By default `weight` is 4/3 for a
+symmetric matrix and 0 for one with convection: smoothing lowers the energy of the interpolation, which only a symmetric matrix has.
 """
 struct SmoothedAggregation{F,C} <: AbstractAMGCoarsening
     threshold::F
-    weight::F
+    weight::Union{Nothing,F}
     near_nullspace::C
 end
-SmoothedAggregation(; threshold=0.0, weight=4/3, near_nullspace=nothing) =
-    SmoothedAggregation(promote(float(threshold), float(weight))..., near_nullspace)
+function SmoothedAggregation(; threshold=0.0, weight=nothing, near_nullspace=nothing)
+    θ = float(threshold)
+    SmoothedAggregation(θ, isnothing(weight) ? nothing : oftype(θ, weight), near_nullspace)
+end
+smoothing_weight(c::SmoothedAggregation) = something(c.weight, oftype(c.threshold, 4/3))
 
 """
     RugeStuben(; threshold=0.25)
@@ -228,13 +232,15 @@ _post_sweeps(s::Sweeps, level) = min(s.post + s.grow * (level - 1), s.max)
 # NEW SECTION: AMG
 
 """
-    NativeAMG(; coarse=Direct(), scale_correction=nothing, fuse=0)
+    NativeAMG(; coarse=Direct(), scale_correction=nothing, near_null=nothing, fuse=0)
 
 Settings of XCALibre's own AMG (serial meshes) that have no PETSc counterpart:
 
 - `coarse`: coarsest-level solve, `Direct()`, `Smoothed(...)` or `Iterative(...)`
-- `scale_correction`: scale each coarse correction by the energy-optimal factor `(r·c)/(c·Ac)`; by default with every solver but
-  `Bicgstab()`, whose recursion needs a linear preconditioner
+- `scale_correction`: scale each coarse correction by the energy-optimal factor `(r·c)/(c·Ac)`; by default for a symmetric matrix
+  with every solver but `Bicgstab()`, whose recursion needs a linear preconditioner
+- `near_null`: sweeps of `Aw = 0` from `w = 1`; the coarse levels are those of `A⋅diag(w)`, so that the interpolation reproduces `w`, which varies
+  from cell to cell where convection compresses the flow. By default 5 for a matrix with convection and 0 for a symmetric one
 - `fuse`: with `Pairwise()`, the number of coarse levels below the finest that are not stored but
   applied through the finer matrix; saves memory at the cost of extra matrix products per V-cycle.
   Needs `Jacobi()` or `Chebyshev()`
@@ -242,16 +248,19 @@ Settings of XCALibre's own AMG (serial meshes) that have no PETSc counterpart:
 struct NativeAMG{CS}
     coarse::CS
     scale_correction::Union{Nothing,Bool}
+    near_null::Union{Nothing,Int}
     fuse::Int
 end
 scales_correction(n::NativeAMG) = something(n.scale_correction, true)
+const FOR_CONVECTION = (scale_correction=false, near_null=5) # what `nothing` is for a matrix that is not symmetric
 
-function NativeAMG(; coarse=Direct(), scale_correction=nothing, fuse=0)
+function NativeAMG(; coarse=Direct(), scale_correction=nothing, near_null=nothing, fuse=0)
     coarse isa AbstractAMGCoarseSolve ||
         throw(ArgumentError("NativeAMG coarse must be Direct(), Smoothed(...) or Iterative(...)"))
     coarse isa Smoothed && _check_smoothed_coarse(coarse)
     fuse >= 0 || throw(ArgumentError("NativeAMG fuse must be non-negative"))
-    return NativeAMG(coarse, scale_correction, Int(fuse))
+    something(near_null, 0) >= 0 || throw(ArgumentError("NativeAMG near_null must be non-negative"))
+    return NativeAMG(coarse, scale_correction, near_null, Int(fuse))
 end
 
 Smoothed(smoother=Chebyshev(degree=10); sweeps=1) =
@@ -310,10 +319,16 @@ end
 Adapt.adapt_structure(to, a::AMG) = _with_storage(AMG(adapt(to, a.coarsening); smoother=adapt(to, a.smoother),
     sweeps=a.sweeps, coarsest=a.coarsest, refresh=a.refresh, native=adapt(to, a.native)), _amg_storage(a))
 
-function _for_solver(a::A, ::Bicgstab) where A<:AMG
-    (; coarse, scale_correction, fuse) = a.native
-    isnothing(scale_correction) ? A(a.coarsening, a.smoother, a.sweeps, a.coarsest, a.refresh, NativeAMG(coarse, false, fuse)) : a
+# the energy that a scaled correction and a smoothed interpolation minimise exists for a symmetric matrix alone; the recursion of Bicgstab needs a linear cycle
+function _for_matrix(a::A, solver, symmetric) where A<:AMG
+    (; coarse, scale_correction, near_null, fuse) = a.native
+    linear = !symmetric || solver isa Bicgstab
+    native = NativeAMG(coarse, linear ? something(scale_correction, FOR_CONVECTION.scale_correction) : scale_correction,
+        symmetric ? near_null : something(near_null, FOR_CONVECTION.near_null), fuse)
+    A(symmetric ? a.coarsening : _unsmoothed(a.coarsening), a.smoother, a.sweeps, a.coarsest, a.refresh, native)
 end
+_unsmoothed(c) = c
+_unsmoothed(c::SmoothedAggregation) = SmoothedAggregation(c.threshold, something(c.weight, zero(c.threshold)), c.near_nullspace)
 
 # storage precision of the coarse levels (Float64 = that of the equation); MixedF32 sets Float32
 _amg_storage(::AMG{C,S,N,TS}) where {C,S,N,TS} = TS
@@ -437,6 +452,9 @@ mutable struct AMGWorkspace{H,V,T,RH} <: AbstractAMGWorkspace
     shadow::V
     t::V
     svec::V
+    # w and the values of A⋅diag(w), see `_shaped!`; empty while the interpolation is of constants
+    near_null::V
+    shaped::V
     iterations::Int
     converged::Bool
     last_relative_residual::T
@@ -538,6 +556,8 @@ function _workspace(amg::AMG, b, ::Type{TI}=Int; solver=Cg()) where {TI<:Integer
         bicg_vec(),   # shadow (BiCGStab)
         bicg_vec(),   # t      (BiCGStab)
         bicg_vec(),   # svec   (BiCGStab)
+        similar(x, 0),
+        similar(x, 0),
         0,
         false,
         zero(T),

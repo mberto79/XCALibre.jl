@@ -243,9 +243,9 @@ The solver of each field is one of the following
 
 Every linear solve stops when ‖D⁻¹(b − Ax)‖₂ ≤ `atol` + `rtol`·‖D⁻¹(b − Ax₀)‖₂, where D is the absolute diagonal of A and x₀ the field before the solve, whatever the solver, preconditioner, precision (`MixedF32`, `MixedF16`) or backend (`AMG`, PETSc on distributed meshes). D⁻¹(b − Ax) is the correction one Jacobi step would make, so `atol` is in the units of the field (e.g. Pa for pressure) and does not depend on how the equation is scaled; changing the preconditioner does not change what `atol` and `rtol` mean. With `Jacobi()` the solve is the usual Jacobi-preconditioned one. With other preconditioners `Bicgstab()`, `Cgs()` and `Gmres()` scale by D⁻¹ on the left and apply the preconditioner on the right, and `Cg()` checks D⁻¹r each iteration. PETSc solves on distributed meshes follow the same rule: `Jacobi()` monitors D⁻¹r directly; `Bicgstab()` and `Gmres()` solve the row-scaled system, with AMG preconditioners (`AMG(...)`, `BoomerAMG()`) still built from A (the scaled matrix is applied on the fly, so no second copy is stored); `Cg()` and `Cgs()` with other preconditioners form D⁻¹r only once PETSc's own norm predicts the target is near, which costs a few extra matrix products per solve.
 
-`Bicgstab()` and `Cgs()` break down when the residual becomes orthogonal to their shadow vector, which can happen when the initial residual is nonzero in a few cells only and the matrix couples them one way (upwind convection). Such a solve goes on with a fixed, dense shadow vector; if it breaks down again, it ends there and a warning is printed. Distributed solves continue from the last iterate instead, which restarts BiCGStab with the current residual as the shadow vector.
+`Bicgstab()` and `Cgs()` break down when the residual becomes orthogonal to their shadow vector, which can happen when the initial residual is nonzero in a few cells only and the matrix couples them one way (upwind convection). Such a solve goes on with a fixed, dense shadow vector; if it breaks down again, it ends there and a warning is printed. Solves by PETSc continue from the last iterate instead, which restarts BiCGStab with the current residual as the shadow vector.
 
-A linear solve that stops without meeting its `atol` or `rtol` prints a warning naming the method, the equation (its label on distributed meshes, e.g. `[p]`, or the vector component in serial runs), why it stopped, the number of iterations and the final residual norm, next to the tolerances, e.g.
+A linear solve that stops without meeting its `atol` or `rtol` prints a warning naming the method, the equation (its label where PETSc solves it, e.g. `[p]`, else the vector component), why it stopped, the number of iterations and the final residual norm, next to the tolerances, e.g.
 
 ```
 ┌ Warning: Cg solve [p] did not converge in 1000 iterations (KSP_DIVERGED_ITS): ‖D⁻¹(b - Ax)‖₂ = 3.1e-7, atol = 1.0e-7, rtol = 0.0 (shown at most 10 times per equation)
@@ -284,11 +284,11 @@ print_tree(PreconditionerType) # hide
 
 #### Where each preconditioner runs
 
-The same `SolverSetup` runs on every solve path. Where a preconditioner is not available, a named substitute runs instead and a warning is printed once; where nothing suitable exists, the run stops before solving with a message saying what to use. The serial columns apply to an ordinary mesh, the last one to a distributed mesh, where PETSc solves.
+The same `SolverSetup` runs on every solve path. Where a preconditioner is not available, a named substitute runs instead and a warning is printed once; where nothing suitable exists, the run stops before solving with a message saying what to use. The serial columns apply to an ordinary mesh, the last one to a distributed mesh, where PETSc solves except as stated.
 
-| `preconditioner` | serial | serial `MixedF32()` | serial `MixedF16()` | distributed (PETSc) |
+| `preconditioner` | serial | serial `MixedF32()` | serial `MixedF16()` | distributed |
 |---|---|---|---|---|
-| `Jacobi()` | runs | runs | runs | runs (`jacobi`) |
+| `Jacobi()` | runs | runs | runs | runs as in serial with `Cg()` and `Bicgstab()`, else by PETSc (`jacobi`) |
 | `NormDiagonal()` | runs | runs | error: Jacobi only | substitute: Jacobi |
 | `DILU()`, `ILU0GPU()` | runs | runs | error: Jacobi only | substitute: per-rank block ILU(0) |
 | `IC0GPU()` | runs | runs | error: Jacobi only | substitute: per-rank block ICC(0) |

@@ -71,8 +71,7 @@ end
     law = once(PerfectGas, value_type(U), material)
     (rho, rhoU, rhoE) .= conserved.(law, density.(law, p, T), U, p)
     properties!(self)
-    derived!(self)
-    fluxes!(self)
+    transport!(self)
 end
 
 @maths function iterate!((; rho, self)::Godunov)
@@ -87,7 +86,6 @@ end
         solve!(W_eqn; bounds=positive)
     end
     primitives!(self)
-    fluxes!(self)
 end
 # of each cell under a pseudo time
 cell_step(self) = hasproperty(self, :dt_control) ? cell_time_step(self.dt_control, self.region.clock) : nothing
@@ -96,12 +94,12 @@ cell_step(self) = hasproperty(self, :dt_control) ? cell_time_step(self.dt_contro
 @maths function primitives!((; rho, rhoU, rhoE, U, p, T, material, self)::Godunov)
     (U, p, T) .= primitive.(once(PerfectGas, value_type(U), material), rho, rhoU, rhoE, T)
     properties!(self)
-    derived!(self)
+    transport!(self)
 end
-# at the end of a pass: the stages of a step do not read them
-@maths function fluxes!((; U, rho, rhof, mdotf, normal, area)::Godunov)
+@maths function transport!((; U, rho, rhof, mdotf, normal, area, self)::Godunov)
     rhof .= mean(rho)
     mdotf .= rho*(U ⋅ normal)*area
+    derived!(self)
 end
 # the conductivity ρcₚ(ν/Pr + α_t), also of the eddy viscosity that the turbulence model leaves
 @maths derived!((; rho, nu, nut, gamma, R, Pr, Pr_t, kappaf)::Godunov) =

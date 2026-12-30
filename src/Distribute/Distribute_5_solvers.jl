@@ -47,10 +47,11 @@ Equations._with_solver(mesh::DistributedMesh, eqn, solver, preconditioner, unkno
 _options_for(o::AbstractString, label) = String(o)
 _options_for(o::NamedTuple, label) = strip(string(get(o, :all, ""), " ", isempty(label) ? "" : get(o, Symbol(label), "")))
 
-Solve.solve_system!(mesh, deqn::IteratedHere, setup, φ, component; kw...) = _then_exchange!(mesh, φ, solve_system!(mesh, deqn.eqn, setup, φ, component; kw...))
+Solve.solve_system!(mesh, deqn::IteratedHere, setup, φ, component; kw...) =
+    (read_ghosts!(mesh, φ); _then_exchange!(mesh, φ, solve_system!(mesh, deqn.eqn, setup, φ, component; kw...)))
 Solve.solve_from_zero!(mesh, deqn::IteratedHere, setup, φ, component; kw...) = _then_exchange!(mesh, φ, solve_from_zero!(mesh, deqn.eqn, setup, φ, component; kw...))
 Solve.solve_components!(solve!, mesh, deqn::IteratedHere, setup, U, N; fresh=true) =
-    _then_exchange!(mesh, U, solve_components!(solve!, mesh, deqn.eqn, setup, U, N; fresh))
+    (read_ghosts!(mesh, U); _then_exchange!(mesh, U, solve_components!(solve!, mesh, deqn.eqn, setup, U, N; fresh)))
 _then_exchange!(mesh, φ, result) = (exchange!(mesh, φ); result)
 
 Solve.solve_system!(mesh, deqn::DistributedEqn, setup, φ, component; kw...) =
@@ -62,6 +63,7 @@ Solve._solve_components!(::Nothing, ::typeof(solve_system!), mesh, deqn::Distrib
 
 # `solves` of the values `x` of φ, one by one: residuals before, on ghosts that are current, and after, one exchange and one all-reduce
 function _solve_reduced!(mesh, deqn, φ, x, b, solves)
+    read_ghosts!(mesh, φ)
     before = _local_residual(deqn, x, b)
     results = Tuple(collect(solves))
     exchange!(mesh, φ)

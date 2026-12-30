@@ -177,6 +177,17 @@ end
     @test !st.converged && st.iterations == 0 && all(==(3), Array(e.unknown.values))
 end
 
+TB.name === :mpi && @testset "a solve from a start whose ghosts are not current" begin
+    m = ls_mesh(TB)
+    e = ls_system(m, setup(Cg(), Jacobi(); rtol=0.0, atol=1e-12); kind=:plain)
+    φ = e.unknown
+    fill!(φ.values, 1e3)
+    XCALibre.Solve.owned(m, φ) .= 1
+    XCALibre.Fields.wrote!(φ; ghosts=false)
+    linsolve!(e)
+    @test gather_cells(TB, m, φ.values) ≈ \(HOST[:plain]...) rtol=1e-8
+end
+
 # the components of a vector: a breakdown, a restart or the end of one leaves the others as they are solved alone
 TB.name === :cpu && @testset "$(nameof(typeof(s))) of a vector: every component as solved alone" for s ∈ (Cg(), Bicgstab())
     kind = s isa Cg ? :plain : :lower
@@ -188,6 +199,9 @@ TB.name === :cpu && @testset "$(nameof(typeof(s))) of a vector: every component 
     x = [SVector(v) for v ∈ zip(x0...)]
     _, _, iterations, converged, _ = solve(x, [SVector(v, v, v) for v ∈ b], SVector{3,Float64})
     @test all(converged) && iterations[3] ≤ 1 && all(k -> abs(iterations[k] - alone[k][3]) ≤ 1 && getindex.(x, k) ≈ alone[k][6], 1:3)
+    x = [SVector(v) for v ∈ zip(x0...)]
+    solve(x, [SVector(v, NaN, v) for v ∈ b], SVector{3,Float64})
+    @test getindex.(x, 1) ≈ alone[1][6] && getindex.(x, 2) == x0[2]
 end
 
 if !is_distributed(TB)

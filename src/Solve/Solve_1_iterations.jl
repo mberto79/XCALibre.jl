@@ -129,7 +129,7 @@ function advance_rows!(::Cg, w, A, x, P, r², target, active, itmax)
         α = _step.(ρ, pq, active)
         r², rz = sum_rows(zero(SVector{2,typeof(ρ)}), w) do i
             @inbounds begin
-                x[i] = x[i] .+ α.*p[i]
+                x[i] = ifelse.(active, x[i] .+ α.*p[i], x[i])
                 s, d⁻¹ = r[i] .- α.*q[i], dinv[i]
                 r[i] = s
                 SVector(abs2.(d⁻¹.*s), s.*s.*d⁻¹)
@@ -177,7 +177,7 @@ function advance_rows!(solver::Bicgstab, w, A, x, P, r², target, active, itmax)
         β = _step.(ρ⁺, ρ, active).*_step.(α, ω, active)
         r² = sum_rows(zero(ρ), w) do i
             @inbounds begin
-                x[i] = x[i] .+ α.*y[i] .+ ω.*z[i]
+                x[i] = ifelse.(active, x[i] .+ α.*y[i] .+ ω.*z[i], x[i])
                 rᵢ = r[i] .- ω.*t[i]
                 p[i] = rᵢ .+ β.*(p[i] .- ω.*v[i])
                 r[i] = rᵢ

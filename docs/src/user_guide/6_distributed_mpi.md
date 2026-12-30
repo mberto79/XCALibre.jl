@@ -425,7 +425,7 @@ PETSc's solvers and preconditioners, such as `BoomerAMG()`, in an ordinary seria
 to the solvers used on a serial mesh. Your script does not need `using MPI`, since
 XCALibre depends on it already.
 
-On a GPU backend, the fields stay on the device and the linear solves need a GPU-enabled PETSc.
+On a GPU backend, the fields stay on the device and the solves by PETSc need a GPU-enabled build of it.
 
 ## Configuring the linear solvers
 
@@ -445,7 +445,7 @@ their serial meaning:
   that it is a substitute. The full table is in the
   preconditioners section of the numerical setup page.
 - `atol`, `rtol`, `itmax`: the stopping tolerances and iteration limit of each linear solve, as in
-  serial. A solve that stops without meeting them warns, as in serial, with the equation label,
+  serial. A solve that stops without meeting them warns, as in serial; for one by PETSc with the equation label,
   the `KSPConvergedReason`, the iteration count and PETSc's residual norm (see the linear solvers
   section of the numerical setup page).
 

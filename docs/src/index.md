@@ -73,6 +73,7 @@ The list of turbulence models available is expected to expand. The following tur
 * LinearUpwind (divergence) - second order upwind scheme (deferred correction); `Limited(s)` bounds the face value of any convection scheme
 * TVD(limiter) (divergence) - bounded second order scheme with the `VanLeer()`, `MinMod()` or `Superbee()` limiter
 * Midpoint - skew-corrected scheme for gradient calculations
+* SkewCorrected - linear interpolation taken to the centre of a skewed face, for the flux of the velocity on tetrahedra (`Schemes(interpolation=...)`)
 * LeastSquares - inverse-distance weighted least-squares gradient scheme, exact for linear fields on skewed meshes
 * Euler - first order semi-implicit time scheme
 * CrankNicolson, GeneralizedAlpha(ρ∞) - second order midpoint time schemes; BDF2 - second order backward differentiation; TRBDF2, ESDIRK3, ESDIRK4 - multi-stage implicit schemes of second, third and fourth order with an error estimate for adaptive steps (PISO, CPISO, Coupled, transient HeatConduction, implicit Godunov)

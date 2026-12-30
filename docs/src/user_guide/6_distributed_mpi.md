@@ -314,7 +314,7 @@ BCs = (
         p = [
             Extrapolated(:inlet),
             Dirichlet(:outlet, 0.0),
-            Extrapolated(:wall),
+            Wall(:wall),
             Symmetry(:top)
         ]
     )

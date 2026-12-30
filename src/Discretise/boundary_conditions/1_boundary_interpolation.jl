@@ -1,10 +1,10 @@
 export correct_boundaries!, cell_values!
 
 # face values of every patch and pair
-function correct_boundaries!(mesh, phif, phi, BCs, time; foot=nothing)
+function correct_boundaries!(mesh, phif, phi, BCs, time; carried=false)
     read_ghosts!(mesh, phi)
-    launch!(_correct_boundaries!, length(mesh.boundary_cellsID), shared(BCs), phif, phi, NeighbourCells(mesh, foot), time)
-    patch_face_values!(mesh, phif, phi, dependent(BCs), time; foot)
+    launch!(_correct_boundaries!, length(mesh.boundary_cellsID), shared(BCs), phif, phi, NeighbourCells(mesh; carried), time)
+    patch_face_values!(mesh, phif, phi, dependent(BCs), time; carried)
 end
 
 """
@@ -34,13 +34,13 @@ end
 end
 
 # face values of the patches of `BCs` alone, each in a launch of its own
-patch_face_values!(mesh, phif, phi, ::Tuple{}, time; foot=nothing) = nothing
-function patch_face_values!(mesh, phif, phi, BCs::Tuple, time; foot=nothing)
+patch_face_values!(mesh, phif, phi, ::Tuple{}, time; carried=false) = nothing
+function patch_face_values!(mesh, phif, phi, BCs::Tuple, time; carried=false)
     BC = first(BCs)
     r = patch_faces(BC)
     read_ghosts!(mesh, phi)
-    isempty(r) || launch!(_patch_face_values!, length(r), BC, phif, phi, NeighbourCells(mesh, foot), time, first(r))
-    patch_face_values!(mesh, phif, phi, Base.tail(BCs), time; foot)
+    isempty(r) || launch!(_patch_face_values!, length(r), BC, phif, phi, NeighbourCells(mesh; carried), time, first(r))
+    patch_face_values!(mesh, phif, phi, Base.tail(BCs), time; carried)
 end
 
 @kernel function _patch_face_values!(BC, phif, phi, around, time, start)
@@ -50,9 +50,9 @@ end
 
 # NEW SECTION: the value of a cell beside the centre of its boundary face
 
-# the cells around each cell, those across a connection too, and the faces between them, for a fit in the cell of a boundary face, or `foot`, the gradient
-# that a scheme takes there (`step_to_foot`)
-struct NeighbourCells{F,C,R,I,S,P,G}
+# the cells around each cell, those across a connection too, and the faces between them, for a fit in the cell of a boundary face; `carried`: none, the values are
+# those the flow carries
+struct NeighbourCells{F,C,R,I,S,P}
     faces::F
     cells::C
     sides::R
@@ -61,11 +61,11 @@ struct NeighbourCells{F,C,R,I,S,P,G}
     signs::S
     boundary_cells::I
     connections::P
-    foot::G
+    carried::Bool
 end
 Adapt.@adapt_structure NeighbourCells
-NeighbourCells(mesh, foot=nothing) = NeighbourCells(mesh.faces, mesh.cells, mesh.cell_sides, mesh.cell_neighbours, mesh.cell_faces, mesh.cell_nsign,
-    mesh.boundary_cellsID, mesh.connections, foot)
+NeighbourCells(mesh; carried=false) = NeighbourCells(mesh.faces, mesh.cells, mesh.cell_sides, mesh.cell_neighbours, mesh.cell_faces, mesh.cell_nsign,
+    mesh.boundary_cellsID, mesh.connections, carried)
 
 # ∇φ⋅c, c the offset of the boundary face: ∇φ of the plane that fits the steps `to(face)` to the cells around and the one `J` that the condition
 # gives over δn + (1-α)c, so exact for a linear field and made of the present values alone. No larger than the largest step to a cell around

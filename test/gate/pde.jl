@@ -16,12 +16,12 @@ centres(mesh) = mesh.cells.centre
 
 # NEW SECTION: the faces of the boundary
 
-# a uniform flow carries φ, which diffuses
+# a uniform flow carries φ, which diffuses; it crosses the patches that give the value: what it carries out elsewhere is the value of the cell
 struct Carried <: AbstractModel end
 fields(::Carried) = (phi=FieldSpec(ScalarField), U=FieldSpec(VectorField; solved=false), phif=work_field(FaceScalarField))
 @maths function update!((; phi, U, phif)::Carried)
     phif .= flux(U)
-    solve!(Divergence(phif, phi) - Laplacian(0.5, phi) == 1.0*2.0 - 0.5*0.7)
+    solve!(Divergence(phif, phi) - Laplacian(0.5, phi) == 1.0*2.0)
 end
 
 # φ + 0.3 ∂φ/∂n is given
@@ -37,9 +37,9 @@ end
     φ(x) = 1 + 2x[1] - 0.7x[2]
     ∇φ = SVector(2.0, -0.7, 0.0)
     slope(n) = only(∇φ ⋅ mesh.faces.normal[first(p.IDs_range)] for p ∈ mesh.boundaries if p.name === n)
-    condition(n, g=slope(n)) = n === :left ? DirichletFunction(n, (x, t, i) -> φ(x)) : n === :bottom ? Both(n, (x, t, i) -> φ(x) + 0.3g) : NeumannFunction(n, (x, t, i) -> g)
-    sim = run_model(Carried(), mesh; time=Steady(iterations=300, stop_when=Converged(1e-13)), initial=(U=[1.0, 0.5, 0.0], phi=1.0),
-        boundaries=(phi=patch_bcs(mesh, condition), U=patch_bcs(mesh, n -> Dirichlet(n, [1.0, 0.5, 0.0]))),
+    condition(n, g=slope(n)) = n ∈ (:left, :right) ? DirichletFunction(n, (x, t, i) -> φ(x)) : n === :bottom ? Both(n, (x, t, i) -> φ(x) + 0.3g) : NeumannFunction(n, (x, t, i) -> g)
+    sim = run_model(Carried(), mesh; time=Steady(iterations=300, stop_when=Converged(1e-13)), initial=(U=[1.0, 0.0, 0.0], phi=1.0),
+        boundaries=(phi=patch_bcs(mesh, condition), U=patch_bcs(mesh, n -> Dirichlet(n, [1.0, 0.0, 0.0]))),
         solvers=(phi=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), rtol=1e-10, atol=1e-13),),
         schemes=(phi=Schemes(divergence=LinearUpwind(), laplacian=Corrected(), gradient=LeastSquares()),))
     @test values_of(sim, :phi) ≈ φ.(centres(mesh)) rtol=1e-8

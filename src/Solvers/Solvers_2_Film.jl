@@ -32,7 +32,7 @@ default_schemes(::FilmPISO) = (h=Schemes(divergence=LUST()), p_gas=Schemes(gradi
 end
 
 @maths function start!((; U, h, w, phif, film_flux, wall_velocity, wall_motion, centre, self)::FilmPISO)
-    any(bc -> bc isa Neumann, conditions(self.region, h)) && throw(ArgumentError("a Neumann condition of the thickness of a film is not implemented: " *
+    any(bc -> bc isa Union{Neumann,NeumannFunction}, conditions(self.region, h)) && throw(ArgumentError("a Neumann condition of the thickness of a film is not implemented: " *
         "use Dirichlet, Extrapolated, Zerogradient, Wall or Symmetry"))
     wall_velocity .= once(wall_moving_with, wall_motion, value_type(U)).(centre)
     w .= wetted(self)
@@ -93,7 +93,7 @@ end
 # no film leaves a dry cell: a flux takes the wetting of the cell it comes from
 @maths wet_flux((; phif, self)::FilmPISO) = phif*upwind(wetted(self), phif)
 # a film enters only where its thickness is given, and passes no wall or symmetry plane
-@maths passable((; h)::FilmPISO, ϕ) = clamp(ϕ, by_condition(bc -> bc isa AbstractDirichlet ? -Inf : 0, h; inside=-Inf), by_condition(bc -> bc isa Union{Wall,Symmetry} ? 0 : Inf, h; inside=Inf))
+@maths passable((; h)::FilmPISO, ϕ) = clamp(ϕ, by_condition(bc -> gives_value(bc) ? -Inf : 0, h; inside=-Inf), by_condition(bc -> impermeable(bc) ? 0 : Inf, h; inside=Inf))
 
 # the normals out of the film, those of a mesh in the x-y plane against gravity, on either side of it
 @maths film_normal((; gravity, self)::FilmPISO) = surface_normal(self.region, gravity)

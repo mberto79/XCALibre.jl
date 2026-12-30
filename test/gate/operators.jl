@@ -524,15 +524,18 @@ if TB.name === :cpu
         @test outward_sums(mesh, G) - D .* φ.values ≈ A*φ.values - b
     end
 
-    @testset "nothing enters through an outlet of oblique cells: $scheme" for scheme ∈ (Upwind(), LinearUpwind(), TVD(VanLeer()))
-        mesh = test_mesh_2d(6, 5; skew=0.4)
-        φ, F = ScalarField(mesh), FaceScalarField(mesh)
-        initialise!(mesh, φ, φwave)
-        F.values .= rand(length(F)) .- 0.5
-        e = Equation(Divergence(F, φ) == 0; name=:φ, mesh, bcs=bind_patches((φ=[Outlet(n) for n ∈ (:left, :right, :bottom, :top)],), mesh).φ,
-            schemes=Schemes(divergence=scheme), solver=SolverSetup(solver=Bicgstab()), relaxation=nothing)
-        G = own_fluxes!(FaceScalarField(mesh), e)
-        @test all(f -> iszero(G[f]) == (F[f] < 0), eachindex(mesh.boundary_cellsID))
+    @testset "oblique cells: $(nameof(typeof(bc))) gives the face the value $(kept ? "of the cell, as does all that the flow carries" : "at the foot of the normal")" for (bc, kept) ∈
+            ((Zerogradient(:right), true), (Outlet(:right), true), (Neumann(:right, 0.0), false), (Wall(:right), false), (Slip(:right), false), (Symmetry(:right), false))
+        mesh, a = test_mesh_2d(6, 5; skew=0.4), SVector(0.4, 1.0, 0.0) # along the right patch: no normal gradient there
+        T, Tf = ScalarField(mesh), FaceScalarField(mesh)
+        T.values .= [a ⋅ c.centre for c ∈ mesh.cells]
+        bcs = bind_patches((T=[bc; Zerogradient.([:left, :bottom, :top])],), mesh).T
+        step(f) = (c = mesh.boundary_cellsID[f]; (Tf[f] - T[c], a ⋅ Discretise.BoundaryFace(mesh.faces, f, c, 1).offset))
+        faces = patch_faces(only(b for b ∈ bcs if typeof(b).name === typeof(bc).name && patch_index(b) == 2))
+        Discretise.correct_boundaries!(mesh, Tf, T, bcs, 0.0)
+        @test all(f -> (s = step(f); abs(s[2]) > 1e-3 && isapprox(s[1], !kept*s[2]; atol=1e-13)), faces)
+        Discretise.correct_boundaries!(mesh, Tf, T, bcs, 0.0; carried=true)
+        @test all(f -> iszero(step(f)[1]), faces)
     end
 
     @testset "surface sums: Σ_f s S_f = 0 and the face count per closed cell; neighbour extrema with op and init" begin

@@ -108,15 +108,16 @@ apply(self, ::typeof(at_faces), x) = at_faces(self.region, _done(x))
 function upwind end
 apply(self, ::typeof(upwind), φ, ϕ) = (r = self.region; _scheme_at_faces(r, _done(φ), Upwind(), at_faces(r, _done(ϕ))))
 """
-    mean(φ; scheme=Linear(), boundary=nothing, conditions=nothing)
+    mean(φ; scheme, boundary=nothing, conditions=nothing)
 
-`φ` at the faces by a mean of its two cells: `Linear()`, `Harmonic()`, `Weighted(w)`, `Smallest()`, `Midpoint()` (on a boundary face that of the cell and the boundary value). `boundary`: a value for every boundary face in place of the
+`φ` at the faces by a mean of its two cells: `Linear()`, `SkewCorrected()`, `Harmonic()`, `Weighted(w)`, `Smallest()`, `Midpoint()` (on a boundary face that of the cell and the boundary value); by default the `interpolation` that the case gives for `φ`. `boundary`: a value for every boundary face in place of the
 conditions of `φ`; `conditions=U`: with those of `U`.
 """
 function mean end
-function apply(self, ::typeof(mean), φ; scheme=Linear(), boundary=nothing, conditions=nothing)
+function apply(self, ::typeof(mean), φ; scheme=nothing, boundary=nothing, conditions=nothing)
     φ === false && return false
     φ = _done(φ)
+    scheme = @something(scheme, φ isa Formula ? Linear() : schemes_of(self.region, φ).interpolation)
     _scheme_at_faces(self.region, φ, scheme, nothing, !isnothing(boundary) ? _outer_values(φ, boundary) : isnothing(conditions) ? nothing : Maths.conditions(self.region, conditions))
 end
 _outer_values(φ, x) = in_precision(value_type(φ), uniform(x))
@@ -126,9 +127,9 @@ function _scheme_at_faces(r, φ, scheme, ϕ, given=nothing)
     _cached(r, :at_faces, φ, scheme, ϕ, given) do
         φ isa Formula || isnothing(given) && return _at_faces(r, φ, scheme, ϕ)
         m, b = mesh(r), isnothing(given) ? at_faces(r, φ) : given
-        φb = _patch_store(like(r, φ), m, length(m.boundary_cellsID))
-        made_by!(() -> _fill_patches!(m, φb, φ, b, r.clock.time, scheme, ϕ), r, φb, φ, b, ϕ, scheme)
-        AtFaces(scheme, φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
+        φb, ∇φ = _patch_store(like(r, φ), m, length(m.boundary_cellsID)), _gradient_for(scheme, r, φ)
+        made_by!(() -> _fill_patches!(m, φb, φ, b, r.clock.time, scheme, ϕ, ∇φ), r, φb, φ, b, ϕ, scheme, ∇φ)
+        AtFaces(scheme, φ, ∇φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
     end
 end
 
@@ -166,7 +167,7 @@ function apply(self, ::typeof(flux), x)
     (; area, normal) = mesh(r).faces
     v = at_faces(r, x)
     value_like(v) isa Number && return Formula(*, v, area)
-    frame = _name(r, x) === :U ? Simulate.frame_flux(r) : nothing
+    frame = Simulate.frame_flux(r, _name(r, x))
     isnothing(frame) ? Formula(_through, v, area, normal) : Formula(_through, v, area, normal, frame)
 end
 @inline _through(u, A, n) = u⋅(A*n)
@@ -279,7 +280,7 @@ Adapt.@adapt_structure DrivingJump
 @inline Calculate.boundary_jump(J::DrivingJump, f, P) = J.at_boundary[f]
 function Calculate.evaluated((; jump, force, gDiff, around, at_boundary, work)::DrivingJump)
     work .= force
-    J = DrivingJump(jump, work, gDiff, around, at_boundary, work)
+    J = DrivingJump(jump, work, gDiff, around, at_boundary, nothing)
     foreach_face(f -> at_boundary[f] = _fitted_jump(J, f, around.boundary_cells[f]), at_boundary)
     J
 end
@@ -287,10 +288,10 @@ end
     (; jump, force, gDiff, around) = J
     face = Discretise.BoundaryFace(around.faces, f, P, nothing)
     φP, F = jump.field[P], force[f]*face.area/gDiff[f]
-    Δ, α = something(Calculate.at_law((bc, r, here) -> (Discretise.face_value(bc, r, φP, here) - φP - F, something(Discretise.share(bc, r, here), zero(φP))), jump.laws, face),
+    Δ, α = something(Calculate.at_law((bc, r, here) -> (Discretise.face_value(bc, r, φP, here) - φP - F, Discretise.share(bc, r, here)), jump.laws, face),
         (boundary_jump(jump, f, P) - F, zero(φP)))
     # not in the function of the condition: the force that the fit reads asks for the conditions too
-    Δ + α*Discretise.step_to_foot(α, around.foot, there -> Calculate.jump(J, there), Δ, face, around)
+    Δ + α*Discretise.step_to_foot(α, there -> Calculate.jump(J, there), Δ, face, around)
 end
 @inline Calculate.jump_flux(face::Discretise.BoundaryFace, J::DrivingJump, gDiff) = Calculate.jump_flux(face, J.jump, gDiff) - J.force[face.index]*face.area
 @inline Calculate.corrected_flux(face, J::DrivingJump, ∇, gDiff) = Calculate.corrected_flux(face, J.jump, ∇, gDiff) - J.force[face.index]*face.area

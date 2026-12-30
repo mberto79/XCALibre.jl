@@ -11,7 +11,7 @@ using XCALibre.TimeIntegration: TimeHistory
 import XCALibre.TimeIntegration: old, keep_rate!
 using XCALibre.Discretise
 using XCALibre.Solve: Schemes
-import XCALibre.Discretise: patch_faces, received!, patch_values!, boundary_law, fields, iswall, impermeable
+import XCALibre.Discretise: patch_faces, received!, patch_values!, boundary_law, fields, iswall, impermeable, gives_value
 using XCALibre.Discretise: at_foot, reconstruct, AbstractSide
 using XCALibre.Discretise: bind_data, OtherSide, OnPatch, Here, respond, BoundaryFace, patch_data, add_patch_sum!
 using XCALibre.Discretise: PatchView, BoundPatch, patch_cells

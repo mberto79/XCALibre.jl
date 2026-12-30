@@ -22,3 +22,4 @@ Symmetry(patch::Symbol) = Symmetry(patch, 0)
 
 @maths boundary_law(::Symmetry) = Tangential()
 carries_shear(::Symmetry) = false
+impermeable(::Symmetry) = true

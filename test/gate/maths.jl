@@ -14,12 +14,12 @@ const SIDES = (:left, :right, :bottom, :top)
 p_of(x) = 1 + 2x[1] - x[2]
 u_of(x) = SVector(x[1] + 2x[2], 3x[1] - x[2], 0.0)
 # p and U linear, with their values on every patch
-function linear_region(tb; mesh=MESH, laplacian=Corrected(), p_wall=n -> DirichletFunction(n, (x, t, i) -> p_of(x)))
+function linear_region(tb; mesh=MESH, laplacian=Corrected(), interpolation=Linear(), p_wall=n -> DirichletFunction(n, (x, t, i) -> p_of(x)))
     m = backend_mesh(tb, mesh)
     p, U, a, phif = ScalarField(m), VectorField(m), ScalarField(m), FaceScalarField(m)
     initialise!(m, p, (x, y, z) -> p_of((x, y)))
     initialise!(m, U, (x, y, z) -> u_of((x, y)))
-    s = Schemes(; gradient=LeastSquares(), laplacian, divergence=LinearUpwind())
+    s = Schemes(; gradient=LeastSquares(), laplacian, divergence=LinearUpwind(), interpolation)
     bcs = bind_patches((p=[p_wall(n) for n ∈ SIDES], U=[DirichletFunction(n, (x, t, i) -> u_of(x)) for n ∈ SIDES],
         a=[Zerogradient(n) for n ∈ SIDES]), m)
     Region(:main, m, Clock(Float64; dt=0.1), (; p, U, a, phif), (; schemes=(p=s, U=s, a=s), boundaries=bcs))
@@ -49,6 +49,13 @@ end
     inside = setdiff(eachindex(MESH.cells), MESH.boundary_cellsID) # the correction of a normal gradient stops at the boundary
     @test all(x -> x[2:4] ≈ [4, -2, 0], s[inside])
     @test all(x -> isapprox(x[5:7], [2, -1, 0]; atol=1e-10), s) # ∇⋅(p n)
+end
+
+@maths stored_divergence!((; U)::Probed, a) = a .= 1 + div(flux(U))
+@testset "SkewCorrected() takes the velocity to the centre of a face: ∇⋅U of a linear U is zero on a distorted mesh, which Linear() misses" begin
+    of(interpolation) = tb -> (r = linear_region(tb; interpolation); a = ScalarField(r.domain); read(bound_on(r), m -> stored_divergence!(m, a)); values_of(tb, r, a))
+    @test all(≈(1; atol=1e-11), on_backend(of(SkewCorrected()); rtol=1e-11))
+    TB.name === :cpu && @test !all(≈(1; atol=1e-3), of(Linear())(TB))
 end
 
 # a flux carries h + K as one: with K = 5 - h both sides of ∇⋅(ϕ(h + K)) = ∇⋅(5ϕ) agree on every face, limited gradients and a periodic seam included

@@ -132,7 +132,7 @@ end
 # NEW SECTION: test_scheme contract
 # each wrapper once on a corrected and once on a nested scheme; Bounded(QUICK) of the template is a third
 CPU_RUN && @testset "built-in schemes pass test_scheme" begin
-    for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), Limited(LinearUpwind()),
+    for s ∈ (Upwind(), Linear(), SkewCorrected(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), Limited(LinearUpwind()),
              Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())),
              TVD(VanLeer()), TVD(MinMod()), TVD(Superbee()))
         test_scheme(s)

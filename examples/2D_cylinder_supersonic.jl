@@ -46,7 +46,7 @@ BCs = (
         p = [
             Dirichlet(:inlet, p_inf),
             Zerogradient(:outlet),
-            Zerogradient(:cylinder),
+            Wall(:cylinder),
             Zerogradient(:top),
             Zerogradient(:bottom)
         ],
@@ -54,7 +54,7 @@ BCs = (
             Dirichlet(:inlet, T_inf),
             Zerogradient(:outlet),
             # Dirichlet(:cylinder, 400.0),   # isothermal wall at 400 K
-            Zerogradient(:cylinder),          # adiabatic wall
+            Wall(:cylinder),          # adiabatic wall
             Zerogradient(:top),
             Zerogradient(:bottom)
         ],
@@ -62,7 +62,7 @@ BCs = (
             Extrapolated(:inlet),
             Extrapolated(:outlet),
             # Dirichlet(:cylinder, 0.0),
-            Zerogradient(:cylinder),
+            Wall(:cylinder),
             # NutMixingLengthWallFunction(:cylinder),
             Symmetry(:top),
             Symmetry(:bottom)

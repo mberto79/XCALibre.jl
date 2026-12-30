@@ -7,7 +7,7 @@ export grad!, refresh!
 
 The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
 computes and limits it, `refresh!(∇φ)` where its field may have changed since. A raw gradient has
-`limiter=NoLimiter()`; a limited gradient bound over the raw gradient `raw` of the same field limits that one and leaves it as it is. `buffer` is the
+`limiter=NoLimiter()`; a limited gradient bound over the raw gradient `raw` of the same field stores the values of that one too, in the same loop. `buffer` is the
 face field the boundary values are written to (if not given, the region's face work array, whose values
 last only until `grad!` returns); with `bcs=Prefilled()` the caller fills it and `grad!` uses it as it is.
 With `region=` (inside a simulation) the gradient takes the region's mesh and clock, whose time the

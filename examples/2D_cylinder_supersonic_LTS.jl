@@ -22,9 +22,9 @@ function run_case(time, pseudo_time)
     BCs = (
         U = [Dirichlet(:inlet, velocity), Zerogradient(:outlet),
              Slip(:cylinder), Slip(:top), Slip(:bottom)],
-        p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
+        p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Wall(:cylinder),
              Zerogradient(:top), Zerogradient(:bottom)],
-        T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
+        T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Wall(:cylinder),
              Zerogradient(:top), Zerogradient(:bottom)])
     schemes = (
         U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))

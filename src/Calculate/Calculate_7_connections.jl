@@ -21,17 +21,6 @@ function zero_boundary_faces!(phif, mesh)
     end
 end
 
-# zero in the cells of the faces of each patch of BCs for which pred(patch) holds
-function zero_patch_cells!(pred, φ::ScalarField, mesh, BCs)
-    for BC ∈ BCs
-        pred(BC) && launch!(_zero_patch_cells!, length(patch_faces(BC)), φ, mesh.boundary_cellsID, patch_faces(BC))
-    end
-end
-@kernel inbounds=true function _zero_patch_cells!(φ, boundary_cellsID, IDs_range)
-    i = @index(Global)
-    φ[boundary_cellsID[IDs_range[i]]] = 0
-end
-
 # NEW SECTION: face terms that difference the two cells of a face
 
 # buf = term(face, args...) per face: an `OrientedFace` from its owner, or the `ConnectionFace` of a pair, whose partner face

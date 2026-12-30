@@ -89,7 +89,7 @@ All schemes above first order share these properties:
 
 `Upwind`, `Bounded(Upwind())`, `LinearUpwind`, `Limited(LinearUpwind())`, `TVD` and `LUSTDC` keep the matrix diagonally dominant. `Linear` and `LUST` put central-difference coefficients in the matrix, which loses diagonal dominance where convection dominates and allows oscillations across discontinuities. `Limited(s)` keeps the matrix of `s`.
 
-`LinearUpwind` reconstructs the face value of the upwind cell `U` as ``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``; the reconstruction is exact for linear fields on any mesh, and the gradient limiter set for the field (`Schemes(limiter=...)`) is applied to the gradient used. A gradient limiter reduces over- and undershoots but does not remove them from a steady solution; `Limited(LinearUpwind())` also bounds the face value between the upwind and downwind cell values and falls back to upwind at local extrema. On a boundary face whose condition leaves the value open, such as an outlet, both take the value of the cell with the same gradient where the centre of the face lies beside the normal through the centre of the cell.
+`LinearUpwind` reconstructs the face value of the upwind cell `U` as ``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``; the reconstruction is exact for linear fields on any mesh, and the gradient limiter set for the field (`Schemes(limiter=...)`) is applied to the gradient used. A gradient limiter reduces over- and undershoots but does not remove them from a steady solution; `Limited(LinearUpwind())` also bounds the face value between the upwind and downwind cell values and falls back to upwind at local extrema.
 
 An equation binds the gradient its convection scheme needs, limited with `Schemes(limiter=...)` of the field. The non-orthogonal correction of the diffusion terms and the viscous stress read the gradient without the limiter. For the energy equation of a compressible flow the kinetic energy K = |U|²/2 of the explicit flux ∇·(ṁK) takes the face value of the scheme of `T`, and h and K are limited as one total enthalpy H = h + K: its limiter acts on ∇(h + K) and ∇K, h takes their difference, and K is the face value of H less that of h, so that a uniform h + K stays a discrete solution with any scheme.
 
@@ -108,7 +108,9 @@ A boundary condition relates the value at the centre of a face to the normal gra
 \phi_{P'} = \phi_P + (\nabla\phi)_P \cdot \mathbf{c}, \qquad \mathbf{c} = \mathbf{d} - (\mathbf{d} \cdot \mathbf{n})\mathbf{n}, \qquad \mathbf{d} = \mathbf{x}_f - \mathbf{x}_P
 ```
 
-and the condition is applied between ``\phi_{P'}`` and the face, in the equations, the gradients and the fluxes alike. A linear field is then exact on cells of any shape, and the diffusion of a scalar is second order up to the boundary. The correction is explicit; `Orthogonal()` leaves it out of the Laplacian. On a strongly sheared cell, whose normal does not meet the face, it fades out, because it would not converge. The value it gives at a face stays within half the distance to the bounds of the field, so that ``k`` remains positive and a volume fraction between 0 and 1.
+and the condition is applied between ``\phi_{P'}`` and the face, in the diffusion terms and the gradients. With `LeastSquares()` gradients a linear field is then exact on cells of any shape, and the diffusion of a scalar is second order up to the boundary. The correction is explicit; `Orthogonal()` leaves it out of the Laplacian. On a strongly sheared cell, whose normal does not meet the face, it fades out, because it would not converge. The value it gives at a face stays within half the distance to the bounds of the field, so that ``k`` remains positive and a volume fraction between 0 and 1.
+
+At an outlet or a far field the flow leaves with the values of the cell, and nothing is known of the gradient outside. `Zerogradient`, `Extrapolated`, `Outlet` and `InletOutlet` therefore give the face the value ``\phi_P`` itself, as convection does at every boundary. At a wall or a plane of symmetry use `Wall`, `Slip`, `Symmetry` or `Neumann(patch, 0)`, for the pressure and other scalars too: these state ``\partial\phi/\partial n = 0`` and take ``\phi_{P'}``. On orthogonal cells the two are the same.
 
 ---
 #### Gradient schemes
@@ -119,6 +121,17 @@ and the condition is applied between ``\phi_{P'}`` and the face, in the equation
 | Midpoint | Green-Gauss skew corrected scheme (2 iterations - hardcoded) |
 | LeastSquares | Least-squares gradient over the face neighbours, weighted by the inverse squared distance (boundary faces use the boundary value); exact for linear fields on any mesh |
 
+#### Interpolation to the faces
+
+The flux of the velocity, and any other value at a face for which no convection scheme is asked, is interpolated between the two cells of the face.
+
+| **Scheme** | **Description** |
+|:-------|:------------|
+| Linear | Linear along the line between the two cell centres (default) |
+| SkewCorrected | `Linear` with a step to the centre of the face by the gradient of the field, for meshes where that line passes beside it |
+
+On a mesh of tetrahedra or strongly distorted cells the error of `Linear` does not vanish as the mesh is refined. For laminar flow between parallel plates on tetrahedra it leaves the pressure drop 9 % too high at any resolution; `U = Schemes(interpolation=SkewCorrected(), gradient=Midpoint())` with `p = Schemes(gradient=Midpoint())` brings it within 0.3 %. The two schemes are the same on a mesh without skewness, where `SkewCorrected` only costs the time of one more gradient in each pressure correction.
+
 #### Gradient limiters
 
 | **Scheme** | **Description** |
@@ -128,7 +141,7 @@ and the condition is applied between ``\phi_{P'}`` and the face, in the equation
 | FaceBased | Limit gradient calculation based on face extrapolation |
 | MFaceBased | Limit gradient calculation based on face extrapolation in multiple dimensions |
 
-`Venkatakrishnan` changes the limiting factor continuously with the field instead of switching it at the bound; with `K = 0` it limits more than `CellBased` and also limits a linear field on distorted cells. Because ε² is compared with squared differences of the field, the effect of `K` depends on the units of the field and the cell size. Limiters are constructed without the mesh, e.g. `Schemes(divergence=LinearUpwind(), limiter=Venkatakrishnan(5.0))` or `Schemes(limiter=MFaceBased())`; any work arrays they need are made with the gradient.
+`Venkatakrishnan` changes the limiting factor continuously with the field instead of switching it at the bound; with `K = 0` it limits more than `CellBased` and also limits a linear field on distorted cells. Because ε² is compared with squared differences of the field, the effect of `K` depends on the units of the field and the cell size. Limiters are constructed without the mesh, e.g. `Schemes(divergence=LinearUpwind(), limiter=Venkatakrishnan(5.0))` or `Schemes(limiter=MFaceBased())`.
 
 ---
 #### Density-based (`Godunov`) algorithm

@@ -9,7 +9,7 @@ Conformance tests for a boundary condition, run as a `@testset` (returned). `bc`
 on the mesh (`U`, `Uf`, `k`, `omega`, `nut`, `nu`, `rho`), as a Region binds them.
 - contract: `check_bc`; bind, `specialise` and the names of its functions resolve;
 - law: `boundary_law` inferred and allocation-free, a response at every face; face values and normal gradients
-  finite, `share` the change of the face value with the value of the cell; cell hooks inferred;
+  finite, `share`, where it is not 0, the change of the face value with the value of the cell; cell hooks inferred;
 - lowerings: `Time`, `Divergence` (each of `schemes`), `Laplacian` and `Si` assemble finite rows;
 - constant solution kept: a uniform field the law gives its own value and a zero normal gradient at every face
   leaves the assembled rows without residual.
@@ -41,11 +41,10 @@ function _bc_fields(mesh, TF)
         nu=ConstantScalar(TF(1e-5)), rho=ConstantScalar(one(TF)))
 end
 
-# ∂φ_f/∂φ_P is the share, on a vector for a change along the face; a direction given takes the normal part of the cell explicitly
-_shares(b, ::Directed, φP, face) = true
+# ∂φ_f/∂φ_P is the share, on a vector for a change along the face, of a condition that has one
 function _shares(b, r, φP, face)
     α, change = share(b, r, face), _along_face(φP, face)
-    isnothing(α) || isapprox(face_value(b, r, φP + change, face) - face_value(b, r, φP, face), α*change; atol=100eps(eltype(φP))*norm(φP))
+    iszero(α) || isapprox(face_value(b, r, φP + change, face) - face_value(b, r, φP, face), α*change; atol=100eps(eltype(φP))*norm(φP))
 end
 _along_face(φP::Number, face) = oneunit(φP)
 _along_face(UP::SVector, face) = (n = face.normal; oftype(UP, SVector(-n[2], n[1], 0)))

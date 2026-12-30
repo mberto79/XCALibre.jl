@@ -1,9 +1,10 @@
 # NEW SECTION: a cell field read at the faces
 
 # the value of `field` at a face by a scheme of its two cells, evaluated where it is read; `boundary` holds those of the boundary faces
-struct AtFaces{S,F,B,Q,FS,CS} <: AbstractField
+struct AtFaces{S,F,G,B,Q,FS,CS} <: AbstractField
     scheme::S
     field::F
+    gradient::G # for a scheme that takes one
     boundary::B
     flux::Q
     faces::FS
@@ -14,12 +15,12 @@ Adapt.@adapt_structure AtFaces
 Base.length(r::AtFaces) = length(r.faces)
 Fields.value_type(r::AtFaces) = value_type(r.field)
 Calculate._on_faces(::AtFaces) = true
-Calculate.read_ghosts!(mesh, r::AtFaces) = read_ghosts!(mesh, (r.field, r.scheme, r.flux))
+Calculate.read_ghosts!(mesh, r::AtFaces) = read_ghosts!(mesh, (r.field, r.gradient, r.scheme, r.flux))
 Fields.ghosts_current(::AtFaces) = true
 Base.@propagate_inbounds function Base.getindex(r::AtFaces, f::Integer)
     f <= r.n_bfaces && return r.boundary[f]
     face = OrientedFace(r.faces, r.cells, f, Int8(1))
-    face_value(r.scheme, face, _at(r.flux, f), CellPair(r.field, nothing, face.P, face.N))
+    face_value(r.scheme, face, _at(r.flux, f), CellPair(r.field, r.gradient, face.P, face.N))
 end
 @inline _at(::Nothing, f) = nothing
 Base.@propagate_inbounds _at(ϕ, f) = ϕ[f]
@@ -55,7 +56,7 @@ at_faces(r, x) = x
 at_faces(r, ::OfMesh{:cells}) = throw(ArgumentError("the volume of the cells has no value at the faces"))
 at_faces(r, x::Centre) = Centre(x.faces, x.faces)
 at_faces(r, x::Grad) = at_faces(r, x.result)
-at_faces(r, φ::Union{ScalarField,VectorField,TensorField}) = _cached(() -> _at_faces(r, φ, Linear(), nothing; own=true), r, :at_faces, φ)
+at_faces(r, φ::Union{ScalarField,VectorField,TensorField}) = _cached(() -> _at_faces(r, φ, schemes_of(r, φ).interpolation, nothing; own=true), r, :at_faces, φ)
 function at_faces(r, p::Formula)
     fields = map(φ -> at_faces(r, φ), p.fields)
     all(map(===, fields, p.fields)) ? p : Formula(p.f, fields)
@@ -65,21 +66,25 @@ function _at_faces(r, φ, scheme, ϕ; own=false)
     of_owner = own ? _own_face_values(r, φ) : nothing
     isnothing(of_owner) || return of_owner
     m = mesh(r)
-    φb = something(scheme isa Linear ? Simulate.declared_face_values(r, φ) : nothing, _patch_values(φ, m))
-    bcs = conditions(r, φ)
-    made_by!(() -> _fill_patches!(m, φb, φ, bcs, r.clock.time, scheme, ϕ), r, φb, φ, bcs, ϕ, scheme)
-    AtFaces(scheme, φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
+    φb = something(isnothing(ϕ) && scheme === schemes_of(r, φ).interpolation ? Simulate.declared_face_values(r, φ) : nothing, _patch_values(φ, m))
+    bcs, ∇φ = conditions(r, φ), _gradient_for(scheme, r, φ)
+    made_by!(() -> _fill_patches!(m, φb, φ, bcs, r.clock.time, scheme, ϕ, ∇φ), r, φb, φ, bcs, ϕ, scheme, ∇φ)
+    AtFaces(scheme, φ, ∇φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
 end
+# the gradient a scheme between two cells takes
+_gradient_for(scheme, r, φ) = isempty(Discretise.requires(scheme)) ? nothing : gradient(r, φ; limited=false).result
+_gradient_for(scheme, r, φ::Formula) = isempty(Discretise.requires(scheme)) ? nothing :
+    throw(ArgumentError("$scheme takes the gradient of a field: store the formula first, `x = stored(...)`"))
 _patch_values(φ, m) = _patch_store(φ, m, length(m.boundary_cellsID))
 _patch_store(::ScalarField, m, n) = FaceScalarField(Fields._zeros(m, n))
 _patch_store(::VectorField, m, n) = FaceVectorField(Fields.as_one(ntuple(_ -> FaceScalarField(Fields._zeros(m, n)), 3))...)
 _patch_store(::TensorField, m, n) = throw(ArgumentError("a tensor has no values at the faces: read its product with a vector there"))
-function _fill_patches!(m, φb, φ, bcs, time, scheme, ϕ)
+function _fill_patches!(m, φb, φ, bcs, time, scheme, ϕ, ∇φ=nothing)
     cells = m.boundary_cellsID
-    Calculate.patch_values!(m, φb, φ, bcs, time; foot=Calculate.foot_of(scheme, ϕ, nothing))
+    Calculate.patch_values!(m, φb, φ, bcs, time; carried=!isnothing(ϕ))
     # between the cell and the face, as between two cells
     scheme isa Midpoint && foreach_face(f -> (@inbounds φb[f] = (φ[cells[f]] + φb[f])/2; nothing), cells)
-    scheme isa Linear || Calculate.connection_loop!(Calculate._scheme_pair!, m, φb, φ, scheme, ϕ, nothing)
+    scheme isa Linear || Calculate.connection_loop!(Calculate._scheme_pair!, m, φb, φ, scheme, ϕ, ∇φ)
 end
 
 """
@@ -95,7 +100,7 @@ function with_patch_values(set!::F, r, x, reads) where F
             foreach_face(f -> (@inbounds xb[f] = own[f]; nothing), m.boundary_cellsID)
             set!(xb, r.clock.time)
         end
-        AtFaces(Linear(), x, xb, nothing, m.faces, m.cells, length(m.boundary_cellsID))
+        AtFaces(Linear(), x, nothing, xb, nothing, m.faces, m.cells, length(m.boundary_cellsID))
     end
 end
 

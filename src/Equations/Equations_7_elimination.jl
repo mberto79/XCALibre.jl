@@ -44,13 +44,17 @@ struct Elimination{E<:Equation,V,VF,R,RF,RV,O,C}
     consistent::C
 end
 function Elimination(momentum::Equation; region=nothing, flux=find_term(Divergence, momentum).flux, rhof=nothing,
-        memory::FluxMemory=FullFluxMemory(), consistent=nothing)
+        memory::FluxMemory=FullFluxMemory(), consistent=nothing, interpolation=Linear())
     m, bcs = mesh(momentum), momentum.bcs
     H, r, rf = VectorField(m), ScalarField(m), FaceScalarField(m)
     initialise!(rf, 1.0)
-    Elimination(momentum, H, FaceView(H; region, mesh=m, bcs, buffer=face_work(region, H, m)), r, rf, FaceView(r; mesh=m, buffer=rf),
-        _old_flux(memory, momentum, flux, rhof, region), _consistent(consistent, r, region))
+    Elimination(momentum, H, _at_faces_by(interpolation, H, bcs; region, mesh=m, clock=region_clock(region, m), buffer=face_work(region, H, m), frame=frame_flux(region)), r, rf, FaceView(r; mesh=m, buffer=rf),
+        _old_flux(memory, momentum, flux, rhof, region, interpolation), _consistent(consistent, r, region))
 end
+# the faces of `x`, a part of the momentum in the unit of a velocity, by the interpolation of the velocity; its gradient, where that takes one, is of the cells
+# alone: at the boundary `x` has not the value of the velocity
+_at_faces_by(interpolation, x, bcs; region, mesh, kw...) = FaceView(x, interpolation; mesh, bcs, kw...,
+    grad=isempty(requires(interpolation)) ? nothing : Grad(x; region, mesh, scheme=LeastSquares(), bcs=CellsOnly()))
 
 # r = V/a_P in the cells and at the faces, of the equation as last assembled and solved
 function eliminate!(m::Elimination)
@@ -169,8 +173,8 @@ end
 
 _transient(::Nothing) = false
 _transient(t) = !(ddt_scheme(t.type) isa SteadyState)
-_old_flux(::NoFluxMemory, momentum, flux, rhof, region) = nothing
-function _old_flux(memory, momentum, flux, rhof, region)
+_old_flux(::NoFluxMemory, momentum, flux, rhof, region, interpolation) = nothing
+function _old_flux(memory, momentum, flux, rhof, region, interpolation)
     (; name, unknown) = momentum
     Ω = mesh(momentum)
     time_term = momentum.levels.term
@@ -191,7 +195,7 @@ function _old_flux(memory, momentum, flux, rhof, region)
     # wf and phi live inside one call (_old_flux_coefficients!, add_old_flux!); phiw is read by every corrector
     w = VectorField(Ω)
     OldFlux(s, memory, levels(unknown), rhos, levels(flux), coefficients, w,
-        FaceView(w; mesh=Ω, momentum.bcs, momentum.clock, buffer=face_work(region, unknown, Ω)), FaceScalarField(Ω), face_work(region, unknown.x, Ω),
+        _at_faces_by(interpolation, w, momentum.bcs; region, mesh=Ω, momentum.clock, buffer=face_work(region, unknown, Ω)), FaceScalarField(Ω), face_work(region, unknown.x, Ω),
         adapt(_get_backend(Ω), mask), (c.face, c.partner), frame_flux(region), _stage_sources(s, region, name, unknown, flux, rhof))
 end
 

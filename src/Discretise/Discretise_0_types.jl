@@ -2,7 +2,7 @@ export AbstractScheme, AbstractBoundary
 export InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint
 export patch_index, patch_faces
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
+export Linear, SkewCorrected, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
@@ -87,6 +87,16 @@ cell gradient is required (limited with `Schemes(limiter=...)`); an `Equation` b
 faces take the `LUST` coefficients; periodic patches also get the correction.
 """
 struct LUSTLU <: ConvectionScheme end
+
+@doc raw"""
+    SkewCorrected()
+
+Linear interpolation taken to the centre of the face. The line between the two cell centres of a skewed face passes it at the distance ``\mathbf{s}``,
+``\phi_f = w\phi_P + (1-w)\phi_N + \left[w(\nabla\phi)_P + (1-w)(\nabla\phi)_N\right]\cdot\mathbf{s}``. It equals `Linear()` where faces are not
+skewed and is exact for a linear field on any mesh, given such a gradient (`LeastSquares()`). For `Schemes(interpolation=SkewCorrected())`,
+`mean(φ; scheme=SkewCorrected())`, or convection.
+"""
+struct SkewCorrected <: ConvectionScheme end
 
 @doc raw"""
     LinearUpwind <: ConvectionScheme

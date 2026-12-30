@@ -4,7 +4,7 @@ export Outlet
 """
     Outlet <: AbstractNeumann
 
-Outlet boundary condition with backflow prevention.
+Outlet boundary condition with backflow prevention: the flow leaves with the values of the cell.
 
 For the **density-based solver**, this behaves as a zero-gradient (extrapolated)
 outlet when flow is leaving the domain. When backflow is detected (interior normal
@@ -25,7 +25,8 @@ end
 Outlet(name::Symbol) = Outlet(name, 0)
 
 @maths boundary_law(::Outlet) = Gradient(0)
+@inline share(::Outlet, r, face) = zero(face.delta)
 # reversed flow is clipped for upwind-biased schemes only
-@inline carrying(scheme, ::Outlet, ϕ) = upwind_biased(scheme) ? max(ϕ, zero(ϕ)) : ϕ
-@inline lower(::Divergence, scheme, bc::Outlet, r, face, ϕ, φ, i) = (carrying(scheme, bc, ϕ), zero(ϕ))
+@inline lower(::Divergence, scheme, ::Outlet, r, face, ϕ, φ, i) =
+    upwind_biased(scheme) ? (max(ϕ, zero(ϕ)), zero(ϕ)) : (ϕ, zero(ϕ))
 outflow(::Outlet) = true

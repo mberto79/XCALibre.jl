@@ -98,6 +98,10 @@ fields(bc::InterfaceCondition{<:Any,<:Any,<:Any,N}, patch) where N = (; other=Na
 @inline boundary_law(bc::InterfaceCondition, here) = boundary_law(bc.law, bc.side, here)
 iswall(bc::InterfaceCondition) = acts_as_wall(bc.law, bc.side)
 impermeable(bc::InterfaceCondition) = iswall(bc)
+@inline Discretise.share(bc::InterfaceCondition, r, face) = share(bc.law, bc.side, r, face)
+@inline Discretise.share(law, side, r, face) = share(r, face)
+gives_value(bc::InterfaceCondition) = gives_value(bc.law, bc.side)
+gives_value(law, side) = false
 
 # NEW SECTION: the two sides
 

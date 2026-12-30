@@ -22,9 +22,9 @@ model = Physics(
 BCs = (
     U = [Dirichlet(:inlet, velocity), Zerogradient(:outlet),
          Wall(:cylinder, [0.0, 0.0, 0.0]), Slip(:top), Slip(:bottom)],
-    p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
+    p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Wall(:cylinder),
          Zerogradient(:top), Zerogradient(:bottom)],
-    T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
+    T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Wall(:cylinder),
          Zerogradient(:top), Zerogradient(:bottom)])
 
 schemes = (

@@ -12,12 +12,16 @@ function Maths.apply(self, ::typeof(eddy_diffusivity), nut, Pr; Pr_t)
     region = self.region
     T = value_type(mesh(region))
     α, Pr = @field(nut/$(T(Pr_t))), Maths._done(Pr)
-    walls = filter(bc -> bc isa LogLayerNut, region.numerics.boundaries.nut)
+    walls = Tuple(h for h ∈ map(bc -> heat_condition(bc, Pr, T(Pr_t)), region.numerics.boundaries.nut) if !isnothing(h))
     isempty(walls) && return α
-    Maths.with_patch_values(region, α, (Pr, walls)) do αb, time
-        patch_face_values!(mesh(region), αb, nut, map(bc -> HeatWallFunction(bc, Pr, T(Pr_t)), walls), time)
+    Maths.with_patch_values(region, α, (Pr, region.numerics.boundaries.nut)) do αb, time
+        patch_face_values!(mesh(region), αb, nut, walls, time)
     end
 end
+
+# the condition of the eddy diffusivity where that of ν_t asks for one
+heat_condition(nut, Pr, Pr_t) = nothing
+heat_condition(nut::LogLayerNut, Pr, Pr_t) = HeatWallFunction(nut, Pr, Pr_t)
 
 struct HeatWallFunction{P,V,N,T} <: AbstractWallFunction
     patch::P

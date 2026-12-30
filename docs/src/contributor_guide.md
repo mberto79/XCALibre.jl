@@ -128,7 +128,7 @@ An operator reads whole fields. Its result is made when it is first read, kept, 
 | `flux(equation)` | the flux of the solution of an equation just solved, as its matrix balances it |
 | `convected(φ, ϕ)` | `φ` at the faces as the flux `ϕ` carries it, by the convection scheme of `φ` |
 | `upwind(φ, ϕ)` | `φ` of the cell the flux `ϕ` comes from |
-| `mean(φ; scheme, boundary, conditions)` | `φ` at the faces, the mean of its two cells (a time average is a monitor): `Linear()`, `Midpoint()`, `Harmonic()`, `Weighted(w)`, `Smallest()` |
+| `mean(φ; scheme, boundary, conditions)` | `φ` at the faces, the mean of its two cells (a time average is a monitor): `Linear()`, `SkewCorrected()`, `Midpoint()`, `Harmonic()`, `Weighted(w)`, `Smallest()` |
 | `normal_gradient(φ)` | ``\partial\phi/\partial n`` at the faces; `like=p` with the scheme of `p` |
 | `at_faces(x)` | a formula at the faces, for an operator that takes it as it is |
 | `traction(ViscousStress(μ, U))` | the viscous stress ``\tau\cdot n`` at the faces |
@@ -451,7 +451,7 @@ The law returns one of these responses. The framework lowers it for every term a
 | `Directed(d)` | the direction `d` with the normal component of the cell: a flow that enters under a pressure |
 | `LaggedValue()` | the value of the cell, taken explicitly |
 
-A response relates the face to the cell along the normal, at the distance `delta`. On cells that are not orthogonal to the boundary the framework gives it the value at the foot of that normal, from the gradient in the cell, so a law needs no term for the shape of the cell. It needs to know the part of the cell value in the face value, [`share`](@ref)`(response, face)`: 0 for a `Value`, 1 for a `Gradient`, between them for a `Mixed`. A condition with its own method of `face_value` gives its `share(bc, response, face)` too; `test_bc` compares the two.
+A response relates the face to the cell along the normal, at the distance `delta`. On cells that are not orthogonal to the boundary the framework gives it the value at the foot of that normal, from the gradient in the cell, so a law needs no term for the shape of the cell. It needs to know the part of that value in the face value, [`share`](@ref)`(response, face)`: 0 for a `Value`, 1 for a `Gradient`, between them for a `Mixed`. A condition with its own method of `face_value` gives its `share(bc, response, face)` too; `test_bc` compares the two. A condition for a patch that the flow leaves through gives the face the value of the cell, wherever the cell lies beside it, and states `share(::MyOutlet, r, face) = zero(face.delta)`, as `Zerogradient` does. The type of a condition is all that decides: the framework never asks what the velocity does at the patch.
 
 A law returns one type for all faces: where the kind depends on the face, both branches give a `Mixed`, as `InletOutlet` does. A function of your own that needs names of the face is marked `@maths` with `here` as its last argument, and the law names `self` and `here` to call it, `y_plus(self, here)` (`wall_functions.jl`).
 
@@ -459,7 +459,7 @@ A law returns one type for all faces: where the kind depends on the face, both b
 
 **The cells beside the patch.** Wall functions set values in the cells: `cell_source((; ...)::MyBC, ::Production)` a source, `cell_constraint((; ...)::MyBC)` the value that a cell is fixed to, `cell_value((; ...)::MyBC)` the value of a derived field. They are marked `@maths` and read the same names as a law, except `time`; the framework averages them over the faces of each cell.
 
-The rest has defaults (`?check_bc`): `begin_step!`, `checkpoint_state` and `restore_state!` for state kept across steps; `specialise(bc, E)`, which converts `value` to the element type of the field, for a condition whose value has another name; `units`; and the traits `impermeable`, `iswall`, `carries_shear`, `connects`, `fixes_value`, `leaves_value`, `outflow`, `out_of_plane` and `foam_patch_type` (the OpenFOAM patch type written for the field). A condition of a patch whose faces the mesh connects (`Periodic`) has `connects(bc) = true` and no law ([Periodic pairs](@ref)). Add methods to the functions of the framework, by `import` or with their module as above: a function of the same name in your own module is not called.
+The rest has defaults (`?check_bc`): `begin_step!`, `checkpoint_state` and `restore_state!` for state kept across steps; `specialise(bc, E)`, which converts `value` to the element type of the field, for a condition whose value has another name; `units`; and the traits `impermeable`, `iswall`, `carries_shear`, `connects`, `fixes_value`, `gives_value`, `leaves_value`, `outflow`, `out_of_plane` and `foam_patch_type` (the OpenFOAM patch type written for the field). A condition of a patch whose faces the mesh connects (`Periodic`) has `connects(bc) = true` and no law ([Periodic pairs](@ref)). Add methods to the functions of the framework, by `import` or with their module as above: a function of the same name in your own module is not called.
 
 ## Interface laws
 

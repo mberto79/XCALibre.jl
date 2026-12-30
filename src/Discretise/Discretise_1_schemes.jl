@@ -417,6 +417,12 @@ end
 # Linear
 @inline face_weights(::Linear, face, flux) = (w = face.weight; (w, one(w) - w))
 
+# SkewCorrected: the linear matrix, the step from the line between the centres to the centre of the face as the correction
+@inline face_weights(::SkewCorrected, face, flux) = face_weights(Linear(), face, flux)
+requires(::SkewCorrected) = (CellGradient(),)
+has_correction(::SkewCorrected) = true
+@inline face_correction(::SkewCorrected, face, flux, c) = (w = face.weight; v = one(w) - w; reconstruct(w*c.∇φ_owner + v*c.∇φ_neighbour, w*face.dP + v*face.dN))
+
 # LinearUpwind: upwind matrix, the upwind-cell reconstruction as the correction
 @inline face_weights(::LinearUpwind, face, flux) = face_weights(Upwind(), face, flux)
 requires(::LinearUpwind) = (CellGradient(),)

@@ -34,3 +34,4 @@
 * changed: `SmoothedAggregation()` smooths its interpolation for symmetric matrices only, unless `weight` is given. `NativeAMG(near_null=n)` sets the sweeps that shape the coarse levels.
 * fixed: `U` of a `DriftFlux` flow is the velocity of the mass of the mixture throughout. It was that of the volume in the pressure equation, without the slip.
 * changed: The drift of a `DriftFlux` flow takes each phase from the cell it comes from. A settled bed stays at rest.
+* changed: `adjoint_gradient` of a flow factorises its system whenever that fits in the free memory. Above 50 000 unknowns it took iterations, minutes in place of seconds.

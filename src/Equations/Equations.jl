@@ -10,7 +10,7 @@ using StaticArrays
 using XCALibre.Multithread
 using XCALibre.Multithread: Stash, stash!, unstash!, zeros_like, plain
 using XCALibre.Mesh
-using XCALibre.Mesh: owner_cells, local_index
+using XCALibre.Mesh: owner_cells, local_index, refuse_derivatives
 using XCALibre.Fields
 import XCALibre.Fields: in_precision
 using XCALibre.Fields: face_normals, parts, part_names, field_kind, arrays, Track

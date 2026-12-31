@@ -49,14 +49,20 @@ function adjoint_gradient(case, objective::Union{CellSum,PatchSum}, p::AbstractV
     dJ
 end
 
-# Aᵀλ = g: a direct factorisation while it fits in memory, an incomplete one as the preconditioner of a Krylov method beyond
-function solve_transposed(A, g; direct=length(g) ≤ 50_000)
-    direct && return oftype(g, lu(Float64.(A))'\Float64.(g)) # UMFPACK has no other precision
+# Aᵀλ = g: a direct factorisation while it fits in `memory` (bytes), an incomplete one as the preconditioner of a Krylov method beyond
+function solve_transposed(A, g; memory=Sys.free_memory())
+    F = umfpack_symbolic!(UmfpackLU(Float64.(A)), nothing) # UMFPACK has no other precision
+    needed = factorisation_memory(F)
+    needed ≤ memory && return oftype(g, lu!(F)'\Float64.(g))
+    @info "adjoint_gradient: the LU factorisation of the adjoint system may need $(round(needed/2^30; digits=1)) GiB, more than is free: solved by iterations, which is slow"
     Aᵀ, ϵ = sparse(A'), eps(eltype(g))
     λ, stats = bicgstab(Aᵀ, g; M=ilu0(Aᵀ), ldiv=true, rtol=ϵ^eltype(g)(0.6), atol=zero(ϵ), itmax=5000)
     stats.solved || error("adjoint_gradient: the adjoint system did not converge in $(stats.niter) iterations")
     λ
 end
+
+# the bytes that the analysis of UMFPACK foresees: 20 for an entry of the factors in its symmetric ordering, 8 of them the value, else its upper bound
+factorisation_memory((; info)::UmfpackLU) = info[37] > 0 ? 20info[37] : info[4]*info[22]
 
 function only_region(sim)
     regions = values(sim.regions)

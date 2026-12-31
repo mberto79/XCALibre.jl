@@ -1,6 +1,7 @@
 # Derivatives of a run: dual numbers through a case (value_type), the transposed linear solve and the discrete adjoint,
 # each against central differences and against the other; what cannot carry them is refused.
 include(joinpath(@__DIR__, "transport_case.jl"))
+using SparseArrays
 using XCALibre.Equations: assemble_system!, product!
 
 const FLAT = on(test_mesh_2d(12, 4; lengths=(1.0, 0.3)))
@@ -81,6 +82,10 @@ end
 
 # NEW SECTION: what is refused
 
+struct NonlinearDiffusion <: AbstractModel end
+MF.fields(::NonlinearDiffusion) = (phi=FieldSpec(ScalarField),)
+@maths MF.update!((; phi)::NonlinearDiffusion) = newton!(-Laplacian(1 + phi^2, phi) == 0)
+
 if TB.name === :cpu
     @testset "refused with a reason" begin
         d = seeded(P0)
@@ -89,6 +94,9 @@ if TB.name === :cpu
         end
         @test contains(errmsg(() -> transport(d, FLAT; output=Output())), "output=nothing")
         @test contains(errmsg(() -> cavity(d; algorithm=Coupled(), time=Transient(dt=0.02, iterations=1), solver=Bicgstab())), "Coupled() cannot carry")
+        nonlinear() = run!(Simulation(Physics(domain=FLAT, models=(NonlinearDiffusion(),)), Configuration(; solvers=(phi=tight(),), schemes=(phi=Schemes(),),
+            boundaries=(phi=[Dirichlet(:left, d[2]), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],)); time=Steady(iterations=1), output=nothing, value_type=eltype(d)))
+        @test contains(errmsg(nonlinear), "newton! or FieldSplit() cannot carry")
         @test contains(errmsg(() -> transport([ForwardDiff.Dual{:p}(Float32(x), 1f0) for x ∈ P0], FLAT)), "float type of the mesh")
         @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; integrator=SSPRK3(), time=Transient(dt=1e-4, iterations=1)), energy, P0)), "steady equation")
         @test contains(errmsg(() -> adjoint_gradient(cavity, energy, [0.05, 1.0])), "of a scalar")
@@ -139,6 +147,11 @@ if TB.name === :cpu
             ("the heat of a turbulent, buoyant flow over a wall function", heated_water, PatchSum(:bottom, (w, face, p) -> w.kappaf*(p[4] - w.T)/face.delta*face.area), [2.0, 1e-5, 0.02, 310.0]),
             ("the kinetic energy and pressure of a gas", hot_gas, CellSum((w, cell, p) -> (w.rho*(w.U⋅w.U)/2 + w.p)*cell.volume), [60.0, 0.05, 350.0]))
         @test adjoint_gradient(case, J, q) ≈ gradient(p -> J(run!(case(p)), p), q) rtol=1e-7
+    end
+    @testset "the adjoint system by factors and, without the memory for them, by iterations" begin
+        (; solve_transposed) = Base.get_extension(XCALibre, :XCALibreForwardDiffExt)
+        A, g = spdiagm(-1 => fill(-1.0, 99), 0 => fill(2.5, 100), 1 => fill(-0.5, 99)), sin.(1:100)
+        @test all(λ -> norm(A'λ - g) < 1e-8*norm(g), (solve_transposed(A, g), solve_transposed(A, g; memory=0)))
     end
     @test contains(errmsg(() -> adjoint_gradient(q -> (s = hot_gas(q); s.last_step = 2; s), CellSum((w, c, p) -> w.p), [60.0, 0.05, 350.0])), "needs a converged run")
     @test contains(errmsg(() -> adjoint_gradient(hot_gas, CellSum((w, c, p) -> w.speed), [60.0, 0.05, 350.0])), "no field of the region")

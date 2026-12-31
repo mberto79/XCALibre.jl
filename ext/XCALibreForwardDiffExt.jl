@@ -5,8 +5,9 @@ using ForwardDiff: ForwardDiff, Dual, Partials, value, partials
 import XCALibre.Equations: mesh, linear_solver, similar_system, _update_preconditioner!, solve_transpose!, adjoint_gradient
 import XCALibre.Solve: solve_system!, setReference!
 import XCALibre.Multithread: plain
-using LinearAlgebra: dot, norm, lu, I
+using LinearAlgebra: dot, norm, lu!, I
 using SparseArrays: sparse
+using SparseArrays.UMFPACK: UmfpackLU, umfpack_symbolic!
 using XCALibre.Solve.Krylov: bicgstab
 using XCALibre.Solve.ILUZero: ilu0
 using Logging: with_logger, NullLogger

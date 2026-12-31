@@ -32,7 +32,7 @@ end
 
 The transposed derivative `Jᵀ = (∂R/∂φ)ᵀ` of the residual `R` of the bound scalar equation `eqn` with respect to its unknown φ,
 explicit terms included (non-orthogonal correction, deferred convection, limiters), as an operator:
-`product!(v, Jᵀ, λ)` gives `v = Jᵀλ` at the current φ, by one reverse pass of Enzyme.jl through `residual!`, on the backend of the
+`XCALibre.Equations.product!(v, Jᵀ, λ)` gives `v = Jᵀλ` at the current φ, by one reverse pass of Enzyme.jl through `residual!`, on the backend of the
 mesh. It holds a second copy of the fields and of the mesh. Needs `using Enzyme`. The coefficients, the sources that other
 fields give and the numbers of the conditions are held constant. Refused with the reason: a distributed mesh, terms on
 another unknown, a condition that reads the last φ or values gathered per cell (wall functions), and a gradient that something else refreshes.
@@ -120,7 +120,8 @@ With a [`CellSum`](@ref) or a [`PatchSum`](@ref) the case is any steady one of o
 `CSIMPLE` or `CSIMPLEC`, its turbulence, wall functions and energy, or several equations of your own. The run converges first (its `time` has
 `stop_when=Converged(...)`), then the derivative of one of its passes, each linear solve replaced by one sweep with the same
 fixed point, is taken with dual numbers for groups of cells that do not see each other, and its transposed system is solved. The cost does not
-grow with the number of parameters; the matrix, of some hundred entries per value in 2D, sets the size of the mesh: up to about 10⁴ cells.
+grow with the number of parameters. The LU factorisation of that system sets the size of the mesh: 2 GiB for a turbulent flow on 10⁴ cells in 2D, more in 3D. Where
+it does not fit in the free memory the system is solved by iterations, which is much slower.
 """
 adjoint_gradient(args...; kw...) = throw(ArgumentError(
     "adjoint_gradient(case, objective, p) needs ForwardDiff.jl (`using ForwardDiff`) and a vector of parameters `p`"))

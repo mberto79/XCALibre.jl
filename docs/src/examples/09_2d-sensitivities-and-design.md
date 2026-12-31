@@ -103,7 +103,7 @@ inlet_pressure = PatchSum(:left, (w, face, T_wall) -> 1000.0*w.p*face.area/0.1)
 dJ = adjoint_gradient(duct, outlet_heat, fill(323.0, 20))
 ```
 
-One run and one adjoint give the twenty derivatives, in about the time of the run on this mesh of 960 cells; dual numbers through the run give the same to twelve digits. It works for the steady algorithms (`SIMPLE`, `SIMPLEC`, `CSIMPLE`, `CSIMPLEC`) with any turbulence and energy model, on one process and up to some 10⁴ cells. The script is `examples/2D_duct_wall_heating_adjoint.jl`.
+One run and one adjoint give the twenty derivatives, in about the time of the run on this mesh of 960 cells; dual numbers through the run give the same to twelve digits. It works for the steady algorithms (`SIMPLE`, `SIMPLEC`, `CSIMPLE`, `CSIMPLEC`) with any turbulence and energy model, on one process. Its linear system holds all unknowns, and the memory for its LU factorisation limits the mesh: 2 GiB for 10⁴ cells in 2D. The script is `examples/2D_duct_wall_heating_adjoint.jl`.
 
 # What to look out for
 ---

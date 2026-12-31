@@ -66,6 +66,7 @@ end
 function NewtonWork(s::System)
     equations = values(s.equations)
     m, like = mesh(first(equations)), first(arrays(first(equations).unknown))
+    refuse_derivatives(m, "newton! or FieldSplit()")
     lengths = [length(owned(m, a)) for e ∈ equations for a ∈ solved_arrays(e, e.unknown)]
     rows = [stop - n + 1:stop for (n, stop) ∈ zip(lengths, cumsum(lengths))]
     krylov = FlexibleGCR(like, sum(lengths), s.blocks isa FieldSplit ? s.blocks.memory : FieldSplit().memory)

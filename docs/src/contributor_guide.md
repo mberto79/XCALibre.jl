@@ -308,16 +308,16 @@ end
 
 `conditions(::ShallowWater) = (:h, :U)` names the fields whose boundary conditions the flux reads. Two methods of [`state_flux`](@ref) give it on the faces, `state_flux(F, face, scheme)` between two cells, from the `face_states` of the scheme, and `state_flux(F, face, c, laws)` at a boundary face, from the `face_value` of each condition; both end in `riemann_flux(Rusanov(), F, left, right, face.normal, face.area)`. `test/gate/pde.jl` has this example complete, with a dam break. A flux whose scheme reads gradients (`MUSCL`) holds them, `grad(h)`. Sources go by quantity, `Source((; hU=...))`. With `solve!` in place of `advance!` the state is solved at the new time with the settings `solvers.W`, one linearised step per call, whose matrix is made of the `state_jacobian` of the fluxes (`?state_jacobian`): a simplified one changes how fast the calls converge, not the solution. `Godunov` solves the equations of a gas this way (`src/Solvers/Solvers_4_Godunov.jl`).
 
-### Derivatives of a run
+### Automatic differentiation
 
 With `using ForwardDiff`, a case written as a function of its parameters is differentiated as it is, `Simulation(...; value_type=eltype(p))` giving the fields the number type of the parameters. A dual number never enters a linear solver: each solve is one of the values and one per derivative, `A ∂x = ∂b - ∂A x`, with the same matrix and preconditioner. The user's side is described in [Derivatives of a simulation: sensitivity, uncertainty and design](@ref), and `examples/2D_transport_sensitivity.jl` compares every way with differences.
 
-[`adjoint_gradient`](@ref) gives the gradient of one steady equation at the cost of one transposed solve ([`linsolve_transpose!`](@ref)). With explicit terms (a non-orthogonal mesh, `LinearUpwind`, a limiter) the matrix is not the derivative of the equation: with `using Enzyme`, [`residual_transpose`](@ref) supplies the exact one. For a flow, with a [`CellSum`](@ref) or a [`PatchSum`](@ref) as its objective, it differentiates one pass ``w \leftarrow P(w, p)`` of the algorithm, with each linear solve replaced by one sweep, and solves ``(I - \partial P/\partial w)^T\lambda = \partial J/\partial w``. A new model needs nothing for it but what a run in dual numbers needs:
+[`adjoint_gradient`](@ref) gives the gradient of one steady equation at the cost of one transposed solve ([`linsolve_transpose!`](@ref)). With explicit terms (a non-orthogonal mesh, `LinearUpwind`, a limiter) the matrix is not the derivative of the equation: with `using Enzyme`, [`residual_transpose`](@ref) supplies the exact one. For a flow, with a [`CellSum`](@ref) or a [`PatchSum`](@ref) as its objective, it differentiates one pass ``w \leftarrow P(w, p)`` of the algorithm, with each linear solve replaced by one sweep, and solves ``(I - \partial P/\partial w)^T\lambda = \partial J/\partial w``, by an LU factorisation where it fits in the free memory, else by iterations. A new model needs nothing for it but what a run in dual numbers needs:
 
 - A number is converted to the type of the values it joins (`oftype(x, c)`, `value_type(φ)`), never to the float type of the geometry; type bounds are `<:Real`.
 - Boundary laws, scheme weights, sources and closures are pure functions of numbers. `sqrt(x)` at `x = 0` has no finite derivative: guard it.
 
-Files, mixed-precision solves, `Coupled()`, a matrix of blocks and an implicit state are refused in such a run.
+Files, mixed-precision solves, `Coupled()`, `newton!`, a matrix of blocks and an implicit state are refused in such a run.
 
 ## Implementing new algorithms
 

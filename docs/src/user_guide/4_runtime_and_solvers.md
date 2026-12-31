@@ -228,9 +228,34 @@ config = Configuration(algorithm = Coupled(); schemes, solvers, boundaries, init
 - It keeps two vectors of `U` and `p` for each of `memory` iterations (default 15): 960 bytes per cell in 3D with `Float64`.
 - With tight inner solves and at the same relaxation of `U`, the solution is that of `SIMPLE`.
 
-## Derivatives of a run
+## Automatic differentiation
 
-With `using ForwardDiff`, the derivatives of any result with respect to the inputs of a case come from the run itself: write the case as a function of its parameters and give `Simulation` their number type, `value_type=eltype(p)`. [`adjoint_gradient`](@ref) gives the gradient of a steady case, a flow with its turbulence and heat included, for any number of parameters at a cost that does not grow with it. The page [Derivatives of a simulation](../examples/09_2d-sensitivities-and-design.md) shows both, for the sensitivity and uncertainty of a flow and for a design with ten parameters.
+With `using ForwardDiff`, the derivatives of any result with respect to the inputs of a case come from the run itself: which input matters, how uncertain the result is, which inputs give a wanted result. Write the case as a function of its parameters and give `Simulation` their number type:
+
+```julia
+using XCALibre, ForwardDiff
+
+function flow(p)
+    speed, nu = p
+    ... # the case as usual, with `speed` at the inlet and the viscosity `nu`
+    Simulation(model, config; time, output=nothing, value_type=eltype(p))
+end
+pressure_drop(p) = surface_average(run!(flow(p)), :p, :inlet)
+
+ForwardDiff.gradient(pressure_drop, [1.5, 1e-3])
+```
+
+There are three ways:
+
+| Use | Function | Runs | Cost |
+|---|---|---|---|
+| few parameters, any result; `ForwardDiff.hessian` for second derivatives | `ForwardDiff.gradient(result, p)` | steady and transient; CPU, GPU and several processes | grows with the number of parameters: one more linear solve each |
+| many parameters, one steady equation | [`adjoint_gradient`](@ref)`(case, objective, p)` | a linear equation of a scalar; on a non-orthogonal mesh, or with `LinearUpwind()` or a limiter, also `using Enzyme`, on one process | one run and one transposed solve |
+| many parameters, a steady flow with its turbulence and heat | `adjoint_gradient(case, PatchSum(:wall, (fields, face, p) -> ...), p)` or `CellSum((fields, cell, p) -> ...)` | a converged run with `SIMPLE`, `SIMPLEC`, `CSIMPLE` or `CSIMPLEC`, or of equations of your own solved one after the other, on one process | one run and one linear system of all unknowns |
+
+A run of 10⁶ cells with `KOmegaSST()` takes 97 ms per iteration on a GPU with 8 GB, 206 ms with one derivative and 414 ms with three. The adjoint of a flow makes an LU factorisation of its system, which takes 11 s and 2 GiB for 10⁴ cells in 2D and grows quickly with the mesh. When it does not fit in the free memory a message says so, and the system is solved by iterations, which is much slower: use a coarser mesh or, with few parameters, `ForwardDiff.gradient`.
+
+The page [Derivatives of a simulation](../examples/09_2d-sensitivities-and-design.md) shows each on a case. Runs with derivatives write no files and take no monitors, checkpoints or restarts. `Coupled()`, `newton!`, equations solved as one block, implicit steps of `Godunov()`, interfaces, components and mixed precision are refused.
 
 ## Restarting simulations
 ---

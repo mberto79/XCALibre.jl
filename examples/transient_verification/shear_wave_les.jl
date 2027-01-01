@@ -1,7 +1,7 @@
 using XCALibre
 
 # Decaying shear wave u = sin(2πy) with LES{Smagorinsky} (piso!): ν_t varies in space and time,
-# so CrankNicolson must extrapolate it to tⁿ⁺¹. Error against CrankNicolson at Δt/16.
+# so CrankNicolson must extrapolate it to tⁿ⁺¹. Error against CrankNicolson(1) at Δt/16.
 # (WALE gives ν_t = 0 in pure shear.)
 
 ny = 20  # Mesh: 2 × 20 cells, periodic in x and y
@@ -82,8 +82,8 @@ end
 
 # Scheme comparison: max error at t = tend against the reference, observed order
 dts = [0.05, 0.025, 0.0125]
-Ux_ref = run_case(CrankNicolson, dts[end]/16)
-time_schemes = ["Euler" => Euler, "CrankNicolson" => CrankNicolson]
+Ux_ref = run_case(CrankNicolson(1), dts[end]/16)
+time_schemes = ["Euler" => Euler, "CrankNicolson(1)" => CrankNicolson(1)]
 errors = Dict{String,Vector{Float64}}()
 orders = Dict{String,Vector{Float64}}()
 for (name, timeScheme) ∈ time_schemes

@@ -36,7 +36,7 @@ end
 gmesh = rank == 0 ? cavity_mesh() : nothing
 ref = if rank == 0
     model, config = cn_case(gmesh)
-    piso!(model, config; pref=0.0)
+    piso!(model, config; pref=0.0, ncorrectors=1)
     (collect(model.momentum.U.x.values), collect(model.momentum.U.y.values),
      collect(model.momentum.p.values), collect(model.turbulence.nut.values))
 else
@@ -46,7 +46,7 @@ Us_x, Us_y, ps, nuts = MPI.bcast(ref, comm; root=0)
 
 dm = distribute(gmesh; comm=comm)
 model, config = cn_case(dm)
-run!(model, config; pref=0.0)
+run!(model, config; pref=0.0, ncorrectors=1)
 
 dux, duy, dp = field_errors(dm, model, Us_x, Us_y, ps)
 n = dm.partition.n_owned

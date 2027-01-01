@@ -91,20 +91,21 @@ struct LeastSquares <: AbstractScheme end
 struct SteadyState <: AbstractScheme end 
 struct Euler <: AbstractScheme end 
 """
-    CrankNicolson(ψ=1)
+    CrankNicolson(ψ=0.9)
 
 Crank-Nicolson time scheme in trapezoidal form, with every other term of the equation at tⁿ⁺¹:
 the Time term is the time derivative at tⁿ⁺¹, ddtⁿ⁺¹ = (1 + ψ)(xⁿ⁺¹ - xⁿ)/Δt - ψ ddtⁿ, where
 ddtⁿ is kept from the previous step. `ψ = 1` is the second-order trapezoidal rule, `ψ = 0` is
-backward Euler, and values in between damp the oscillations the trapezoidal rule leaves
-undamped. `CrankNicolson` without arguments is `CrankNicolson(1)`. The first time step of a run
-is a backward-Euler step.
+backward Euler, and values in between are first order but damp the oscillations the trapezoidal
+rule leaves undamped: with `ψ = 1` the pressure can alternate from step to step by many times its
+value. `CrankNicolson` without arguments is `CrankNicolson(0.9)`. The first time step of a run is
+a backward-Euler step.
 """
 struct CrankNicolson <: AbstractScheme
     ψ::Float64
 end
-CrankNicolson() = CrankNicolson(1.0)
-crank_nicolson_coefficient(::Type{CrankNicolson}) = 1.0
+CrankNicolson() = CrankNicolson(0.9)
+crank_nicolson_coefficient(::Type{CrankNicolson}) = CrankNicolson().ψ
 crank_nicolson_coefficient(c::CrankNicolson) = c.ψ
 
 

@@ -122,7 +122,7 @@ function PISO(
     nueffc = cell_nueff(nu, model.turbulence) # cell ν_eff for the transpose stress
 
     xdir, ydir, zdir = XDir(), YDir(), ZDir()
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U; nonorthogonal=ncorrectors > 0)
     lagged = LaggedTerms(U_eqn, (mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...);
         evaluate=explicit_terms(turbulenceModel, model, S, nueff, nu, time, config))
 

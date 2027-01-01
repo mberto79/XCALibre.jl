@@ -220,7 +220,7 @@ function CPISO(
     limit_gradient!(schemes.U.limiter, gradU, U, config)
 
     xdir, ydir, zdir = XDir(), YDir(), ZDir()
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U; nonorthogonal=ncorrectors > 0)
 
     lagged = LaggedTerms(U_eqn, (mdotf, mueff, nueff, gradU.result,
         explicit_fields(turbulenceModel, model)...); levels=((p_eqn, p, Psi),),

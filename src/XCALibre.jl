@@ -21,9 +21,9 @@ include("Calculate/Calculate.jl")
 include("Equations/Equations.jl")
 include("IOFormats/IOFormats.jl")
 include("ModelPhysics/ModelPhysics.jl")
-include("Postprocess/Postprocess.jl")
 include("ReferenceFrames/ReferenceFrames.jl")
 include("Driver/Driver.jl")
+include("Postprocess/Postprocess.jl")
 include("Solvers/Solvers.jl")
 include("Distribute/Distribute.jl")
 include("Preprocess/Preprocess.jl")
@@ -57,6 +57,7 @@ using StaticArrays, LinearAlgebra, SparseMatricesCSR, SparseArrays, LinearOperat
 using ProgressMeter, Printf, Adapt
 
 include("legacy_api.jl")
+include("components.jl")
 include("deprecations.jl")
 include("precompile.jl")
 

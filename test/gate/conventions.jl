@@ -1,8 +1,10 @@
 # Conventions: coding rules on src/ within their budgets (nested @index also on ext/), each rule caught on a bad file;
 # in-memory test meshes; test_scheme passes every built-in scheme and catches broken ones; the docs templates run as a
-# user runs them. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
+# user runs them; components() against subtypes and describe(T) on every built-in kind. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
 include(joinpath(@__DIR__, "common.jl"))
 import XCALibre.Discretise: ConvectionScheme, face_weights, face_correction, has_correction
+import XCALibre.Solvers: ConvectiveCo
+import InteractiveUtils
 
 const CPU_RUN = TB.name === :cpu
 const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
@@ -13,13 +15,20 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 124, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
-    generated = 12,
-    hardware_argument = 351,
-    mesh_read = 143, # from stage 2: no new reads
-    hardware_unpack = 15,
+    generated = 0,
+    hardware_argument = 214,
+    mesh_read = 83, # from stage 2: no new reads
+    hardware_unpack = 10,
     untyped_lookup = 14,
     nested_index = 0,
-    periodic = 11, # stage 12 (connections) removes the rest
+    periodic = 6, # stage 12 (connections) removes the rest
+    solver_kernel = 181, # from stage 6: solvers and models as maths, zero after stage 9b
+    mesh_traversal = 64,
+    case_name = 158, # all of src/ from stage 6 step 3 (29 in solvers and models)
+    matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
+    io_leak = 34,
+    geometry_leak = 1,
+    duplicate_definition = 4,
 )
 
 CPU_RUN && @testset "coding rules" begin
@@ -63,6 +72,16 @@ CPU_RUN && @testset "coding rules" begin
             end
             m!(x) = x[@index(Global)]
             p(bc::PeriodicParent) = bc
+            @kernel function q!(x)
+                i = @index(Global)
+            end
+            r(faces, f) = faces.ownerCells[f]
+            s_internal!(x) = x
+            t(A) = A.nzval
+            u(f) = isfile(f)
+            v(a, b) = cross(a, b)
+            w1(a, b) = a*b + a/b - b
+            w2(a, b) = a*b + a/b - b
             """)
         hits = check_conventions(bad)
         @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))
@@ -139,8 +158,9 @@ CPU_RUN && @testset "test_scheme catches $(nameof(typeof(s)))" for s ∈ (Weight
     @test failing(s) > 0
 end
 
-# NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_scheme/test_algorithm run here)
-scheme_template, algorithm_template = Module(:scheme_template), Module(:algorithm_template)
+# NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
+scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template = Module(:scheme_template),
+    Module(:algorithm_template), Module(:monitor_template), Module(:bc_template), Module(:model_template), Module(:pde_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end
@@ -159,10 +179,10 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     U, gradU = VectorField(mesh), TensorField(mesh)
     U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
     function matrix(s)
-        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(U, BCs.U)
-        discretise!(eqn, U, config)
+        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
+        discretise!(mesh, eqn, U, config)
         update_equation!(eqn, config)
-        apply_boundary_conditions!(eqn, BCs.U, XDir(), 0.0, config)
+        apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0, config)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
     @test matrix(QUICK()) == matrix(Upwind())
@@ -173,9 +193,56 @@ CPU_RUN && @testset "algorithm template runs" begin
     Base.include(algorithm_template, joinpath(TEMPLATES, "algorithm_template.jl"))
 end
 
+CPU_RUN && @testset "monitor template runs" begin
+    Base.include(monitor_template, joinpath(TEMPLATES, "monitor_template.jl"))
+end
+
+CPU_RUN && @testset "boundary condition template runs" begin
+    Base.include(bc_template, joinpath(TEMPLATES, "bc_template.jl"))
+end
+
+CPU_RUN && @testset "model template runs" begin
+    Base.include(model_template, joinpath(TEMPLATES, "model_template.jl"))
+end
+
+CPU_RUN && @testset "PDE template runs" begin
+    Base.include(pde_template, joinpath(TEMPLATES, "pde_template.jl"))
+end
+
 # three solves per pass are logged as one entry per step, with the iterations of all three
 CPU_RUN && @testset "algorithm template logs one entry per step" begin
     model, config = conduction_case(iterations=2)
     sim = run!(Simulation(model, config; algorithm=algorithm_template.SweptConduction(sweeps=3)))
     @test length(sim.log.T.solves) == 6 && sim.log.T.step == [1, 2]
+end
+
+# NEW SECTION: components() and describe(T)
+# subtypes walks the loaded modules too: it is the oracle for the leaves of each extension point
+leaves(T) = isabstracttype(Base.unwrap_unionall(T)) ? reduce(vcat, leaves.(InteractiveUtils.subtypes(T)); init=Any[]) : Any[T]
+own(T) = Base.moduleroot(parentmodule(T)) === XCALibre
+struct BareMonitor <: AbstractMonitor end
+
+CPU_RUN && @testset "components() lists the kinds of every extension point; every built-in kind defines its required contract" begin
+    c = XCALibre.components()
+    points = merge(XCALibre.EXTENSION_POINTS, XCALibre.PHYSICS_KEYWORDS)
+    for (name, root) ∈ pairs(points)
+        kinds = name ∈ keys(XCALibre.PHYSICS_KEYWORDS) ? c.physics[name] : c[name]
+        @test Set(leaves(root)) ⊆ Set(kinds) && all(T -> T <: root && !isabstracttype(Base.unwrap_unionall(T)), kinds)
+        @test !isempty(kinds)
+        for T ∈ filter(own, kinds)
+            d = describe(T)
+            @test d.extension_point === name || points[d.extension_point] <: root
+            @test first.(d.fields) == collect(fieldnames(Base.unwrap_unionall(T)))
+            # CrankNicolson assembles through CNStep, the coefficients of its step
+            d.contract === nothing || T === CrankNicolson || @test all(r -> r.defined, d.contract.required)
+        end
+    end
+    @test describe(AbstractAlgorithm).contract.required == [:setup, :iterate!, :built_on]
+    @test SIMPLE ∈ describe(AbstractAlgorithm).kinds && describe(SIMPLE).defaults.ncorrectors == SIMPLE().ncorrectors
+    @test [r.name for r ∈ describe(ConvectiveCo).contract.required if r.defined] == [:courant_rate!]
+    d = describe(algorithm_template.SweptConduction) # a kind outside the package
+    @test all(r -> r.defined, d.contract.required) && :sweeps ∈ d.keywords
+    defined(T, f) = only(r.defined for r ∈ Iterators.flatten(describe(T).contract) if r.name === f)
+    @test !defined(BareMonitor, :update!) && !defined(Upwind, :has_correction) && defined(LinearUpwind, :has_correction)
+    @test nameof(parentmodule(describe)) === :DataAPI && !hasmethod(describe, Tuple{Type{Int}}) # DataFrames' describe, no piracy
 end

@@ -1,9 +1,9 @@
 # NEW SECTION: connection loop over face pairs joining two patches (periodic today); stage 12 moves the pairs to the mesh
 
-# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair on the mesh of field φ: face
+# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair on `mesh`: face
 # fID of cell cID on the patch that owns the pairs, its partner face pfID of cell pcID across
-function connection_loop!(pair, BCs, φ, args...)
-    (; faces, cells) = φ.mesh
+function connection_loop!(pair, mesh, BCs, φ, args...)
+    (; faces, cells) = mesh
     map(BC -> _connection_launch!(connection(BC), pair, faces, cells, φ, args), BCs)
     nothing
 end
@@ -22,10 +22,21 @@ end
 # zero on boundary faces; a connection is an interior face
 function zero_boundary_faces!(phif, BCs)
     for BC ∈ BCs
-        is_connection(BC) || _zero_faces!(phif, BC.IDs_range)
+        is_connection(BC) || _zero_faces!(phif, patch_faces(BC))
     end
 end
 _zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
+
+# zero in the cells of the faces of each patch of BCs for which pred(patch) holds
+function zero_patch_cells!(pred, φ::ScalarField, mesh, BCs)
+    for BC ∈ BCs
+        pred(BC) && launch!(_zero_patch_cells!, length(patch_faces(BC)), φ, mesh.boundary_cellsID, patch_faces(BC))
+    end
+end
+@kernel inbounds=true function _zero_patch_cells!(φ, boundary_cellsID, IDs_range)
+    i = @index(Global)
+    φ[boundary_cellsID[IDs_range[i]]] = 0
+end
 _zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
 
 # the shift of every connection in BCs must be perpendicular to `v`, else an ArgumentError naming `what`
@@ -45,10 +56,10 @@ end
 
 # buf = term(fID, c1, c2, delta, faces, args...) per face (c1 = c2 on a boundary face); a connection takes the
 # cell across and the pair's cell distance, its partner face `partner` of that value (`-` flux, `identity` value)
-function face_term!(buf, term, BCs, args...; partner=-)
-    faces = buf.mesh.faces
+function face_term!(mesh, buf, term, BCs, args...; partner=-)
+    faces = mesh.faces
     launch!(_face_term!, length(faces), buf, term, faces, args)
-    connection_loop!(_term_pair!, BCs, buf, term, partner, args)
+    connection_loop!(_term_pair!, mesh, BCs, buf, term, partner, args)
 end
 
 @kernel inbounds=true function _face_term!(buf, term, faces, args)

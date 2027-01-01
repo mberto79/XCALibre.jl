@@ -13,11 +13,28 @@ const CONVENTION_RULES = (
     untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
     nested_index = "`@index` inside an expression or assigned into an array: bind it alone (`i = @index(Global)`); KernelAbstractions below 0.9.45 rejects the rest",
     periodic = "periodic name in solver or model code (src/Solvers, src/ModelPhysics): reach face pairs through the connection loop (Calculate_7_connections.jl)",
+    solver_kernel = "`@kernel` or `launch!` in solver or model code: write the maths with framework operations (`Equation` terms, field broadcast, `foreach_cell`/`foreach_face`); add the missing generic operation to the framework",
+    mesh_traversal = "mesh connectivity (`ownerCells`, `cell_faces`, `cell_neighbours`, boundary cell tables) in solver or model code: use a framework operation over faces or cells",
+    case_name = "function named after a case (`_internal`, `_boundary`, `kernel`, `2D`, `3D`): one generic operation that dispatches on the kind",
+    matrix_leak = "sparse-matrix internals (`nzval`, `rowval`, `rowptr`, `colval`) outside src/Solve, src/Discretise, src/Equations, src/ModelFramework: use or add a matrix operation there",
+    io_leak = "file-system call (`open`, `mkpath`, `isfile`, `readdir`, ...) outside src/IOFormats, src/Driver and the mesh readers: use or add an IO operation there",
+    geometry_leak = "geometry formula (`cross`) outside src/Mesh: use or add a geometry operation there",
+    duplicate_definition = "one-line definition whose body another function already has: one home for the formula, the other composes it",
 )
 
 # rules checked only in files under one of these directories
-const _RULE_DIRS = (periodic = ("Solvers", "ModelPhysics"),)
-_in_scope(rule, file) = !haskey(_RULE_DIRS, rule) || any(∈(splitpath(file)), _RULE_DIRS[rule])
+const _SOLVER_DIRS = ("Solvers", "ModelPhysics")
+const _RULE_DIRS = (periodic = _SOLVER_DIRS, solver_kernel = _SOLVER_DIRS, mesh_traversal = _SOLVER_DIRS)
+# rules checked only outside the home of their concern
+const _RULE_HOMES = (matrix_leak = ("Solve", "Discretise", "Equations", "ModelFramework"),
+    io_leak = ("IOFormats", "Driver", "FoamMesh", "UNV2", "UNV3"), geometry_leak = ("Mesh",))
+const _MATRIX_INTERNALS = (:nzval, :rowval, :rowptr, :colval)
+const _FILE_CALLS = (:open, :mkpath, :mkdir, :isfile, :isdir, :readdir, :readlines, :rm, :mv, :cp)
+const _CONNECTIVITY = (:ownerCells, :face_ownerCells, :cell_faces, :cell_faces_range, :cell_neighbours, :cell_nsign,
+    :boundary_cells, :boundary_cellsID, :boundary_cell_faces, :boundary_cell_faces_range)
+const _CASE_NAME = r"_internal|_boundary|kernel|2D|3D"
+_in_scope(rule, file) = (!haskey(_RULE_DIRS, rule) || any(∈(splitpath(file)), _RULE_DIRS[rule])) &&
+    (!haskey(_RULE_HOMES, rule) || !any(∈(splitpath(file)), _RULE_HOMES[rule]))
 
 const _HARDWARE_NAMES = (:config, :backend, :workgroup)
 
@@ -30,6 +47,7 @@ Checks a `.jl` file, or every `.jl` file under a directory, against the coding r
 """
 function check_conventions(path::AbstractString; exclude=())
     hits = Dict(rule => Tuple{String,Int}[] for rule ∈ keys(CONVENTION_RULES))
+    bodies = Dict{String,Symbol}() # one-line body => the first function that has it
     files = isdir(path) ?
         [joinpath(d, f) for (d, _, fs) ∈ walkdir(path) for f ∈ fs if endswith(f, ".jl")] : [path]
     for file ∈ sort(files)
@@ -41,6 +59,7 @@ function check_conventions(path::AbstractString; exclude=())
             if e.head ∈ (:function, :(=)) && length(e.args) == 2
                 call = _signature_call(e.args[1])
                 isnothing(call) || (signatures[call] = nothing)
+                isnothing(call) || _duplicate!(hits, bodies, call, e, file, line)
             end
             rule = _rule(e)
             isnothing(rule) || !_in_scope(rule, file) || push!(hits[rule], (file, line))
@@ -48,6 +67,22 @@ function check_conventions(path::AbstractString; exclude=())
     end
     hits
 end
+
+# a one-line body of some size (a formula, not a forward or a constant) that another function name already has
+function _duplicate!(hits, bodies, call, e, file, line)
+    e.head === :(=) && call.args[1] isa Symbol || return
+    body = _strip_lines(e.args[2])
+    body isa Expr && _size(body) >= 8 || return
+    key = string(body)
+    first = get!(bodies, key, call.args[1])
+    first === call.args[1] || push!(hits[:duplicate_definition], (file, line))
+end
+# a macro call keeps its line slot (as `nothing`): without it, it prints as the bare macro name
+_strip_lines(e::Expr) = e.head === :macrocall ? Expr(:macrocall, e.args[1], nothing, map(_strip_lines, e.args[3:end])...) :
+    (b = filter(a -> !(a isa LineNumberNode), map(_strip_lines, e.args)); e.head === :block && length(b) == 1 ? b[1] : Expr(e.head, b...))
+_strip_lines(x) = x
+_size(e::Expr) = 1 + sum(_size, e.args; init=0)
+_size(x) = 1
 
 function _walk(f, ex, line)
     ex isa Expr || return line
@@ -61,6 +96,8 @@ end
 function _rule(e::Expr)
     e.head === :<: && last(e.args) === :AbstractFloat && return :abstractfloat_bound
     e.head === :macrocall && e.args[1] === Symbol("@generated") && return :generated
+    e.head === :macrocall && e.args[1] === Symbol("@kernel") && return :solver_kernel
+    e.head === :call && e.args[1] === :launch! && return :solver_kernel
     if e.head ∈ (:function, :(=)) && length(e.args) == 2
         call = _signature_call(e.args[1])
         !isnothing(call) && any(∈(_HARDWARE_NAMES), _argnames(call.args[2:end])) && return :hardware_argument
@@ -71,11 +108,19 @@ function _rule(e::Expr)
         e.head === :(=) && lhs isa Expr && lhs.head === :tuple && !isempty(lhs.args) &&
             lhs.args[1] isa Expr && lhs.args[1].head === :parameters &&
             :mesh ∈ _argnames(lhs.args[1].args) && return :mesh_read
+        e.head === :(=) && lhs isa Expr && lhs.head === :tuple && !isempty(lhs.args) &&
+            lhs.args[1] isa Expr && lhs.args[1].head === :parameters &&
+            any(∈(_CONNECTIVITY), _argnames(lhs.args[1].args)) && return :mesh_traversal
+        !isnothing(call) && call.args[1] isa Symbol && occursin(_CASE_NAME, String(call.args[1])) && return :case_name
     end
     if e.head === :call
         e.args[1] === :Dict && length(e.args) == 1 && return :untyped_lookup
+        e.args[1] ∈ _FILE_CALLS && return :io_leak
+        e.args[1] === :cross && return :geometry_leak
     end
+    e.head === :. && length(e.args) == 2 && e.args[2] isa QuoteNode && e.args[2].value ∈ _MATRIX_INTERNALS && return :matrix_leak
     e.head === :. && length(e.args) == 2 && e.args[2] == QuoteNode(:mesh) && return :mesh_read
+    e.head === :. && length(e.args) == 2 && e.args[2] isa QuoteNode && e.args[2].value ∈ _CONNECTIVITY && return :mesh_traversal
     e.head === :curly && e.args[1] ∈ (:Dict, :Vector, :Array) && :Any ∈ e.args[2:end] && return :untyped_lookup
     e.head === :ref && e.args[1] === :Any && return :untyped_lookup
     any(_is_index, e.args) && !_index_bound_alone(e) && return :nested_index

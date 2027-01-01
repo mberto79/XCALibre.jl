@@ -21,17 +21,20 @@ using XCALibre.Equations
 import XCALibre.Equations as Equations
 using XCALibre.Solvers
 import XCALibre.Driver as Driver
+import XCALibre.Simulate
+using XCALibre.Simulate: is_root
 import XCALibre.Fields: initialise!
 import XCALibre.Solvers: global_max
 import XCALibre.Solvers
 import XCALibre.Calculate
 import XCALibre.Mesh: bounding_box
 import XCALibre.Mesh: _host_mesh, _mesh_quality, _mesh_report
-import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, get_phi, get_values
+import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, get_phi, get_values, checkpoint_state, restore_state!
 import XCALibre.Solve
 import XCALibre.Solve: solve_system!, residual, setReference!
 using XCALibre.IOFormats
-import XCALibre.IOFormats: initialise_writer, attach_state!, write_results, copy_to_cpu, copy_scalarfield_to_cpu, get_data, _sync_polyMesh_order
+import XCALibre.IOFormats: initialise_writer, VTKBinaryWriter, attach_state!, write_results, copy_to_cpu, copy_scalarfield_to_cpu, get_data, _sync_polyMesh_order,
+    _foam_header, _bin_list, _read_foam_lists
 import XCALibre.Mesh: _get_backend
 import XCALibre.Multithread: kernel_backend
 

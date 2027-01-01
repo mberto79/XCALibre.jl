@@ -1,12 +1,13 @@
 export AbstractScheme, AbstractBoundary
 export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
+export patch_index, patch_faces
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
 export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind, TVD
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, BoundedUpwind, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
-export SteadyState, Euler, CrankNicolson
+export SteadyState, Euler, CrankNicolson, BDF2
 export Gauss, Midpoint, LeastSquares
 
 # SUPPORTED DISCRETISATION SCHEMES 
@@ -203,9 +204,9 @@ struct Orthogonal <: DiffusionScheme end
 """
     Corrected()
 
-Laplacian scheme with explicit non-orthogonal correction. A pressure equation is corrected in every
-solve, from the gradient of the current iterate; `ncorrectors` in `run!` adds passes that converge the
-correction within the solve. Other equations take the orthogonal part only.
+Laplacian scheme with explicit non-orthogonal correction, `Γ_f (∇φ)_f⋅k_f A_f` on interior faces (`k_f` the
+part of the face normal not along the cell-centre vector), added at every assembly from the cell gradient of the
+unknown. `ncorrectors` in `run!` adds pressure passes that converge the correction within the solve.
 """
 struct Corrected <: DiffusionScheme end
 
@@ -248,6 +249,28 @@ struct CrankNicolson <: TimeScheme
 end
 CrankNicolson() = CrankNicolson(1.0)
 
+"""
+    BDF2()
+
+Second-order backward differentiation, with every term of the equation at tⁿ⁺¹: the Time term is
+((1 + 2r)/(1 + r) xⁿ⁺¹ - (1 + r) xⁿ + r²/(1 + r) xⁿ⁻¹)/Δtⁿ with r = Δtⁿ/Δtⁿ⁻¹. A- and L-stable, it damps
+the stiff modes (acoustics at low Mach, impulsive starts) that Crank-Nicolson leaves undamped. It keeps
+two old levels and no rate; the first time step of a run is a backward-Euler step.
+"""
+struct BDF2 <: TimeScheme end
+
+# xⁿ⁺¹ ≈ xⁿ + (Δtⁿ/Δtⁿ⁻¹)(xⁿ - xⁿ⁻¹)
+struct LinearExtrapolation end
+@inline predicted(::LinearExtrapolation, x, x0, r) = x + r*(x - x0)
+@inline predicted(::Nothing, x, x0, r) = x
+
+# what the driver keeps for a time scheme: the predictor of explicitly read fields and the number of old levels
+predictor(scheme) = nothing
+predictor(::Union{CrankNicolson,BDF2}) = LinearExtrapolation()
+previous_levels(scheme) = 1
+previous_levels(::SteadyState) = 0
+previous_levels(::BDF2) = 2
+
 
 # SUPPORTED BOUNDARY CONDITIONS 
 
@@ -256,6 +279,34 @@ abstract type AbstractDirichlet <: AbstractBoundary end
 abstract type AbstractNeumann <: AbstractBoundary end
 abstract type AbstractWallFunction <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
+
+# the patch of a bound BC, in place of the user's patch name: its index, faces, the data of a BC with
+# dependencies or storage, and the patch's boundary cells with their faces (for its own launches)
+struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C}
+    index::I
+    faces::R
+    data::D
+    cells::C
+end
+BoundPatch(index, faces) = BoundPatch(index, faces, nothing, nothing)
+Adapt.@adapt_structure BoundPatch
+_bound(bc, p::BoundPatch) = p
+_bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh; pass it through `assign`"))
+
+"""
+    patch_index(bc)
+    patch_faces(bc)
+
+The index of the mesh patch of a bound boundary condition, and the range of its faces.
+"""
+patch_index(bc::AbstractBoundary) = _bound(bc, bc.patch).index
+patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
+# the data the law and hooks of a bound BC read; `nothing` for a BC without dependencies or storage
+patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
+@doc (@doc patch_index) patch_faces
+# bc.ID and bc.IDs_range of today's scripts, until 0.8.0
+Base.getproperty(bc::AbstractBoundary, s::Symbol) =
+    s === :IDs_range ? patch_faces(bc) : s === :ID ? patch_index(bc) : getfield(bc, s)
 
 # a connection pairs the faces of two patches (periodic.jl); stage 12 moves the pairs to the mesh
 connection(bc) = nothing # (faces, partner faces, transform) on the patch that owns the pairs
@@ -267,12 +318,10 @@ y_plus_laminar(E, kappa) = begin
 end
 
 # Kwall function structure and constructor
-struct KWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
-    ID::I 
+struct KWallFunction{P,V} <: AbstractWallFunction
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure KWallFunction
 
 @kwdef struct KWallFunctionValue{F<:Real}
     kappa::F
@@ -297,12 +346,10 @@ KWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = b
         kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
 end
 # Omega wall function structure and constructor
-struct OmegaWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
-    ID::I 
+struct OmegaWallFunction{P,V} <: AbstractWallFunction
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure OmegaWallFunction
 
 @kwdef struct OmegaWallFunctionValue{F<:Real}
     kappa::F
@@ -331,12 +378,10 @@ OmegaWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8)
 end
 
 # Nut wall function structure and constructor
-struct NutWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction 
-    ID::I 
+struct NutWallFunction{P,V} <: AbstractWallFunction
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure NutWallFunction
 
 @kwdef struct NutWallFunctionValue{F<:Real}
     kappa::F
@@ -361,12 +406,10 @@ NutWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) =
     NutWallFunction(name, NutWallFunctionValue(kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
 end
 # Nut mixing-length wall function (LES wall model, no TKE required)
-struct NutMixingLengthWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
-    ID::I
+struct NutMixingLengthWallFunction{P,V} <: AbstractWallFunction
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure NutMixingLengthWallFunction
 
 @kwdef struct NutMixingLengthWallFunctionValue{F<:Real}
     kappa::F

@@ -16,14 +16,15 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!
+using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!, on_step_start!, old, restart_data!, share!
 using XCALibre.Mesh
 using XCALibre.Fields
-import XCALibre.Calculate: _boundary_sngrad, _patch_gradient
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term
+using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, derived!, max_dt, step_limits, params
+import XCALibre.ModelFramework: contract
 using XCALibre.Discretise
-using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value
+using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,
+    ddt_weights, OldSum, BoundaryFace, boundary_flux
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Solve: MinDt, MeanDt, MaxDt
@@ -31,7 +32,7 @@ using XCALibre.Calculate
 using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!,
     check_shift_perpendicular
 using XCALibre.Equations
-using XCALibre.Equations: transpose_stress!, cell_nueff, cell_mueff, CellViscosity
+using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity
 using XCALibre.ModelFramework: _viscous_stress
 using XCALibre.ModelPhysics
 using XCALibre.IOFormats
@@ -41,9 +42,9 @@ using XCALibre.ReferenceFrames: zone_masks!
 
 import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
-import XCALibre.Driver: run!, setup, start!, iterate!, built_on, writes, residuals, slots,
+import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots,
     update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
-    unready_models
+    unready_models, output_fields, checkpoint_state, restore_state!
 using XCALibre.Driver: first_pass, last_pass
 
 include("Solvers_0_functions.jl")

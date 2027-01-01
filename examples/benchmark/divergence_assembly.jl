@@ -34,14 +34,14 @@ div_term(S, flux, phi, grad) = hasmethod(Divergence{S}, Tuple{typeof(flux),typeo
 function bench(S, kind)
     if kind == :vector
         eqn = (Time{SteadyState}(U) + div_term(S, mdotf, U, gradU) - Laplacian{Linear}(nueff, U) ==
-            Source(VectorField(mesh))) → VectorEquation(U, ())
+            Source(VectorField(mesh))) → VectorEquation(mesh, ())
         phi = U
     else
         eqn = (Time{SteadyState}(k) + div_term(S, mdotf, k, gradk) - Laplacian{Linear}(nueff, k) ==
-            Source(ScalarField(mesh))) → ScalarEquation(k, ())
+            Source(ScalarField(mesh))) → ScalarEquation(mesh, ())
         phi = k
     end
-    run() = (discretise!(eqn, phi, config); KA.synchronize(backend))
+    run() = (discretise!(mesh, eqn, phi, config); KA.synchronize(backend))
     t_first = @elapsed run() # includes compilation
     run()
     alloc = @allocated run()

@@ -2,9 +2,11 @@
 # Sutherland viscosity off MPI; schedule independence, KOmegaLKE, ∇ω scheme, viscous work, kinetic-energy flux, film Δt,
 # mixture slip, NIST equations of state and the LES/float-type contracts over every registered model on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
+include(joinpath(@__DIR__, "cases.jl"))
 using XCALibre: limit! # CUDA also exports limit!
 using DelimitedFiles, InteractiveUtils
 const MP = XCALibre.ModelPhysics
+const D = XCALibre.Discretise
 
 cfg(tb) = Configuration(solvers=(;), schemes=(U=Schemes(),), boundaries=nothing, hardware=backend_hardware(tb),
     runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
@@ -21,8 +23,8 @@ const WF = test_mesh_2d(12, 6; lengths=(0.06, 0.02), jitter=0.1)
 const WF_U = [10.0, 0.0, 0.0]
 const WF_K = (50*1e-5/(KWallFunction(:bottom).value.cmu^0.25*
     minimum(WF.faces[f].delta for n ∈ (:bottom, :right) for f ∈ patch(WF, n))))^2
-emptied(bc) = typeof(bc)(bc.ID, bc.value, typeof(bc.IDs_range)(1, 0))
-empty_on(bcs, names) = map(bc -> any(n -> bc.ID == boundary_index(WF.boundaries, n), names) ? emptied(bc) : bc, bcs)
+emptied(bc) = typeof(bc).name.wrapper(XCALibre.Discretise.BoundPatch(patch_index(bc), typeof(patch_faces(bc))(1, 0)), bc.value)
+empty_on(bcs, names) = map(bc -> any(n -> patch_index(bc) == boundary_index(WF.boundaries, n), names) ? emptied(bc) : bc, bcs)
 
 function wf_model(tb; rho=1.0)
     m = backend_mesh(tb, WF)
@@ -34,15 +36,17 @@ function wf_model(tb; rho=1.0)
     m, model
 end
 
-# the wall velocity is read from the face values of ∇U
+wf_data(m, model, bcs; Uf=FaceVectorField(m)) = D.bind_data(bcs, (; model.fluid.rho, model.fluid.nu,
+    model.momentum.U, Uf, model.turbulence.k), m)
+
+# the wall velocity is read from the face values of U
 function wall_production(tb; walls=(:bottom,), empty=(), Uwall=nothing, kw...)
     m, model = wf_model(tb; kw...)
     bcs = assign(region=m, (k=[n ∈ walls ? KWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).k
     Uf = FaceVectorField(m)
     isnothing(Uwall) || initialise!(Uf, Uwall)
-    gradU = Grad(model.momentum.U; mesh=m, bcs=Prefilled(), buffer=Uf)
     P = ScalarField(m)
-    MP.correct_production!(P, empty_on(bcs, empty), model, gradU, (hardware=backend_hardware(tb),))
+    D.cell_sources!((Production(P),), wf_data(m, model, (k=empty_on(bcs, empty),); Uf).k, m)
     gather_cells(tb, m, P.values)
 end
 
@@ -62,16 +66,17 @@ end
     @test all(iszero, wall_production(TB; Uwall=WF_U)[bottom]) # wall moving with the fluid: no shear
 
     m, model = wf_model(TB)
+    nut = model.turbulence.nut
+    bottom_nut(bcs) = (nutf = FaceScalarField(m);
+        correct_boundaries!(m, nutf, nut, wf_data(m, model, (nut=bcs,)).nut, 0.0, cfg(TB));
+        Array(nutf.values)[patch_faces(bcs[boundary_index(WF.boundaries, :bottom)])])
     nbcs = assign(region=m, (nut=[n === :bottom ? NutWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
-    nutf = FaceScalarField(m)
-    MP.correct_eddy_viscosity!(nutf, empty_on(nbcs, (:bottom,)), model, (hardware=backend_hardware(TB),))
-    @test all(iszero, Array(nutf.values))
-    MP.correct_eddy_viscosity!(nutf, nbcs, model, (hardware=backend_hardware(TB),))
-    @test any(>(0), Array(nutf.values)) || isempty(nbcs[boundary_index(WF.boundaries, :bottom)].IDs_range)
+    @test isempty(bottom_nut(empty_on(nbcs, (:bottom,))))
+    @test any(>(0), bottom_nut(nbcs)) || isempty(patch_faces(nbcs[boundary_index(WF.boundaries, :bottom)]))
     # the mixing-length condition sets wall-cell nut, and exchanges it
     mbcs = assign(region=m, (nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
-    MP.correct_eddy_viscosity!(nutf, mbcs, model, (hardware=backend_hardware(TB),))
-    is_distributed(TB) && @test check_ghosts(model.turbulence.nut) == 0
+    bottom_nut(mbcs)
+    is_distributed(TB) && @test check_ghosts(m, nut) == 0
 end
 
 # NEW SECTION: bound! on every backend
@@ -87,9 +92,9 @@ const BND_REF = [bound_cell(BND_PHI, i) for i ∈ eachindex(BND_PHI)]
 function bounded(tb)
     m = backend_mesh(tb, BND)
     phi = ScalarField(m)
-    initialise!(phi, wavy)
+    initialise!(m, phi, wavy)
     config = cfg(tb)
-    MP.bound!(phi, config)
+    MP.bound!(m, phi)
     m, phi, config
 end
 
@@ -98,7 +103,7 @@ end
     @test maxdiff(r, BND_REF) <= 1e-14*scale(r)
     if is_distributed(TB)
         m, phi, config = bounded(TB)
-        @test check_ghosts(phi) == 0
+        @test check_ghosts(m, phi) == 0
     end
 end
 
@@ -120,7 +125,8 @@ if !is_distributed(TB)
             config = Configuration(solvers=(;), schemes=(;), boundaries=bcs, hardware=backend_hardware(TB),
                 runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
             initialise!(model.energy.T, 300.0)
-            MP.temperature_to_energy!(model, model.energy.T, model.energy.he)
+            (; he, T) = model.energy
+            he.values .= MP.energy.(Ref(model.energy.params), T.values, model.fluid.cp.values, model.fluid.gamma.values)
             Psif = FaceScalarField(m)
             MP.thermo_Psi!(model, Psif, 5.0, config)
             # internal energy reads the same functor value as cv*T
@@ -129,23 +135,56 @@ if !is_distributed(TB)
         end
     end
 
-    @testset "Sutherland viscosity" begin
+    @testset "Sutherland viscosity; test_material" begin
         m = backend_mesh(TB, TINY)
         mu, Tr, S = 1.8e-5, 288.15, 110.4
         model = Physics(time=Steady(), fluid=Fluid{WeaklyCompressible}(nu=Viscosity{SutherlandViscosity}(mu_ref=mu,
             T_ref=Tr, S=S), cp=1000.0, gamma=1.4, Pr=0.7), turbulence=RANS{Laminar}(),
             energy=Energy{SensibleEnthalpy}(Tref=Tr), domain=m)
         initialise!(model.fluid.rho, 2.0)
+        (; nu, nuf, rho) = model.fluid
+        gas = XCALibre.ModelFramework.Bound(MP.material(model.fluid), (; nu, nuf, rho, model.energy.T), m)
         for T ∈ (300.0, 150.0)
             initialise!(model.energy.T, T)
-            update_viscosity!(model.fluid, model.energy, cfg(TB))
+            XCALibre.ModelFramework.update!(gas)
             @test all(Array(model.fluid.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
         end
+        TB.name === :cpu && foreach(XCALibre.Testing.test_material, (MP.material(model.fluid),
+            MP.Newtonian(1e-3, 1.0), MP.ConductingSolid(8000.0, 500.0, 16.0)))
     end
+end
+
+# NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields
+function lke_fields(tb)
+    model, config, kw = incompressible(tb; iterations=4, turbulence=RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)), variant=true)
+    cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
+    m, t = model.domain, model.turbulence
+    [SVector(k, ω, kl, νt) for (k, ω, kl, νt) ∈ zip((gather_cells(tb, m, f.values) for f ∈ (t.k, t.omega, t.kl, t.nut))...)]
+end
+@testset "KOmegaLKE matches the serial run" begin
+    on_backend(lke_fields; rtol=1e-8)
 end
 
 # NEW SECTION: host rows
 if TB.name === :cpu
+    # G1: after a rebuilt setup, a restored snapshot repeats the steps that followed it, bitwise
+    @testset "every built-in model passes test_model" begin
+        for t ∈ MODELS
+            test_model(t, () -> (t isa LES ? les : incompressible)(TB; iterations=4, turbulence=t)[1:2])
+        end
+        for e ∈ (SensibleEnthalpy, InternalEnergy)
+            test_model(Energy{e}(Tref=288.15), () -> compressible(TB; iterations=4, energy=e)[1:2])
+        end
+        test_model(Energy{Conduction}(), () -> conduction(TB; iterations=4, transient=true)[1:2])
+        test_model(Energy{TotalEnergy}(), () -> godunov(TB; iterations=4, energy=Energy{TotalEnergy}())[1:2])
+    end
+
+    @testset "Godunov with energy = TotalEnergy() is today's supersonic case" begin
+        run(energy) = (c = godunov(TB; iterations=3, energy); cd(() -> run!(Simulation(c[1], c[2]; c[3]...)), mktempdir()))
+        a, b = run(Energy{SensibleEnthalpy}(Tref=0.0)), run(Energy{TotalEnergy}())
+        @test all(n -> a[n].values == b[n].values, (:p, :T, :rhoE)) && a[:U].x.values == b[:U].x.values
+    end
+
     @testset "schedule independence: bound! and the MFaceBased limiter" begin
         n = length(BND_PHI)
         @test any(BND_PHI[i] < 0 && any(j -> BND_PHI[j] < 0, nbrs(BND, i)) for i ∈ 1:n)
@@ -153,7 +192,7 @@ if TB.name === :cpu
         foreach(i -> inplace[i] = bound_cell(inplace, i), 1:n)
         @test inplace != BND_REF
         phi = ScalarField(BND)
-        @test all(w -> (phi.values .= BND_PHI; with_launch(() -> MP.bound!(phi, cfg(SERIAL)), Hardware(backend=CPU(),
+        @test all(w -> (phi.values .= BND_PHI; with_launch(() -> MP.bound!(BND, phi), Hardware(backend=CPU(),
             workgroup=w)); phi.values == BND_REF), (1, 3, 16, n))
 
         (; cells, faces, cell_faces, cell_neighbours) = BND
@@ -209,40 +248,39 @@ if TB.name === :cpu
         initialise!(model.turbulence.omega, ω)
         initialise!(model.turbulence.nut, k/ω)
         turbulence isa RANS{KOmegaLKE} && initialise!(model.turbulence.kl, kl)
-        rDf = FaceScalarField(LKEM); initialise!(rDf, 1.0)
-        p_eqn = (-Laplacian{Linear}(rDf, p) == -Source(ScalarField(LKEM))) → ScalarEquation(p, bcs.p)
-        rans, config = MP.initialise(model.turbulence, model, FaceScalarField(LKEM), p_eqn, config;
-            region=Region(:main, LKEM, Clock(), (;), config))
-        model, rans, config
+        fill!(model.momentum.mdotf.values, 0)
+        # the region binds the wall functions' fields by name
+        region = Region(:main, LKEM, Clock(), XCALibre._legacy_fields(model), config)
+        model, first(XCALibre.Driver.bind_model(model.turbulence.params, region))
     end
 
     @testset "∇ω uses the omega gradient scheme: KOmegaSST" begin
-        _, rans, _ = lke_setup(RANS{KOmegaSST}(walls=(:bottom,)))
+        _, rans = lke_setup(RANS{KOmegaSST}(walls=(:bottom,)))
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
     end
 
     @testset "KOmegaLKE: diffusivities, production double contraction, ∇ω scheme" begin
-        model, rans, config = lke_setup(RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)))
+        model, rans = lke_setup(RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)))
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
-        (; U) = model.momentum
-        gradU = Grad(U; mesh=LKEM, bcs=config.boundaries.U)
+        gradU = rans.∇U
         grad!(gradU) # the solver's refresh, which models read
-        MP.turbulence!(rans, model, StrainRate(gradU, XCALibre.Calculate.T(gradU), U), 1, config)
+        XCALibre.ModelFramework.update!(rans)
         (; nu, k, kl, ω) = LKE
-        (; σk, σω, σkL, Cω1) = model.turbulence.coeffs
-        γ, y, ωn = rans.γ.values, model.turbulence.y.values, model.turbulence.omega.values
+        (σk, σω, σkL) = (rans.params.sigma_k, rans.params.sigma_omega, rans.params.sigma_kl)
+        γ, y, kn, ωn = rans.γ.values, rans.y.values, rans.k.values, rans.omega.values
         @test count(<(0.99), γ) > length(γ) ÷ 50
-        @test rans.nueffωS.values ≈ nu .+ σω .* γ .* k ./ ω rtol=1e-12
-        @test rans.nueffkS.values ≈ nu .+ σk .* γ .* k ./ max.(ωn, 1e-15) rtol=1e-12 # ω after its solve
-        (; nueffkL, nueffk, nueffω) = rans.work
+        cellvalues(p) = [p[i] for i ∈ eachindex(γ)]
+        @test cellvalues(rans.νω.field) ≈ nu .+ σω .* γ .* kn ./ ωn rtol=1e-12
+        @test cellvalues(rans.νk.field) ≈ nu .+ σk .* γ .* kn ./ ωn rtol=1e-12
+        (nueffkL, nueffk, nueffω) = (rans.νkL.result, rans.νk.result, rans.νω.result)
         wall, inlet = patch(LKEM, :bottom), patch(LKEM, :left)
         @test all(f -> nueffkL.values[f] ≈ nu && nueffk.values[f] ≈ nu && nueffω.values[f] ≈ nu, wall) # k = kl = 0
         c = LKEM.boundary_cellsID[inlet]
         @test nueffk.values[inlet] ≈ nu .+ σk .* γ[c] .* k ./ ω rtol=1e-12
         @test nueffω.values[inlet] ≈ nu .+ σω .* γ[c] .* k ./ ω rtol=1e-12
         @test nueffkL.values[inlet] ≈ nu .+ σkL .* sqrt(kl) .* y[c] rtol=1e-12
-        # Pω = Cω1 Pk - (2/3) Cω1 divU ω with ω = ω0 when the source is built
-        Pk = rans.work.Pω.values ./ Cω1 .+ (2/3) .* rans.divU.values .* ω
+        # the production per unit νt S² = 2 dev(S):dev(S) is the double contraction 2∇U:dev(S), not a matrix product
+        Pk = cellvalues(rans.S2)
         Sd(g) = 0.5*(g + g') - tr(g)/3*I
         contraction = [2*sum(gradU[i] .* Sd(gradU[i])) for i ∈ eachindex(Pk)]
         product = [sum((2*gradU[i])*Sd(gradU[i])) for i ∈ eachindex(Pk)]
@@ -259,18 +297,18 @@ if TB.name === :cpu
         walls = slip ? [Slip(:bottom), Slip(:top)] : [Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [Uw, 0.0, 0.0])]
         bcs = assign(region=VWM, (U=[Zerogradient(:left), Zerogradient(:right), walls...],)).U
         config = cfg(SERIAL)
-        U = VectorField(VWM); initialise!(U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
+        U = VectorField(VWM); initialise!(VWM, U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
         gradU = Grad(U; mesh=VWM, bcs=Prefilled())
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
         Uf = FaceVectorField(VWM)
-        interpolate!(Uf, U)
-        correct_boundaries!(Uf, U, bcs, 0.0, config)
+        interpolate!(VWM, Uf, U)
+        correct_boundaries!(VWM, Uf, U, bcs, 0.0, config)
         muf = FaceScalarField(VWM); muf.values .= μ
         muc = ScalarField(VWM); muc.values .= μ
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
         work, diss = ScalarField(VWM), ScalarField(VWM)
-        MP.viscous_work!(work, muf, muc, U, Uf, gradU, mdotf, bcs, 0.0, config)
-        MP.viscous_dissipation!(diss, muc.values, gradU, bcs, config)
+        XCALibre.Calculate.viscous_work!(VWM, work, muf, muc, U, Uf, gradU, mdotf, bcs, 0.0)
+        MP.viscous_dissipation!(diss, muc.values, gradU, bcs, VWM)
         work.values, diss.values, Uw
     end
 
@@ -304,7 +342,7 @@ if TB.name === :cpu
         linear(f) = faces[f].weight*phi.values[faces[f].ownerCells[1]] + (1 - faces[f].weight)*phi.values[faces[f].ownerCells[2]]
         for (S, val) ∈ ((Upwind, upwind), (BoundedUpwind, upwind), (Linear, linear), (LUST, f -> 0.75linear(f) + 0.25upwind(f)))
             phif = FaceScalarField(mesh); phif.values .= -1
-            MP.kinetic_face!(phif, phi, phi, nothing, mdotf, S())
+            MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, S())
             @test all(==(-1), phif.values[1:nb]) # boundary faces untouched
             @test all(f -> phif.values[f] ≈ val(f), internal)
             S === BoundedUpwind && continue
@@ -316,8 +354,8 @@ if TB.name === :cpu
             end
         end
         phif, phiu = FaceScalarField(mesh), FaceScalarField(mesh)
-        MP.kinetic_face!(phif, phi, phi, nothing, mdotf, Upwind())
-        interpolate!(phiu, phi, Upwind(), mdotf, ())
+        MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, Upwind())
+        interpolate!(mesh, phiu, phi, Upwind(), mdotf, ())
         @test phif.values[internal] == phiu.values[internal]
     end
 
@@ -340,7 +378,7 @@ if TB.name === :cpu
             he = ScalarField(mesh); he.values .= 5 .- K.values
             Kf = FaceScalarField(mesh); Kf.values .= -1
             g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, mesh, nothing, bcs.he)
-            MP.kinetic_face!(Kf, K, he, g, mdotf, s)
+            MP.kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
             Kf, he, g
         end
         for s ∈ (LinearUpwind(), LimitedLinearUpwind(), Upwind())
@@ -505,12 +543,8 @@ if TB.name === :cpu
         mesh32 = test_mesh_2d(10, 8; jitter=0.15, float_type=Float32)
         for m ∈ MODELS
             @testset "$(model_name(m)) coefficients" begin
-                # open: KOmegaLKE and WALE keep Float64/Int coefficients on a Float32 mesh
-                if model_name(m) ∈ (:KOmegaLKE, :WALE)
-                    @test_broken all(c -> c isa Float32, values(m(mesh32).coeffs))
-                else
-                    @test all(c -> c isa Float32, values(m(mesh32).coeffs))
-                end
+                p = m(mesh32).params
+                @test all(f -> !(getfield(p, f) isa AbstractFloat) || getfield(p, f) isa Float32, fieldnames(typeof(p)))
             end
         end
 
@@ -524,14 +558,14 @@ if TB.name === :cpu
             for i ∈ eachindex(v0)]
         @test count(neg) > 0 && ref(Float32) != ref(Float64)
         phi = ScalarField(mesh32); phi.values .= v0
-        MP.bound!(phi, cfg(SERIAL))
+        MP.bound!(mesh32, phi)
         @test eltype(phi.values) === Float32 && phi.values == ref(Float32)
 
         k, nu, y, cmu, kappa, E = 1f-2, 1f-5, 1f-3, 9f-2, 41f-2, 98f-1
-        @test (@inferred MP.y_plus(k, nu, y, cmu)) isa Float32
-        @test (@inferred MP.ω_log(k, y, cmu, kappa)) isa Float32
-        @test (@inferred MP.nut_wall(nu, 30f0, kappa, E)) isa Float32
-        @test MP.y_plus(1e-2, 1e-5, 1e-3, 0.09) == 0.09^0.25*1e-3*sqrt(1e-2)/1e-5
+        @test (@inferred D.y_plus(k, nu, y, cmu)) isa Float32
+        @test (@inferred D.ω_log(k, y, cmu, kappa)) isa Float32
+        @test (@inferred D.nut_wall(nu, 30f0, kappa, E)) isa Float32
+        @test D.y_plus(1e-2, 1e-5, 1e-3, 0.09) == 0.09^0.25*1e-3*sqrt(1e-2)/1e-5
 
         gradU = [SMatrix{3,3,Float32}(1:9)]
         S = StrainRate(gradU, nothing, nothing)

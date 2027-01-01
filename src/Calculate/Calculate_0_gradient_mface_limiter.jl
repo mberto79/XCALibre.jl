@@ -13,7 +13,7 @@ MFaceBased(mesh::AbstractMesh) = MFaceBased()
 function limit!(lim::MFaceBased, ∇φ, φ, work)
     (; cells, faces, cell_faces, cell_neighbours) = ∇φ.mesh
     launch!(_limit_gradient!, length(cells), lim, ∇φ.result, φ, cells, faces, cell_faces, cell_neighbours)
-    exchange!(∇φ.result) # ghost updates depend on faces absent locally
+    exchange!(∇φ.mesh, ∇φ.result) # ghost updates depend on faces absent locally
 end
 
 # One work item per cell, visiting its internal faces in order: only this cell's gradient

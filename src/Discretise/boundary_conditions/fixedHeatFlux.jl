@@ -7,8 +7,7 @@ export FixedHeatFlux
 Fixed wall heat flux boundary condition for a temperature field.
 
 # Inputs
-- `ID` Name of the boundary given as a symbol (e.g. `:tankWall`). Internally it
-  gets replaced with the boundary index ID.
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `value` Heat flux in W/m^2, **positive into the domain**.
 
 # Example
@@ -30,40 +29,9 @@ The coefficient is independent of `keff`: prescribing the flux prescribes the
 whole term. That also means `q = 0` reduces exactly to `Zerogradient`, which
 returns `(0, 0)` — a useful cross-check on the sign.
 """
-struct FixedHeatFlux{I,V,R<:UnitRange} <: AbstractNeumann
-    ID::I
+struct FixedHeatFlux{P,V} <: AbstractNeumann
+    patch::P
     value::V
-    IDs_range::R
-end
-Adapt.@adapt_structure FixedHeatFlux
-
-
-
-@define_boundary FixedHeatFlux Laplacian{Linear} begin
-    area = faces.area[fID]
-    0.0, -term.sign*bc.value*area
 end
 
-@define_boundary FixedHeatFlux Divergence{Linear} begin
-    ap = term.sign*(term.flux[fID])
-    ap, 0.0
-end
-
-@define_boundary FixedHeatFlux Divergence{Upwind} begin
-    ap = term.sign*(term.flux[fID])
-    ap, 0.0
-end
-
-@define_boundary FixedHeatFlux Divergence{LUST} begin
-    ap = term.sign*(term.flux[fID])
-    ap, 0.0
-end
-
-# Bounded: upwind (ap, 0) minus ap on the diagonal -> (0, 0)
-@define_boundary FixedHeatFlux Divergence{BoundedUpwind} begin
-    0.0, 0.0
-end
-
-@define_boundary FixedHeatFlux Si begin
-    0.0, 0.0
-end
+@inline boundary_law(bc::FixedHeatFlux, face, data, step) = DiffusiveFlux(bc.value)

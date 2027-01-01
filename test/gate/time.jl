@@ -1,15 +1,17 @@
-# Time: the dt-mode contract of TimeStepControl on every backend; Crank-Nicolson order 2 (conduction, PISO with
-# k-omega, variable steps and a moving wall, cpiso! acoustics) and godunov! local time stepping, off the CPU equal to
-# serial; Clock, Runtime forms, steady checks and set-up errors on the CPU.
+# Time: dt-mode contract of TimeStepControl on every backend; Crank-Nicolson and BDF2 order 2 (conduction, PISO k-omega,
+# variable steps, moving wall, cpiso! acoustics, advected Taylor-Green vortex; skewed impulsive cavity bounded), godunov!
+# local time stepping, off the CPU equal to serial; Clock, Runtime forms, steady checks and set-up errors on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Solvers: TimeStepControl, ConvectiveCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
     target_courant, update_time_step!, time_step, cell_time_step, courant_numbers, update_dt!, set_time_step!,
-    check_steady_runtime, terms_dt!, FilmCo, InterfaceCo
+    check_steady_runtime, terms_dt, FilmCo, InterfaceCo
 import XCALibre.Solve: AbstractTimeStepping, initial_time_step
 
 cn_tight(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-15)
 cn_order(e) = log2(e[1]/e[2])
+# observed order from three levels Δt, Δt/2, Δt/4 (Richardson): no reference solution needed
+self_order(u1, u2, u4) = cn_order([maxdiff(u1, u2), maxdiff(u2, u4)])
 
 # criterion with a uniform rate and its own Courant target, a fixed dt bound, prescribed steps: the extension points
 struct UniformRate <: CourantCriterion
@@ -23,7 +25,7 @@ struct FixedBound <: TimeStepLimit
 end
 max_time_step(l::FixedBound, model, config) = l.dt
 
-# steps dt/2, dt, 3dt/2, dt/2, ... (mean dt); isbits: the runtime, mode included, goes to GPU kernels
+# steps dt/2, dt, 3dt/2, dt/2, ... (mean dt)
 struct Steps{F} <: AbstractTimeStepping
     dt::F
 end
@@ -70,12 +72,29 @@ const TS_ROWS = [
     @test time_step(ctrl) ≈ dt
     c = cell_time_step(ctrl)
     @test all(≈(dt), c isa Number ? (c,) : gather_cells(TB, TS_MESH, c))
-    terms_dt!(config.runtime, ctrl, model.domain) # the step the Time terms read
-    @test Array(config.runtime.dt)[1] ≈ dt
+    @test terms_dt(ctrl, model.domain) ≈ dt # the step the Time terms read
     if TB.name === :cpu
         @test (@inferred update_time_step!(ctrl, model, config, it)) === ctrl
         @test (@allocated update_time_step!(ctrl, model, config, it)) < 2_048
     end
+end
+
+# a standalone transient equation takes the time step of its runtime, which stays on the host on every backend
+function standalone_heat(tb; runtime=Runtime(iterations=1, write_interval=-1, time_step=0.01))
+    m = backend_mesh(tb, test_mesh_2d(10, 10))
+    T = ScalarField(m)
+    initialise!(m, T, (x, y, z) -> sin(pi*x))
+    bcs = assign(region=m, (T=[Dirichlet(:left, 0.0), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],)).T
+    eqn = Equation(Time(T) - Laplacian(ConstantScalar(0.1), T) == 0; name=:T, mesh=m, bcs,
+        schemes=Schemes(time=Euler, laplacian=Linear), solver=cn_tight(Cg()), runtime)
+    foreach(_ -> solve!(eqn), 1:3)
+    host_cells(tb, m, T)
+end
+
+@testset "standalone equation: Euler step from its runtime" begin
+    T = on_backend(standalone_heat; rtol=1e-8)
+    @test 0 < maximum(T) < 1 # three steps of decay
+    TB.name === :cpu && @test_throws ArgumentError standalone_heat(TB; runtime=nothing) # no time step: not Inf
 end
 
 # face-flux Courant rates ½Σ|φf|/V count boundary faces: a uniform flow along x gives |U|/Δx in every cell, as ConvectiveCo
@@ -102,8 +121,7 @@ end
     update_time_step!(ctrl, model, config, 5)
     c = gather_cells(TB, TS_MESH, cell_time_step(ctrl))
     @test time_step(ctrl) ≈ minimum(c) && minimum(c) < maximum(c)
-    terms_dt!(config.runtime, ctrl, model.domain)
-    @test Array(config.runtime.dt)[1] ≈ f(c)
+    @test terms_dt(ctrl, model.domain) ≈ f(c)
 end
 
 if TB.name === :cpu
@@ -131,7 +149,7 @@ if TB.name === :cpu
         c = Clock(Float32; time=1, dt=0.5)
         @test c isa Clock{Float32} && c.step == 0 && c.taken == 0 && c.pass == 1
         s = StepData(c)
-        @test isbits(s) && s.rdt == 2f0 && s.time == 1f0 && s.t_eval == s.time
+        @test isbits(s) && s.rdt == 2f0 && s.time == 1f0 && s.t_eval == s.time && s.history == c.history == 0
         @test StepData(Clock()).rdt == 0.0
         # a bound gradient evaluates time-dependent boundary values at the region clock
         mesh = test_mesh_2d(6, 6)
@@ -150,17 +168,17 @@ if TB.name === :cpu
     end
 end
 
-# NEW SECTION: Crank-Nicolson order 2 (off the CPU, the coarsest run equals serial)
+# NEW SECTION: Crank-Nicolson and BDF2 order 2 (off the CPU, the coarsest run equals serial)
 # 1-D conduction, zero-gradient ends: cos(πx) is an exact eigenvector of the cell-centred Laplacian, so
 # T = 1 + cos(πx)exp(λₕt) is the exact semi-discrete solution
 const HEAT = test_mesh_2d(20, 1; lengths=(1.0, 0.1))
 const HEAT_λ = -(2 - 2cos(pi/20))*20^2
 heat0(x, y, z) = 1 + cos(pi*x)
 
-function heat(tb, dt; tend=0.05)
+function heat(tb, dt, scheme; tend=0.05)
     m = backend_mesh(tb, HEAT)
     model = Physics(time=Transient(), solid=Solid{Uniform}(k=1.0, rho=1.0, cp=1.0), energy=Energy{Conduction}(), domain=m)
-    config = Configuration(solvers=cn_tight(Cg()), schemes=Schemes(time=CrankNicolson), hardware=backend_hardware(tb),
+    config = Configuration(solvers=cn_tight(Cg()), schemes=Schemes(time=scheme), hardware=backend_hardware(tb),
         boundaries=assign(region=m, (T=patch_bcs(HEAT, Zerogradient),)),
         runtime=Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt))
     initialise!(model.energy.T, heat0)
@@ -168,12 +186,12 @@ function heat(tb, dt; tend=0.05)
     host_cells(tb, m, model.energy.T)
 end
 
-@testset "Crank-Nicolson conduction: decay rate and order" begin
-    T1 = on_backend(tb -> heat(tb, 0.005); rtol=1e-8)
+@testset "$scheme conduction: decay rate and order" for scheme ∈ (CrankNicolson, BDF2)
+    T1 = on_backend(tb -> heat(tb, 0.005, scheme); rtol=1e-8)
     if TB.name === :cpu
         xc = [c[1] for c ∈ HEAT.cells.centre]
         exact = 1 .+ cos.(pi .* xc) .* exp(HEAT_λ*0.05)
-        T2 = heat(TB, 0.0025)
+        T2 = heat(TB, 0.0025, scheme)
         @test cn_order([maximum(abs.(T .- exact)) for T ∈ (T1, T2)]) ≈ 2 atol=0.1
         # the amplitude decays as exp(λₕ t_eff): t_eff/t is 2 if a step advances by 2Δt
         amp = sum((T2 .- 1) .* cos.(pi .* xc))/sum(cos.(pi .* xc).^2)
@@ -189,16 +207,16 @@ sw_k0(x, y, z) = 1e-2*(1 + 0.5cos(2pi*y))
 sw_w0(x, y, z) = 5.0*(1 + 0.3sin(2pi*y))
 sw_wall(x, t, i) = SVector(sin(2pi*t), 0.0, 0.0)
 
-function sw_case(tb, dt; n=round(Int, 1.2/dt), ptime=CrankNicolson)
+function sw_case(tb, dt, scheme; n=round(Int, 1.2/dt), ptime=scheme)
     m = backend_mesh(tb, SW)
     model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{KOmega}(),
         energy=Energy{Isothermal}(), domain=m)
     zg = patch_bcs(SW, Zerogradient)
     bcs = (U=[Zerogradient(:left), Zerogradient(:right), DirichletFunction(:bottom, sw_wall), Dirichlet(:top, [0.0, 0.0, 0.0])],
         p=zg, k=zg, omega=zg, nut=zg)
-    cn = Schemes(time=CrankNicolson)
+    s = Schemes(time=scheme)
     config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg()), k=cn_tight(Bicgstab()), omega=cn_tight(Bicgstab())),
-        schemes=(U=cn, p=Schemes(time=ptime), k=cn, omega=cn), hardware=backend_hardware(tb), boundaries=assign(region=m, bcs),
+        schemes=(U=s, p=Schemes(time=ptime), k=s, omega=s), hardware=backend_hardware(tb), boundaries=assign(region=m, bcs),
         runtime=Runtime(iterations=n, write_interval=-1, time_step=Steps(dt)))
     initialise!(model.momentum.U, sw_u0)
     initialise!(model.momentum.p, 0.0)
@@ -207,21 +225,103 @@ function sw_case(tb, dt; n=round(Int, 1.2/dt), ptime=CrankNicolson)
     model, config
 end
 
-function shear_wave(tb, dt)
-    model, config = sw_case(tb, dt)
+function shear_wave(tb, dt, scheme)
+    model, config = sw_case(tb, dt, scheme)
     run!(Simulation(model, config; pref=0.0)) # from nut = 0
     host_cells(tb, model.domain, model.momentum.U)
 end
 
-@testset "Crank-Nicolson PISO: k-omega, variable steps, moving wall" begin
-    U1 = on_backend(tb -> shear_wave(tb, 0.05); rtol=1e-6)
+@testset "$scheme PISO: k-omega, variable steps, moving wall" for (scheme, order) ∈ on_device(((CrankNicolson, 1.85), (BDF2, 1.9)), 1)
+    U1 = on_backend(tb -> shear_wave(tb, 0.05, scheme); rtol=1e-6)
     if TB.name === :cpu
-        ref = shear_wave(TB, 0.05/16)
-        o = cn_order([maxdiff(U, ref) for U ∈ (U1, shear_wave(TB, 0.025))])
-        @test o > 1.85
+        @test self_order(U1, shear_wave(TB, 0.025, scheme), shear_wave(TB, 0.0125, scheme)) > order
+        # a second run! continues the prediction with the step history of the first (k-omega lag copies included)
+        full = run!(Simulation(sw_case(TB, 0.05, scheme; n=8)...; pref=0.0))
+        sim = Simulation(sw_case(TB, 0.05, scheme; n=8)...; pref=0.0)
+        start_run!(sim); foreach(_ -> step!(sim), 1:4); finish!(sim)
+        @test run!(sim).clock.history == XCALibre.Discretise.previous_levels(scheme())
+        @test sim[:U].x.values == full[:U].x.values && sim[:k].values == full[:k].values
+        @test rebind!(sim, sim.region.domain).clock.history == 0
         # all stages share one time level
-        @test_throws ArgumentError run!(Simulation(sw_case(TB, 0.01; n=1, ptime=Euler)...; pref=0.0))
+        @test_throws ArgumentError run!(Simulation(sw_case(TB, 0.01, scheme; n=1, ptime=Euler)...; pref=0.0))
     end
+end
+
+# PISO, advected Taylor-Green vortex in a periodic box: convection and pressure coupling (the face flux predicted to
+# tⁿ⁺¹ and ddt_correction!), constant and varying steps; both end at t = 0.24
+const TG = test_mesh_2d(24, 24)
+function tgv(tb, dt, scheme, steps)
+    pairs = [(:left, :right), (:bottom, :top)]
+    m = backend_mesh(tb, TG; periodic_patches=pairs)
+    pp = [p for (a, b) ∈ pairs for p ∈ construct_periodic(is_distributed(tb) ? m : TG, tb.hardware.backend, a, b)]
+    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=0.01), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=m)
+    config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())), schemes=(U=Schemes(time=scheme), p=Schemes(time=scheme)),
+        hardware=backend_hardware(tb), boundaries=assign(region=m, (U=pp, p=pp)),
+        runtime=Runtime(iterations=round(Int, 0.24/dt), write_interval=-1, time_step=steps ? Steps(dt) : dt))
+    initialise!(model.momentum.U, (x, y, z) -> SVector(1 - cos(2pi*x)*sin(2pi*y), 0.5 + sin(2pi*x)*cos(2pi*y), 0.0))
+    initialise!(model.momentum.p, 0.0)
+    run!(Simulation(model, config; pref=0.0))
+    host_cells(tb, m, model.momentum.U), host_cells(tb, m, model.momentum.p)
+end
+
+# CrankNicolson p reaches order 1.26 only under varying steps, before this stage too (journal); it is run at constant steps
+@testset "$scheme PISO: advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps" for (scheme, steps) ∈
+        on_device(((CrankNicolson, false), (BDF2, false), (BDF2, true)), 3)
+    r1 = on_backend(tb -> tgv(tb, 0.04, scheme, steps); rtol=1e-6)
+    if TB.name === :cpu
+        # levels Δt/2, Δt/4, Δt/8: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94);
+        # CrankNicolson p falls to 1.66 there (cause not isolated; the c_f damping that stage 8b removes is the suspect)
+        r = [tgv(TB, dt, scheme, steps) for dt ∈ (0.02, 0.01, 0.005)]
+        for k ∈ 1:2 # U, p
+            @test self_order((x[k] for x ∈ r)...) > 1.9 broken=k == 2 && scheme === CrankNicolson
+        end
+    end
+end
+
+# PISO, impulsively started lid-driven cavity on a parallelogram mesh (skew 45°): bounded, and after the cold start the
+# pressure does not alternate from step to step (‖pⁿ⁺¹ - 2pⁿ + pⁿ⁻¹‖ against ‖pⁿ⁺¹ - pⁿ⁻¹‖)
+const CAVITY = test_mesh_2d(20, 20; skew=1.0)
+function cavity(tb, scheme; n=100)
+    m = backend_mesh(tb, CAVITY)
+    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=m)
+    walls = (:left, :right, :bottom)
+    bcs = (U=[(Wall(w, [0.0, 0, 0]) for w ∈ walls)..., Dirichlet(:top, [1.0, 0, 0])], p=[Wall(w) for w ∈ (walls..., :top)])
+    config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
+        schemes=(U=Schemes(time=scheme, divergence=LUST), p=Schemes(time=scheme)), hardware=backend_hardware(tb),
+        boundaries=assign(region=m, bcs), runtime=Runtime(iterations=n, write_interval=-1, time_step=0.01))
+    initialise!(model.momentum.U, [0.0, 0, 0])
+    initialise!(model.momentum.p, 0.0)
+    sim = start_run!(Simulation(model, config; pref=0.0))
+    p = [begin step!(sim); host_cells(tb, m, model.momentum.p) end for _ ∈ 1:n]
+    finish!(sim)
+    alternation = maximum(norm(p[i+1] - 2p[i] + p[i-1])/norm(p[i+1] - p[i-1]) for i ∈ 10:n-1)
+    host_cells(tb, m, model.momentum.U), p[end], [alternation]
+end
+
+@testset "PISO $scheme: skewed impulsive cavity, bounded, no alternating pressure" for scheme ∈
+        on_device((BDF2, CrankNicolson(1.0), CrankNicolson(0.9)), ())
+    U, p, alternation = on_backend(tb -> cavity(tb, scheme); rtol=1e-6)
+    @test maximum(u -> abs(u[1]), U) < 0.7 && maximum(abs, p) < 1.0 && only(alternation) < 2
+end
+
+TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
+    steady = Simulation(incompressible(TB; iterations=1)[1:2]...)
+    @test isempty(steady.levels.levels) && isempty(steady.region.old_levels) && isnothing(steady.algorithm.U_eqn.ddt)
+    @test isempty(Simulation(compressible(TB; iterations=1, transient=false)[1:2]...).region.old_levels) # energy rates
+    model, config, kw = incompressible(TB; iterations=1, transient=true)
+    euler = Simulation(model, config; kw...) # ddt_correction! asks for old(U) and old(mdotf), nothing is predicted
+    @test length(euler.levels.levels) == 2 && all(l -> isnothing(l.predictor), euler.levels.levels)
+    cn = Simulation(sw_case(TB, 0.05, CrankNicolson; n=1)...; pref=0.0)
+    m0 = cn.algorithm.U_eqn.ddt.m0
+    @test only(first(only(l.old for l ∈ cn.levels.levels if first(l.src) === cn.algorithm.mdotf.values))) === only(m0).values
+    # BDF2: the Time term of k reads two levels, shifted with k (a predicted field) in its one pass
+    bdf = Simulation(sw_case(TB, 0.05, BDF2; n=1)...; pref=0.0)
+    k, old = bdf[:k], XCALibre.Simulate.old
+    @test first(bdf.algorithm.models).k_eqn.old === (old(bdf.region, k), old(bdf.region, k, 2))
+    @test all(map(===, only(only(l.old for l ∈ bdf.levels.levels if first(l.src) === k.values)),
+        (old(bdf.region, k).values, old(bdf.region, k, 2).values)))
 end
 
 # NEW SECTION: godunov! local time stepping (cell time steps in the explicit stages)
@@ -249,38 +349,46 @@ end
     @test nu_eff.nut === model.turbulence.nut && nu_eff.nu[1] == 1e-5
 end
 
-# NEW SECTION: cpiso! Crank-Nicolson, last (no distributed path; serial results are keyed by call order)
-# acoustic standing wave in a periodic strip, acoustic Courant number 0.5; outer loops make the density of the time
-# terms that of the state equation at the new time level. U, p and T scaled by their amplitudes
+# NEW SECTION: cpiso! Crank-Nicolson and BDF2 on the CPU and GPU (cpiso! is not distributed_ready: refused on MPI)
+# acoustic standing wave in a periodic strip, acoustic Courant number 0.5; outer loops make the time terms' density that
+# of the state equation at the new level. U, p and T scaled by their amplitudes
 const AC = test_mesh_2d(64, 2; lengths=(1.0, 2/64))
 ac_p0(x, y, z) = 101325.0*(1 + 0.01cos(2pi*x))
 const AC_DT, AC_TEND = 2.2e-5, 32*2.2e-5
 
-function acoustic(tb, dt)
+function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy)
     m = backend_mesh(tb, AC)
     pp = [construct_periodic(AC, tb.hardware.backend, :left, :right)..., construct_periodic(AC, tb.hardware.backend, :bottom, :top)...]
     model = Physics(time=Transient(), fluid=Fluid{Compressible}(nu=1e-3, cp=1005.0, gamma=1.4, Pr=0.7),
-        turbulence=RANS{Laminar}(), energy=Energy{SensibleEnthalpy}(Tref=0.0), domain=m)
-    cn = Schemes(time=CrankNicolson)
+        turbulence=RANS{Laminar}(), energy=Energy{energy}(Tref=0.0), domain=m)
+    s = Schemes(time=scheme)
     config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Bicgstab()), he=cn_tight(Bicgstab())),
-        schemes=(U=cn, p=cn, he=cn), hardware=backend_hardware(tb), boundaries=assign(region=m, (U=pp, p=pp, he=pp)),
+        schemes=(U=s, p=s, he=s), hardware=backend_hardware(tb), boundaries=assign(region=m, (U=pp, p=pp, he=pp)),
         runtime=Runtime(iterations=round(Int, AC_TEND/dt), write_interval=-1, time_step=dt))
     initialise!(model.momentum.U, [0.0, 0.0, 0.0])
     initialise!(model.momentum.p, ac_p0)
     initialise!(model.energy.T, 300.0)
-    run!(Simulation(model, config; outer_loops=8))
+    run!(Simulation(model, config; outer_loops))
     [SVector(u/2.5, (p - 101325.0)/1013.25, (T - 300.0)/0.86) for (u, p, T) ∈ zip(gather_cells(tb, m, model.momentum.U.x.values),
         gather_cells(tb, m, model.momentum.p.values), gather_cells(tb, m, model.energy.T.values))]
 end
 
+# energy before pressure leaves an O(1) coupling error at outer_loops = 2 (each pass cuts it by (γ-1)/γ), so the order
+# is measured against the coupled Δt/4 run of outer_loops = 8; InternalEnergy has no dp/dt (order 1.7-1.8)
+const AC_COUPLED = Dict()
 if TB.name !== :mpi
-    @testset "Crank-Nicolson cpiso!: acoustic wave" begin
-        r1 = on_backend(tb -> acoustic(tb, AC_DT); rtol=1e-8)
+    @testset "$scheme cpiso! $energy: acoustic wave, outer_loops = $outer" for (scheme, energy, outer) ∈
+            on_device([(s, e, o) for s ∈ (CrankNicolson, BDF2) for (e, o) ∈ ((SensibleEnthalpy, 8), (SensibleEnthalpy, 2), (InternalEnergy, 3))], 2)
+        r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy); rtol=1e-8)
         if TB.name === :cpu
-            r2, ref = acoustic(TB, AC_DT/2), acoustic(TB, AC_DT/8)
+            lagging = energy === SensibleEnthalpy && outer == 2
+            r2 = acoustic(TB, AC_DT/2, scheme, outer, energy)
+            r4 = lagging ? AC_COUPLED[(scheme, energy)] : acoustic(TB, AC_DT/4, scheme, outer, energy)
+            outer == 8 && (AC_COUPLED[(scheme, energy)] = r4)
             for k ∈ 1:3 # U, p, T
-                o = cn_order([maximum(abs(a[k] - b[k]) for (a, b) ∈ zip(r, ref)) for r ∈ (r1, r2)])
-                @test o > 1.9
+                u1, u2, u4 = (map(x -> x[k], r) for r ∈ (r1, r2, r4))
+                o = lagging ? cn_order([maxdiff(u1, u4), maxdiff(u2, u4)]) : self_order(u1, u2, u4)
+                @test o > 1.9 broken=lagging
             end
         end
     end

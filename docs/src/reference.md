@@ -10,6 +10,7 @@ Modules = [
     XCALibre.Multithread,
     XCALibre.Fields,
     XCALibre.ModelFramework,
+    XCALibre.ModelFramework.SI,
     XCALibre.Discretise, 
     XCALibre.Solve,
     XCALibre.Calculate, 

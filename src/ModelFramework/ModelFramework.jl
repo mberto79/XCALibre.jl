@@ -12,6 +12,7 @@ using SparseMatricesCSR
 using Krylov
 import KrylovPreconditioners as KP
 using KernelAbstractions
+using Serialization: serialize, deserialize
 
 using XCALibre.Multithread
 using XCALibre.Multithread: first_touch, _active_backend
@@ -23,5 +24,7 @@ using XCALibre.Fields
 include("ModelFramework_0_types.jl")
 include("ModelFramework_1_operations.jl")
 include("ModelFramework_2_access_functions.jl")
+include("ModelFramework_3_clock.jl")
+include("ModelFramework_4_models.jl")
 
 end

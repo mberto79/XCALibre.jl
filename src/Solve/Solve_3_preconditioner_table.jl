@@ -193,7 +193,6 @@ end
 const _AMGSetup = SolverSetup{F,I,S1,S2,<:AMG} where {F,I,S1,S2}
 _set_preconditioner(::FullPrecision, setup::_AMGSetup, eqn, args...) = _inert_preconditioner()
 _set_preconditioner(::MixedF32, setup::_AMGSetup, eqn) = _inert_preconditioner()
-_set_preconditioner(::MixedF32, setup::_AMGSetup, eqn, BCs, config) = _inert_preconditioner()
 set_preconditioner(::Union{AMG,BoomerAMG}, eqn, args...) = _inert_preconditioner()
 
 _workspace(::FullPrecision, setup::_AMGSetup, eqn, b) =

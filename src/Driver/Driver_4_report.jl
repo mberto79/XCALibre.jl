@@ -27,7 +27,6 @@ _dims(m) = m isa Mesh3 ? 3 : 2
 function _open_files!(sim)
     st = sim.state
     empty!(st.csv_names)
-    st.report_time = -Inf
     header = _header(sim) # collective on a distributed mesh
     _report_rank(sim) || return
     if _output_on(sim)
@@ -35,11 +34,13 @@ function _open_files!(sim)
         st.logio = open(joinpath(sim.directory, "log.txt"), mode)
         st.csvio = open(joinpath(sim.directory, "residuals.csv"), mode)
         print(st.logio, header)
+        foreach(n -> println(st.logio, n), st.notes)
         flush(st.logio)
     end
     show_bar = sim.progress && n_ranks(_mesh(sim)) == 1
     st.bar = show_bar ? ProgressMeter.Progress(_iterations(sim); dt=1.0, showspeed=true) : nothing
-    show_bar || print(header)
+    show_bar || (print(header); foreach(println, st.notes))
+    empty!(st.notes)
 end
 
 function _close_files!(sim)
@@ -74,7 +75,7 @@ function _footer(sim)
     eq = sim.log.seconds
     wall > 0 && println(io, "time   equations ", round(Int, 100min(eq/wall, 1)), "% · other ",
         round(Int, 100max(1 - eq/wall, 0)), "%")
-    _output_on(sim) && println(io, "files  log.txt · residuals.csv")
+    _output_on(sim) && println(io, "files  log.txt · residuals.csv · case.json")
     String(take!(io))
 end
 
@@ -91,17 +92,10 @@ function _report!(sim)
         append!(sv, ((n, string(v)) for (n, v) ∈ vals))
         ProgressMeter.next!(st.bar; showvalues=sv)
     end
-    _report_due(sim, _control(sim).report) || return
+    (c.step == 1) | due!(sim.due.report, c) || return
     line = _report_line(sim, vals)
     st.logio === nothing || (println(st.logio, line); flush(st.logio))
     st.bar === nothing && println(line)
-end
-
-_report_due(sim, r::Iterations) = sim.clock.step % r.n == 0 || sim.clock.step == 1
-function _report_due(sim, r::TimeInterval)
-    due = sim.clock.time - sim.state.report_time >= r.t
-    due && (sim.state.report_time = sim.clock.time)
-    due
 end
 
 function _report_line(sim, vals)

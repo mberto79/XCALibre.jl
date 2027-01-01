@@ -1,120 +1,16 @@
 export Laminar
 
-# Model type definition (hold fields)
 """
-    Laminar <: AbstractTurbulenceModel
+    Laminar()
 
-Laminar model definition for physics API.
+No turbulence model: the effective viscosity is the laminar one. Owns `nut` and `nutf`, constant zeros.
+Until 0.8.0 a case gives it as `RANS{Laminar}()` or `LES{Laminar}()`.
 """
-struct Laminar{SF} <: AbstractDummyTurbulenceModel
-    nut::SF
-end 
-Adapt.@adapt_structure Laminar
+struct Laminar <: AbstractDummyTurbulenceModel end
 
-# Model type definition (hold equation definitions and internal data)
-struct LaminarModel{S1}
-    state::S1 # required field for all turbulence models
-end 
-Adapt.@adapt_structure LaminarModel
+RANS{Laminar}() = RANS{Laminar}(Laminar())
+LES{Laminar}() = LES{Laminar}(Laminar())
 
-# Model API constructor (pass user input as keyword arguments and process if needed)
-RANS{Laminar}() = begin # Empty constructor
-    args = (); ARG = typeof(args)
-    RANS{Laminar,ARG}(args)
-end
+fields(::Laminar) = (nut=FieldSpec(ConstantScalar; units=SI.kinematic_viscosity, solved=false), nutf=FieldSpec(ConstantScalar; units=SI.kinematic_viscosity, solved=false, output=false))
 
-LES{Laminar}() = begin # Empty constructor
-    args = (); ARG = typeof(args)
-    LES{Laminar,ARG}(args)
-end
-
-# Functor as constructor (internally called by Physics API): Returns fields and user data
-(model::RANS{Laminar, ARG})(mesh) where ARG = begin
-    nut = ConstantScalar(mesh)
-    Laminar(nut)
-end
-
-(model::LES{Laminar, ARG})(mesh) where ARG = begin
-    nut = ConstantScalar(mesh)
-    Laminar(nut)
-end
-
-# Model initialisation
-"""
-    function initialise(
-        turbulence::Laminar, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
-        ) where {T,F,SO,M,Tu,E,D,BI}
-    return LaminarModel(), config
-end
-
-Initialisation of turbulent transport equations.
-
-### Input
-- `turbulence` -- turbulence model.
-- `model`  -- Physics model defined by user.
-- `mdtof`  -- Face mass flow.
-- `peqn`   -- Pressure equation.
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-          hardware structures set.
-
-### Output
-- `LaminarModel()`  -- Turbulence model structure.
-
-"""
-function initialise(
-    turbulence::Laminar, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
-    ) where {T,F,SO,M,Tu,E,D,BI}
-    state = ModelState((), true) # stores residual and convergence information
-    return LaminarModel(state), config
-end
-
-# Model solver call (implementation)
-"""
-    turbulence!(rans::LaminarModel, model, S, time, config)
-
-Nothing to solve for laminar flow.
-"""
-turbulence!(rans::LaminarModel, model::Physics, S, time, config) = nothing
-
-# Specialise VTK writer
-function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu<:Laminar,E,D,BI}
-    if typeof(model.fluid)<:AbstractCompressible
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p),
-            ("rho", model.fluid.rho),
-            ("T", model.energy.T)
-        )
-    else
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p)
-        )
-    end
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
-end
-
-function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F<:Multiphase,SO,M,Tu<:Laminar,E<:Nothing,D,BI}
-
-    args = (
-        ("U", model.momentum.U), 
-        ("p", model.momentum.p),
-        ("alpha", model.fluid.alpha),
-        ("rho", model.fluid.rho),
-        ("p_rgh", model.fluid.p_rgh)
-    )
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
-end
-
-function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu<:Laminar,E<:Nothing,D,BI}
-    args = (
-        ("U", model.momentum.U), 
-        ("p", model.momentum.p),
-    )
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
-end
-
-
+update!(::Bound{<:Laminar}) = nothing

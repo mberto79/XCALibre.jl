@@ -2,7 +2,7 @@
 # The whole contract is in `?AbstractAlgorithm`; XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
-import XCALibre.Driver: setup, start!, iterate!, built_on, slots
+import XCALibre.Driver: setup, start!, iterate!, built_on, slots, update_models!
 
 # heat conduction ρcₚ ∂T/∂t = ∇·(k∇T), solved `sweeps` times per outer pass
 @kwdef struct SweptConduction <: AbstractAlgorithm
@@ -10,7 +10,7 @@ import XCALibre.Driver: setup, start!, iterate!, built_on, slots
 end
 
 built_on(::Type{<:SweptConduction}) = :energy   # the part of Physics it solves
-slots(::Type{<:SweptConduction}) = ()           # no models are updated inside its iteration
+slots(::Type{<:SweptConduction}) = (AfterFlow(),) # where the region's models are updated (energy: Conduction)
 
 # once, at bind: equations and work arrays; everything iterate! uses is returned here
 function setup(::SweptConduction, state)
@@ -31,6 +31,7 @@ function iterate!(solver::Bound{<:SweptConduction})
     for _ ∈ 1:solver.params.sweeps
         solve!(solver.T_eqn)
     end
+    update_models!(solver, AfterFlow())        # each model at its slot (Conduction: the solid's k(T))
 end
 
 # bind, run, step-by-step equals run!, with one and two outer passes per time step

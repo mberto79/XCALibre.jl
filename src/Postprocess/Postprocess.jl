@@ -6,7 +6,6 @@ using LinearAlgebra
 using SparseMatricesCSR
 using GPUArrays
 using KernelAbstractions
-# using ThreadedSparseCSR
 
 using Adapt
 using XCALibre.Multithread
@@ -14,11 +13,15 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Calculate
 using XCALibre.Discretise
+using XCALibre.Discretise: boundary_gradient
 using XCALibre.ModelPhysics
 using XCALibre.Solve
-using XCALibre.Simulate: Clock
-import XCALibre.Calculate: _boundary_sngrad, _patch_gradient
-# using XCALibre.Turbulence
+using XCALibre.Simulate
+using XCALibre.Simulate: Clock, restart_data!, restart_field, shared_field, mesh, patch_values, patch_sum, allreduce_sum, _weights
+import XCALibre.Simulate: surface_integral
+using XCALibre.Driver
+using XCALibre.ModelFramework: FieldSpec, Like, SI
+import XCALibre.Driver: setup, fields, update!, row, outputs, checkpoint_state, restore_state!, series_file, accumulates
 
 include("Postprocess_functions.jl")
 include("Postprocess_0_field_average.jl")
@@ -26,4 +29,6 @@ include("Postprocess_1_field_rms.jl")
 include("Postprocess_2_reynolds_stress_tensor.jl")
 include("Postprocess_3_Q-criterion.jl")
 include("Postprocess_4_probe.jl")
+include("Postprocess_5_forces.jl")
+include("Postprocess_6_monitors.jl")
 end

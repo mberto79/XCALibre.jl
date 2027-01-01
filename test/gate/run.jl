@@ -1,4 +1,4 @@
-# Fast gate on one backend, one process, each theme file in its own module; env: XCALibre, Test, MPI, PETSc (CUDA for cuda).
+# Fast gate on one backend, one process, each theme file in its own module (also run in a module by dev's persistent session); env: XCALibre, Test, MPI, PETSc (CUDA for cuda).
 #   julia -t 8 --project=<env> test/gate/run.jl cpu|cuda [theme files...]
 #   mpiexec -n 2 julia -t 4 --project=<env> test/gate/run.jl mpi [theme files...]
 using XCALibre, KernelAbstractions, Test, LinearAlgebra, Printf
@@ -10,10 +10,10 @@ if BK === :cuda
     using CUDA
     CUDA.functional() || error("CUDA not functional")
 end
-BK === :mpi && (using MPI, PETSc; MPI.Init())
+BK === :mpi && (using MPI, PETSc; MPI.Initialized() || MPI.Init()) # a persistent mpi session has initialised it
 
 # theme files in run order; one per theme, each runs on every backend
-const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fields_launch.jl", "operators.jl", "time.jl", "linear_solvers.jl", "algorithms.jl", "driver.jl", "models.jl", "io_postprocess.jl", "conventions.jl", "distributed.jl", "fingerprints.jl"]
+const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fields_launch.jl", "operators.jl", "time.jl", "linear_solvers.jl", "algorithms.jl", "driver.jl", "models.jl", "io_postprocess.jl", "fingerprints.jl", "restart.jl", "conventions.jl", "distributed.jl"]
 const THEMES = length(ARGS) > 1 ? ARGS[2:end] : ALL_THEMES
 
 const TB = BK === :cuda ? TestBackend(:cuda, Hardware(backend=CUDABackend(), workgroup=32)) :
@@ -45,7 +45,7 @@ results = Tuple{String,Int,Int,Float64}[]
         Core.eval(m, quote
             using XCALibre, KernelAbstractions, Test, LinearAlgebra, StaticArrays
             using XCALibre.Testing
-            import Main: TB, DEVICE_VERSION, count_kernels
+            const TB, DEVICE_VERSION, count_kernels = $TB, $DEVICE_VERSION, $count_kernels
             include(p) = Base.include($m, p)
         end)
         t = @elapsed ts = @testset "$file" begin

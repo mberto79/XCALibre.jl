@@ -20,7 +20,7 @@ function limit!(lim::FaceBased, ∇φ, φ, limiter)
     nbfaces = length(boundary_cellsID)
     launch!(_limit_gradient!, length(faces) - nbfaces, lim, limiter, ∇φ, φ, cells, faces, nbfaces)
     launch!(_update_gradient!, length(φ), ∇φ.result, limiter)
-    exchange!(∇φ.result) # ghost limiter values are wrong (partial face lists)
+    exchange!(∇φ.mesh, ∇φ.result) # ghost limiter values are wrong (partial face lists)
 end
 
 @kernel function _update_gradient!(grad, limiter)

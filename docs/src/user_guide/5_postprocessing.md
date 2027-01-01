@@ -16,7 +16,7 @@ XCALibre.jl can output simulation results to either `VTK` compliant formats or `
 
 Although [ParaView](https://www.paraview.org/) offers considerable flexibility for postprocessing results, users may also wish to carry out more advanced or different analyses on their CFD results. At present XCALibre.jl offers a limited set of built-in runtime postprocessing functions, currently these include time averaging a scalar or vector field over a specified range of iterations, and also the root mean square (RMS) of the fluctuations of a field. 
 ### Example: Calculate runtime averaged field 
-As an example, to average any Scalar or Vector field an instance of `FieldAverage` must be created. For transient simulations this is a time average and for steady simulations it is an average over iterations. 
+As an example, to average any Scalar or Vector field an instance of `FieldAverage` must be created. For transient simulations this is a time average, each time step weighted by its length, and for steady simulations it is an average over iterations. 
 ```@docs; canonical=false
 FieldAverage
 ```
@@ -42,7 +42,7 @@ The Reynolds Stress Tensor can be obtained using the constructor `ReynoldsStress
 ReynoldsStress
 ```
 ## Example: Calculate the Q-criterion
-The Q-criterion can be obtained using the constructor `Qcriterion`, which has to be passed to the `Configuration` object. 
+The Q-criterion can be obtained using the constructor `Qcriterion`, which has to be passed to the `Configuration` object. `Qcriterion(model.momentum.U; location=AtNode())` evaluates it at the mesh nodes and writes it as point data (VTK) or a point field (OpenFOAM); cells (`AtCell()`) are the default until 0.8.0, nodes from then on.
 ```@docs; canonical=false
 Qcriterion
 ```
@@ -81,7 +81,68 @@ In this example, a function is shown that can be used to calculate the average o
 boundary_average
 ```
 
-To calculate pressure and viscous forces, the following functions are available:
+### Forces and patch averages
+
+Forces and patch averages are monitors, written while the run goes (`postProcessing/<name>.csv`), and
+queries on the simulation after it, with the same numbers. They name fields and patches, so they can be
+listed before the model exists:
+
+```julia
+postprocess = [Forces((:wing, :flap); p_ref=101325.0, point=[0.25, 0.0, 0.0], every=Iterations(10)),
+    SurfaceAverage(:p, :outlet), SurfaceAverage(:U, :outlet; weight=MassFlux())]
+sim = Simulation(model, Configuration(...; postprocess))
+run!(sim)
+F = forces(sim, :wing)            # F.pressure, F.viscous, F.moment, F.patch, F.time
+surface_average(sim, :p, :outlet)
+volume_average(sim, :p)
+```
+
+```@docs; canonical=false
+Forces
+forces
+SurfaceAverage
+surface_average
+```
+
+Other monitors by name:
+
+```@docs; canonical=false
+ForceCoefficients
+YPlus
+Courant
+FlowRate
+MassBalance
+MomentumFlux
+FieldMinMax
+VolumeAverage
+```
+
+A run can stop on a monitored value, by the name of its series: `Converged` when it has settled, `Below`
+when it is small enough. A tuple stops when all its criteria are met:
+
+```julia
+runtime = Runtime(iterations=5000, time_step=1, write_interval=500,
+    stop_when=(Converged(), Converged(:coefficients_cylinder, :Cd; window=200, rtol=1e-4)))
+postprocess = [ForceCoefficients(:cylinder; Uref=1.0, Aref=0.1), MassBalance()]
+```
+
+```@docs; canonical=false
+Converged
+Below
+```
+
+Models, sources, boundary conditions and monitors reduce over a patch with `surface_integral`, and keep
+the values on a patch with `PatchField`:
+
+```@docs; canonical=false
+surface_integral
+Area
+MassFlux
+patch_faces
+PatchField
+```
+
+The functions of earlier releases give the same numbers as `forces`:
 
 ```@docs; canonical=false
 pressure_force
@@ -99,4 +160,4 @@ volume_average
 total_volume
 ```
 
-For example, the volume-averaged velocity of a model is `volume_average(model.momentum.U, config)`.
+For example, the volume-averaged velocity of a model is `volume_average(model.domain, model.momentum.U)`; in a monitor, `volume_average(region, φ)`.

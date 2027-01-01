@@ -1,109 +1,82 @@
 export Qcriterion
-@kwdef struct Qcriterion{T<:AbstractScalarField,T1,T2,V<:AbstractString}
-    Q::T 
-    S2::T1
-    Ω2::T2
-    name::V
-    start::Union{Real,Nothing}
-    stop::Union{Real,Nothing}
-    update_interval::Union{Real,Nothing}
-end  
+
+struct Qcriterion{F,L<:MeshLocation,T,W} <: AbstractMonitor
+    field::F
+    name::String
+    location::L
+    start
+    stop
+    every
+    Q::T
+    work::W
+end
+
 """
     Qcriterion(
     #required arguments
     model.momentum.U; 
 
     #optional keyword arguments
-    start::Union{Real,Nothing},
-    stop::Union{Real,Nothing},
-    update_interval::Union{Real,Nothing})
-Constructor to allocate memory to store the Q-criterion over the calculation window. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`
+    start::Union{Real,AtIteration,AtTime,Nothing},
+    stop::Union{Real,AtIteration,AtTime,Nothing},
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing},
+    location::MeshLocation)
+Q-criterion `½(|Ω|² - |S|²)` of the velocity gradient the flow algorithm computes, over the calculation window. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
 
 # Input arguments 
-- `field`, must be `model.momentum.U`
+- `field`, must be `model.momentum.U` (or `:U`)
 
 # Optional arguments
-- `start::Union{Real,Nothing}` optional keyword which specifies the start of the Q-criterion calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the Q-criterion calculation window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` optional keyword which specifies how often the Q-criterion is updated and stored (default value is 1 i.e Q-criterion updates every timestep/iteration). Note that the frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`. 
+- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start of the Q-criterion calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
+- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the Q-criterion calculation window. Default value is the last iteration/timestep. 
+- `location` `AtCell()` (default) evaluates Q in the cells; `AtNode()` evaluates it at the nodes from the node values of the velocity gradient (each node the mean of the cells around it), written as point data (VTK) or a point field (OpenFOAM). Nodes become the default in 0.8.0.
+- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` optional keyword which specifies how often the Q-criterion is updated and stored (default value is 1 i.e Q-criterion updates every timestep/iteration). Note that the frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`. 
 
 Q is only computed inside the window. Outside it the stored field keeps its last computed value (zero before `start`), and that value is what the post-processed output files contain.
 """
-function Qcriterion(inputfield; name::String =  "Q-criterion", start::Union{Real,Nothing}=nothing, stop::Union{Real,Nothing}=nothing,update_interval::Union{Real,Nothing}=nothing)
-    if inputfield isa VectorField
-        storage = ScalarField(inputfield.mesh)
-        strain = ScalarField(inputfield.mesh)
-        vorticity = ScalarField(inputfield.mesh)
-    else
-        throw(ArgumentError("Unsupported field type: $(typeof(inputfield))"))
-    end
-    return  Qcriterion(Q=storage;S2 = strain, Ω2 = vorticity, name=name, start=start, stop=stop, update_interval=update_interval)
+function Qcriterion(field; name::AbstractString="Q-criterion", start::Union{Real,AtIteration,AtTime,Nothing}=nothing,
+        stop::Union{Real,AtIteration,AtTime,Nothing}=nothing, update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing, location::MeshLocation=AtCell())
+    field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
+    Qcriterion(field, String(name), location, start, stop, update_interval, nothing, nothing)
 end
 
-function runtime_postprocessing!(QC::Qcriterion{T,T1,T2,V},iter::Integer,n_iterations::Integer,S,time,config) where {T<:ScalarField,V,T1,T2}
-    # Honour the start/stop/update_interval window, as FieldAverage, FieldRMS,
-    # ReynoldsStress and Probe do. Outside the window Q keeps its last computed value
-    # (zero before `start`).
-    if must_calculate(QC,iter,n_iterations)
-        magnitude2!(QC.S2, S, config)
-        Ω = Vorticity(S.U,S.gradU)
-        magnitude2!(QC.Ω2,Ω,config)
-        QC.Q.values .=  0.5 .* (QC.Ω2.values .- QC.S2.values)
-    end
+# Q reads the gradient the flow algorithm computes and marks as restart data (`gradU`), never computing it
+function setup(q::Qcriterion, region)
+    U = _vector_field(q, _monitor_field(region, q))
+    gradU = restart_field(region, Symbol(:grad, q.field))
+    gradU === nothing && throw(ArgumentError(
+        "Qcriterion reads the velocity gradient of a flow algorithm: run it in a flow case"))
+    Qcriterion(q.field, q.name, q.location, q.start, q.stop, q.every, shared_field(region, Symbol(q.name)),
+        _work(q, U, gradU, region))
+end
+fields(q::Qcriterion{<:Any,AtCell}) = NamedTuple{Symbol.(q.name, ("", :_S2, :_Ω2))}((FieldSpec(ScalarField; units=SI.frequency^2),
+    FieldSpec(ScalarField; output=false), FieldSpec(ScalarField; output=false)))
+fields(q::Qcriterion{<:Any,AtNode}) = NamedTuple{(Symbol(q.name),)}((FieldSpec(NodeScalarField; units=SI.frequency^2),))
+_work(q::Qcriterion{<:Any,AtCell}, U, gradU, region) = (; S2=shared_field(region, Symbol(q.name, :_S2)),
+    Ω2=shared_field(region, Symbol(q.name, :_Ω2)), S=StrainRate(gradU, transpose(gradU), U))
+_work(q::Qcriterion{<:Any,AtNode}, U, gradU, region) = NodeView(gradU; region, bcs=hasproperty(region.numerics, :boundaries) ?
+    region.numerics.boundaries : ())
+
+function update!(QC::Qcriterion{F,AtNode}, region) where F
+    interpolate!(QC.work)
+    launch!(_node_q!, length(QC.Q), QC.Q, QC.work.result)
+end
+
+@kernel inbounds=true function _node_q!(Q, G)
+    i = @index(Global)
+    g = G[i]
+    S, Ω = (g + g')/2, (g - g')/2
+    Q[i] = (sum(abs2, Ω) - sum(abs2, S))/2
+end
+
+function update!(QC::Qcriterion, region)
+    (; S2, Ω2, S) = QC.work
+    config = region.numerics
+    magnitude2!(S2, S, config)
+    Ω = Vorticity(S.U, S.gradU)
+    magnitude2!(Ω2, Ω, config)
+    QC.Q.values .= 0.5 .* (Ω2.values .- S2.values)
     return nothing
 end
-function convert_time_to_iterations(QC::Qcriterion, model,dt,iterations)
-    if model.time === Transient()
-        if QC.start === nothing
-            start = 1
-        else 
-            QC.start >= 0  || throw(ArgumentError("Start must be a value ≥ 0 (got $(QC.start))"))
-            start = clamp(ceil(Int, QC.start / dt), 1, iterations) 
-        end
 
-        if QC.stop === nothing 
-            stop = iterations
-        else
-            QC.stop ≥ 0 || throw(ArgumentError("stop must be ≥ 0 (got $(QC.stop))"))
-            stop = clamp(floor(Int,QC.stop / dt), 1, iterations)
-        end
-
-        if QC.update_interval === nothing 
-            update_interval = 1
-        else
-            QC.update_interval > 0 || throw(ArgumentError("update interval must be > 0 (got $(QC.update_interval))"))
-            update_interval = max(1, floor(Int,QC.update_interval / dt))
-        end
-        stop >= start || throw(ArgumentError("After conversion with dt=$dt the averaging window is empty (start = $start, stop = $stop)"))
-        return Qcriterion(Q=QC.Q,S2 = QC.S2, Ω2 = QC.Ω2, name=QC.name, start=start, stop=stop, update_interval=update_interval)
-
-    else #for Steady runs use iterations 
-        if QC.start === nothing
-            start = 1
-        else 
-            QC.start isa Integer || throw(ArgumentError("For steady runs, start must be specified in iterations and therefore be an integer (got $(QC.start))"))
-            QC.start >=1     || throw(ArgumentError("Start must be ≥1 (got $(QC.start))"))
-            start = QC.start
-        end
-
-        if QC.stop === nothing 
-            stop = iterations
-        else
-            QC.stop isa Integer || throw(ArgumentError("For steady runs, stop must be specified in iterations and therefore be an integer (got $(QC.stop))"))
-            QC.stop >=1     || throw(ArgumentError("Stop must be ≥1 (got $(QC.stop))"))
-            stop = QC.stop
-        end
-
-        if QC.update_interval === nothing 
-            update_interval = 1
-        else
-            QC.update_interval isa Integer || throw(ArgumentError("For steady runs, update_interval must be specified in iterations and therefore be an integer (got $(QC.update_interval))"))
-            QC.update_interval >= 1 || throw(ArgumentError("update interval must be ≥1 (got $(QC.update_interval))"))
-            update_interval = QC.update_interval
-        end
-
-        stop >= start || throw(ArgumentError("stop iteration needs to be ≥ start  (got start = $start, stop = $stop)"))
-        stop <= iterations || throw(ArgumentError("stop ($stop) must be ≤ iterations ($iterations)"))
-        return Qcriterion(Q=QC.Q;S2 = QC.S2, Ω2 = QC.Ω2,name=QC.name, start=start, stop=stop, update_interval=update_interval)
-    end
-end
+outputs(QC::Qcriterion) = (QC.name => QC.Q,)

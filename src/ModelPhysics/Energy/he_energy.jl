@@ -1,357 +1,170 @@
-export SensibleEnthalpy, InternalEnergy
-export temperature_to_energy!, energy_to_temperature!, thermo_Psi!, energy_clamp!
-
-# Model type definitions
+export SensibleEnthalpy, InternalEnergy, TotalEnergy
+export thermo_Psi!
 
 """
-    SensibleEnthalpy <: AbstractEnergyModel
+    SensibleEnthalpy(; Tref)
 
-Type that represents energy model, coefficients and respective fields.
-
-### Fields
-- `he`: Sensible enthalpy ScalarField.
-- `T`: Temperature ScalarField.
-- `hef`: Sensible enthalpy FaceScalarField.
-- `Tf`: Temperature FaceScalarField.
-- `K`: Specific kinetic energy ScalarField.
-- `S_he`: Energy source term ScalarField (dp/dt for enthalpy).
-- `coeffs`: A tuple of model coefficients.
+Energy as the sensible enthalpy `he = cp (T - Tref)` of a compressible flow, with the pressure work and the
+kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived), and the face values and
+work fields its equation reads. Until 0.8.0 a case gives it as `Energy{SensibleEnthalpy}(Tref=...)`.
+"""
+@kwdef struct SensibleEnthalpy{T} <: AbstractEnergyModel
+    Tref::T
+end
 
 """
-struct SensibleEnthalpy{S,FS,V,C} <: AbstractEnergyModel
-    he::S
-    T::S
-    mueff_cell::S
-    hef::FS
-    Tf::FS
-    K::S
-    Kf::FS
-    prevP::V 
-    prevRhoK::V
-    S_he::S
-    coeffs::C
+    InternalEnergy(; Tref)
+
+Energy as the internal energy `he = cv (T - Tref)`, `cv = cp/γ`, with the pressure work `-p ∇·U` and no
+kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived). Until 0.8.0 a case gives it as
+`Energy{InternalEnergy}(Tref=...)`.
+"""
+@kwdef struct InternalEnergy{T} <: AbstractEnergyModel
+    Tref::T
 end
-Adapt.@adapt_structure SensibleEnthalpy
+
+const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
+units(::Type{<:HeEnergy}) = (Tref=SI.temperature,)
+const _WORK = (solved=false, output=false, predicted=false)
+
+Energy{E}(; Tref) where E<:HeEnergy = (m = E(Tref); Energy{E,typeof(m)}(m))
 
 """
-    InternalEnergy <: AbstractEnergyModel
+    TotalEnergy()
 
-Type that represents the internal energy transport model, coefficients and respective fields.
-The solved variable is `e = cv*(T - Tref)` where `cv = cp/gamma`.
-
-### Fields
-- `he`: Internal energy ScalarField (e = cv*(T - Tref)).
-- `T`: Temperature ScalarField.
-- `hef`: Internal energy FaceScalarField.
-- `Tf`: Temperature FaceScalarField.
-- `K`: Specific kinetic energy ScalarField.
-- `S_he`: Energy source term ScalarField (-p*div(U) for internal energy).
-- `coeffs`: A tuple of model coefficients.
-
+Energy as the total energy `rhoE` of a density-based algorithm (`Godunov()`), which advances `rhoE` and
+recovers `T` through the equation of state: owns `rhoE` and `T`, both written by the algorithm, and the
+face values `Tf`. Until 0.8.0 a supersonic case gives `Energy{SensibleEnthalpy}(...)`, which means this.
 """
-struct InternalEnergy{S,FS,V,C} <: AbstractEnergyModel
-    he::S
-    T::S
-    mueff_cell::S
-    hef::FS
-    Tf::FS
-    K::S
-    Kf::FS
-    prevP::V 
-    prevRhoK::V
-    S_he::S
-    coeffs::C
-end
-Adapt.@adapt_structure InternalEnergy
+struct TotalEnergy <: AbstractEnergyModel end
+Energy{TotalEnergy}() = Energy{TotalEnergy,TotalEnergy}(TotalEnergy())
 
-# Unified equation model container
-struct EnergyEquationModel{E1,W,State,G,R}
-    energy_eqn::E1
-    work::W # coefficient and sources of the energy equation
-    state::State
-    total_gradient::G # TotalEnthalpyGrad of a second-order he with the kinetic flux (or nothing)
-    rates::R # dp/dt and d(ρK)/dt under Crank-Nicolson (`nothing`: (q - qⁿ)/Δt)
-end
-Adapt.@adapt_structure EnergyEquationModel
+fields(::TotalEnergy) = (rhoE=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false, predicted=false),
+    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...))
+update!(::Bound{<:TotalEnergy}) = nothing
+_energy(::SensibleEnthalpy, ::SupersonicFlow) = TotalEnergy()
 
-# API constructors
-Energy{SensibleEnthalpy}(; Tref) = begin
-    coeffs = (Tref=Tref, other=nothing)
-    ARG = typeof(coeffs)
-    Energy{SensibleEnthalpy,ARG}(coeffs)
-end
+fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
+    mueff_cell=FieldSpec(ScalarField; units=SI.dynamic_viscosity, _WORK...), hef=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
+    Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...), K=FieldSpec(ScalarField; units=SI.specific_energy, _WORK...), Kf=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
+    S_he=FieldSpec(ScalarField; units=SI.pressure*SI.frequency, _WORK...))
+dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :cp, :gamma, :Pr)
+slot(::HeEnergy) = AfterMomentum()
 
-Energy{InternalEnergy}(; Tref) = begin
-    coeffs = (Tref=Tref, other=nothing)
-    ARG = typeof(coeffs)
-    Energy{InternalEnergy,ARG}(coeffs)
-end
-
-# Functor constructors
-(energy::Energy{EnergyModel, ARG})(mesh, fluid) where {EnergyModel,ARG} = begin
-    backend = _get_backend(mesh)
-    float_type = value_type(mesh)
-    n_cells = length(mesh.cells)
-    he = ScalarField(mesh)
-    T = ScalarField(mesh)
-    mueff_cell = ScalarField(mesh)
-    hef = FaceScalarField(mesh)
-    Tf = FaceScalarField(mesh)
-    K = ScalarField(mesh)
-    Kf = FaceScalarField(mesh)
-    prevP = KernelAbstractions.zeros(backend, float_type, n_cells) 
-    prevRhoK = KernelAbstractions.zeros(backend, float_type, n_cells)
-    S_he = ScalarField(mesh)
-    coeffs = energy.args
-    EnergyModel(he, T, mueff_cell, hef, Tf, K, Kf, prevP, prevRhoK, S_he, coeffs)
-end
-
-# Unified initialise
-function initialise(
-    energy::Union{SensibleEnthalpy, InternalEnergy},
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, mdotf, rho, peqn, config; region
-    ) where {T1,F,SO,M,Tu,E,D,BI}
-
-    (; he, T, S_he) = energy
-    (; solvers, schemes, runtime, boundaries) = config
-    mesh = model.domain
-
-    keff = FaceScalarField(mesh)
-    divK = ScalarField(mesh)
-    dKdt = ScalarField(mesh)
-    Phi = ScalarField(mesh)  # viscous heating: ∇·(τeff·U) for h, τeff:∇U for e
-
+function setup(m::HeEnergy, state)
+    (; he, T, K, S_he, rho, mdotf, region) = state
+    (; schemes, boundaries) = region.numerics
+    msh = mesh(region)
+    (; cp, gamma) = state
+    keff = FaceScalarField(msh)
+    divK = ScalarField(msh)
+    dKdt = ScalarField(msh)
+    Phi = ScalarField(msh) # viscous heating: ∇·(τeff·U) for h, τeff:∇U for e
     # keep he when it already yields T (a continued run); rebuild it from a changed T
-    energy_to_temperature!(model, he, divK) # divK as scratch, set in energy! before use
-    divK.values == T.values || temperature_to_energy!(model, T, he)
-
-    # the internal-energy equation has no kinetic-energy flux
-    g = energy isa SensibleEnthalpy ? total_enthalpy_grad(schemes.he, he, energy.K, mesh, region, boundaries.he) : nothing
-
+    divK.values .= temperature.(Ref(m), he.values, cp.values, gamma.values) # divK as scratch, set in update! before use
+    divK.values == T.values || (he.values .= energy.(Ref(m), T.values, cp.values, gamma.values))
+    g = _total_gradient(m, schemes.he, he, K, msh, region, boundaries.he)
     energy_eqn = Equation(
         Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, g) - Laplacian(keff, he)
-        == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi);
-        name=:he, region, bcs=boundaries.he, schemes=schemes.he, solver=solvers.he, runtime, storage=peqn)
-
-    init_residual = (:he, 1.0)
-    state = ModelState(init_residual, false)
-    rates = is_crank_nicolson_time(energy_eqn) ? (p=TimeRate(mesh), K=TimeRate(mesh)) : nothing
-    return EnergyEquationModel(energy_eqn, (; keff, S_he, divK, dKdt, Phi), state, g, rates)
+        == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi); region)
+    rates = _energy_rates(m, energy_eqn.time_term, state, S_he, dKdt, region)
+    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU=bind!(region, grad(state.U)))
 end
 
-"""
-    energy!(energy::EnergyEquationModel, model::Physics{T1,F,SO,M,Tu,E,D,BI}, prevP, prevRhoK, mdotf, gradP, gradU, rho, mueff, time, config
-    ) where {T1,F,SO,M,Tu,E,D,BI}
+# the internal-energy equation has no kinetic-energy flux
+_total_gradient(::SensibleEnthalpy, args...) = total_enthalpy_grad(args...)
+_total_gradient(::InternalEnergy, args...) = nothing
 
-Run energy transport equations (sensible enthalpy or internal energy).
+# dp/dt; d(ρK)/dt from ρK and ρⁿ½|Uⁿ|² (no old level of K: it would hold the predicted velocity's)
+_energy_rates(::InternalEnergy, args...) = nothing
+_energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) = (p=rate(state.p, term; region, result=S_he),
+    K=rate(term; region, result=dKdt), K0=_kinetic_levels(term.type, state, region))
+_kinetic_levels(t::Time, state, region) = _kinetic_levels(Discretise.ddt_scheme(t), state, region)
+_kinetic_levels(::SteadyState, state, region) = nothing
+_kinetic_levels(s, state, region) =
+    ntuple(k -> (old(region, state.rho, k), old(region, state.U, k)), Discretise.previous_levels(s))
 
-# Input
-- `energy`: EnergyEquationModel.
-- `model`: Physics model defined by user.
-- `prevP`: Previous pressure cell values.
-- `prevRhoK`: Previous rho*K values.
-- `mdotf`: Face mass flow.
-- `gradP`: Pressure gradient.
-- `gradU`: Velocity gradient.
-- `rho`: Density ScalarField.
-- `mueff`: Effective viscosity FaceScalarField.
-- `time`: Simulation runtime.
-- `config`: Configuration structure defined by user with solvers, schemes, runtime and hardware structures set.
-
-"""
-function energy!(
-    energy::EnergyEquationModel, model::Physics{T1,F,SO,M,Tu,E,D,BI}, mdotf, gradP, gradU, mueff, time, dt, config
-    ) where {T1,F,SO,M,Tu,E,D,BI}
-
-    mesh = model.domain
-
-    (; rho, nu, Pr) = model.fluid
-    (; U, p) = model.momentum
-    (; he, hef, T, K, Kf, prevP, prevRhoK, S_he, mueff_cell) = model.energy
-    (; energy_eqn, state, total_gradient) = energy
-    (; solvers, schemes, runtime, boundaries) = config
-
-    (; keff, S_he, divK, dKdt, Phi) = energy.work
-
-    # Set diffusion coefficient based on energy model type
-    if model.energy isa SensibleEnthalpy
-        @. keff.values = mueff.values / Pr.values
-    else  # InternalEnergy: keff/cv = mueff * gamma / Pr
-        gamma = model.fluid.gamma
-        @. keff.values = mueff.values * gamma.values / Pr.values
+_kinetic_rate!(r, rho, K, ::Nothing) = nothing
+function _kinetic_rate!(r, rho, K, levels::Tuple{Any}) # one level, held in the result
+    rho0, U0 = only(levels)
+    rhoK0 = r.result.values
+    foreach_cell(r.result) do i
+        rhoK0[i] = rho0[i]*_kinetic(U0[i])
     end
+    ddt!(r, Base.broadcasted(*, rho.values, K.values), rhoK0)
+end
+_kinetic_rate!(r, rho, K, levels) = ddt!(r, Base.broadcasted(*, rho.values, K.values),
+    map(((ρ, U),) -> Base.broadcasted((ρ, x, y, z) -> ρ*_kinetic(SVector(x, y, z)), ρ.values, U.x.values, U.y.values, U.z.values), levels))
 
-    # Kinetic-energy transport (divK, dKdt) and pressure work depend on the formulation.
-    # Enthalpy: solves h_s, needs +div(rho U K)+d(rho K)/dt and dp/dt source.
-    # Internal energy: solves e, has NO kinetic-energy terms; pressure work is -p*div(U).
-    if model.energy isa SensibleEnthalpy
-        # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
-        Uf = gradU.buffer
-        @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
-        # K takes the face interpolation of the he convection term, so h + K is convected
-        # by one discrete operator; boundary faces keep K of the boundary velocity
-        @. Kf.values = 0.5*(Uf.x.values^2 + Uf.y.values^2 + Uf.z.values^2)
-        kinetic_face!(Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
-        @. Kf.values *= mdotf.values
-        div!(Div(Kf; mesh, result=divK))
-        if isnothing(energy.rates)
-            @. dKdt.values = (rho.values*K.values - prevRhoK)/dt
-            @. S_he.values = (p.values - prevP)/dt
-        else # rates with the scheme of the Time term, at the time level of the step
-            term = energy_eqn.time_term
-            time_level!(term, he, rho, time, config) # c and Δt of the step
-            @. dKdt.values = rho.values*K.values
-            rate!(dKdt.values, energy.rates.K, term, dKdt.values, prevRhoK, time)
-            rate!(S_he.values, energy.rates.p, term, p.values, prevP, time)
-        end
-    else
-        @. divK.values = 0
-        @. dKdt.values = 0
-        _compute_pdivU!(S_he, p, gradU, config)
-        @. S_he.values = -S_he.values
+# the he equation with the coefficients and sources of the current flow, then T from he
+function update!(m::Bound{<:HeEnergy})
+    (; he, T, cp, gamma, region, params) = m
+    _conductivity!(params, m)
+    _sources!(params, m)
+    solve!(m.energy_eqn)
+    limit = region.numerics.solvers.he.limit
+    isnothing(limit) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ limit)...)
+    T.values .= temperature.(Ref(params), he.values, cp.values, gamma.values)
+end
+
+_conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values
+_conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gamma.values / m.Pr.values # keff/cv = mueff γ/Pr
+
+# h + K: kinetic-energy transport, dp/dt and the viscous work ∇·(τ·U)
+function _sources!(::SensibleEnthalpy, m)
+    (; U, rho, mdotf, mueff, he, K, Kf, mueff_cell, region, energy_eqn, divK, Phi, total_gradient, rates, gradU) = m
+    # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
+    Uf = gradU.buffer
+    foreach_cell(K) do i
+        K[i] = _kinetic(U[i])
     end
-
-    # h + K form: viscous work ∇·(τ·U); the e form takes the dissipation τ:∇U
-    if model.energy isa SensibleEnthalpy
-        viscous_work!(Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, boundaries.U, time, config)
-    else
-        viscous_dissipation!(Phi, mueff_cell.values, gradU, boundaries.U, config)
+    # K takes the face interpolation of the he convection term, so h + K is convected
+    # by one discrete operator; boundary faces keep K of the boundary velocity
+    foreach_face(Kf) do i
+        Kf[i] = _kinetic(Uf[i])
     end
+    kinetic_face!(mesh(region), Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
+    @. Kf.values *= mdotf.values
+    div!(Div(Kf; mesh=mesh(region), result=divK))
+    time_level!(energy_eqn.time_term, he, rho, energy_eqn.clock) # c of a Crank-Nicolson step
+    _kinetic_rate!(rates.K, rho, K, rates.K0)
+    ddt!(rates.p)
+    viscous_work!(mesh(region), Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, region.numerics.boundaries.U, region.clock.time)
+end
 
-    he_res = solve!(energy_eqn).initial_residual
-
-    if !isnothing(solvers.he.limit)
-        Tmin = solvers.he.limit[1]; Tmax = solvers.he.limit[2]
-        energy_clamp!(model, he, Tmin, Tmax)
+# e: pressure work -p ∇·U and the dissipation τ:∇U, no kinetic terms
+function _sources!(::InternalEnergy, m)
+    (; p, S_he, mueff_cell, divK, dKdt, Phi, gradU, region) = m
+    @. divK.values = 0
+    @. dKdt.values = 0
+    G = gradU.result
+    foreach_cell(S_he) do i
+        S_he[i] = -p[i]*tr(G[i])
     end
-
-    energy_to_temperature!(model, he, T)
-
-    residuals = (:he, he_res)
-    converged = he_res <= solvers.he.convergence
-    state.residuals = residuals
-    state.converged = converged
-
-    return nothing
+    viscous_dissipation!(Phi, mueff_cell.values, gradU, region.numerics.boundaries.U, mesh(region))
 end
 
-# Thermodynamic dispatch functions — SensibleEnthalpy
+# NEW SECTION: thermodynamics of he = c (T - Tref): c = cp for the enthalpy, cv = cp/γ for the internal energy
 
-function thermo_Psi!(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, Psi::ScalarField
-    ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:SensibleEnthalpy,D,BI}
-    (; coeffs, he) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp; R = model.fluid.R
-    @. Psi.values = Cp.values/(R.values*(he.values + Cp.values*Tref))
+capacity(::SensibleEnthalpy, cp, γ) = cp
+capacity(::InternalEnergy, cp, γ) = cp/γ
+@inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - e.Tref)
+@inline temperature(e::HeEnergy, he, cp, γ) = he/capacity(e, cp, γ) + e.Tref
+# ψ = ρ/p of the ideal gas
+@inline compressibility(e::HeEnergy, he, cp, γ, R) = (c = capacity(e, cp, γ); c/(R*(he + c*e.Tref)))
+
+# ψ at the cells and at the faces (he with its boundary values)
+function thermo_Psi!(model::Physics, Psi::ScalarField)
+    (; cp, gamma, R) = model.fluid
+    Psi.values .= compressibility.(Ref(model.energy.params), model.energy.he.values, cp.values, gamma.values, R.values)
 end
-
-function thermo_Psi!(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, Psif::FaceScalarField, time, config
-    ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:SensibleEnthalpy,D,BI}
-    (; coeffs, hef, he) = model.energy
-    interpolate!(hef, he)
-    correct_boundaries!(hef, he, config.boundaries.he, time, config)
-    (; Tref) = coeffs
-    Cp = model.fluid.cp; R = model.fluid.R
-    @. Psif.values = Cp.values/(R.values*(hef.values + Cp.values*Tref))
+function thermo_Psi!(model::Physics, Psif::FaceScalarField, time, config)
+    (; hef, he) = model.energy
+    (; cp, gamma, R) = model.fluid
+    interpolate!(model.domain, hef, he)
+    correct_boundaries!(model.domain, hef, he, config.boundaries.he, time, config)
+    Psif.values .= compressibility.(Ref(model.energy.params), hef.values, cp.values, gamma.values, R.values)
 end
-
-function temperature_to_energy!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, T::ScalarField, he::ScalarField
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:SensibleEnthalpy,D,BI}
-    (; coeffs) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp
-    @. he.values = Cp.values*(T.values-Tref)
-end
-
-
-function energy_to_temperature!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, he::ScalarField, T::ScalarField
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:SensibleEnthalpy,D,BI}
-    (; coeffs) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp
-    @. T.values = (he.values/Cp.values) + Tref
-end
-
-function energy_clamp!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, he::ScalarField, Tmin, Tmax
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:SensibleEnthalpy,D,BI}
-    (; coeffs) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp
-    hmin = Cp.values*(Tmin-Tref)
-    hmax = Cp.values*(Tmax-Tref)
-    clamp!(he.values, hmin, hmax)
-end
-
-function energy_clamp!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, hef::FaceScalarField, Tmin, Tmax
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:SensibleEnthalpy,D,BI}
-    (; coeffs) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp
-    hmin = Cp.values*(Tmin-Tref)
-    hmax = Cp.values*(Tmax-Tref)
-    clamp!(hef.values, hmin, hmax)
-end
-
-
-# Thermodynamic dispatch functions — InternalEnergy
-
-function thermo_Psi!(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, Psi::ScalarField
-    ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:InternalEnergy,D,BI}
-    (; coeffs, he) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp; R = model.fluid.R; gamma = model.fluid.gamma
-    @. Psi.values = (Cp.values/gamma.values) / (R.values*(he.values + (Cp.values/gamma.values)*Tref))
-end
-
-
-function thermo_Psi!(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, Psif::FaceScalarField, time, config
-    ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:InternalEnergy,D,BI}
-    (; coeffs, hef, he) = model.energy
-    interpolate!(hef, he)
-    correct_boundaries!(hef, he, config.boundaries.he, time, config)
-    (; Tref) = coeffs
-    Cp = model.fluid.cp; R = model.fluid.R; gamma = model.fluid.gamma
-    @. Psif.values = (Cp.values/gamma.values) / (R.values*(hef.values + (Cp.values/gamma.values)*Tref))
-end
-
-function temperature_to_energy!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, T::ScalarField, he::ScalarField
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:InternalEnergy,D,BI}
-    (; coeffs) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp; gamma = model.fluid.gamma
-    @. he.values = (Cp.values/gamma.values)*(T.values - Tref)
-end
-
-function energy_to_temperature!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, he::ScalarField, T::ScalarField
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:InternalEnergy,D,BI}
-    (; coeffs) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp; gamma = model.fluid.gamma
-    @. T.values = he.values * gamma.values / Cp.values + Tref
-end
-
-function energy_clamp!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, he::ScalarField, Tmin, Tmax
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:InternalEnergy,D,BI}
-    (; coeffs) = model.energy
-    (; Tref) = coeffs
-    Cp = model.fluid.cp; gamma = model.fluid.gamma
-    cv = Cp.values/gamma.values
-    emin = cv*(Tmin - Tref)
-    emax = cv*(Tmax - Tref)
-    clamp!(he.values, emin, emax)
-end
-
 
 # NEW SECTION: total enthalpy gradient and kinetic-energy face values
 
@@ -392,218 +205,31 @@ _add!(a, b, σ) = foreach(c -> (x = getfield(a, c).values; x .+= σ .* getfield(
 _he_convection(scheme, mdotf, he, ::Nothing) = Divergence(mdotf, he)
 _he_convection(scheme, mdotf, he, g) = Divergence(scheme, mdotf, he, g.h)
 
-# Internal-face K with the face value of the he scheme; with a gradient its correction is that of H less that of h
-kinetic_face!(Kf, K, he, ::Nothing, mdotf, scheme) = _kinetic_face!(Kf, K, he, nothing, nothing, mdotf, scheme)
-kinetic_face!(Kf, K, he, g, mdotf, scheme) = (grad!(g); _kinetic_face!(Kf, K, he, g.K, g.h, mdotf, scheme))
-
-function _kinetic_face!(Kf, K, he, ∇K, ∇h, mdotf, scheme)
-    (; cells, faces, boundary_cellsID) = Kf.mesh
-    nbfaces = length(boundary_cellsID)
-    launch!(_kinetic_face_kernel!, length(faces) - nbfaces, Kf, K, he, ∇K, ∇h, mdotf, scheme, nbfaces, cells, faces)
+# internal-face K with the face weights of the he scheme; its correction is that of h + K less that of h, so
+# h ≫ K cancels no digits of K
+kinetic_face!(mesh, Kf, K, he, ::Nothing, mdotf, s) = interior_face_values!(mesh, Kf) do face, f, P, N
+    _kinetic_value(s, face, mdotf[f], K, P, N, () -> face_correction(s, face, mdotf[f], CellPair(K, nothing, P, N)))
 end
-
-@kernel inbounds=true function _kinetic_face_kernel!(Kf, K, h, ∇K, ∇h, mdotf, scheme, nbfaces, cells, faces)
-    j = @index(Global)
-    i = j + nbfaces
-    P, N = faces.ownerCells[i]
-    Kf[i] = _kinetic_value(scheme, OrientedFace(faces, cells, i, Int8(1)), mdotf[i], K, h, ∇K, ∇h, P, N)
+function kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
+    grad!(g)
+    H, ∇H, ∇h = Pointwise(+, he, K), Pointwise(+, g.h.result, g.K.result), g.h.result
+    interior_face_values!(mesh, Kf) do face, f, P, N
+        F = mdotf[f]
+        _kinetic_value(s, face, F, K, P, N,
+            () -> face_correction(s, face, F, CellPair(H, ∇H, P, N)) - face_correction(s, face, F, CellPair(he, ∇h, P, N)))
+    end
 end
-
-# the weights act on K; only the corrections are differenced, so h ≫ K cancels no digits of K
-@inline function _kinetic_value(s, face, F, K, h, ∇K, ∇h, P, N)
+@inline function _kinetic_value(s, face, F, K, P, N, correction)
     wP, wN = face_weights(s, face, F)
     v = wP*K[P] + wN*K[N]
-    has_correction(s) ? v + _kinetic_correction(s, face, F, K, h, ∇K, ∇h, P, N) : v
-end
-@inline _kinetic_correction(s, face, F, K, h, ::Nothing, ∇h, P, N) = face_correction(s, face, F, CellPair(K, nothing, P, N))
-@inline _kinetic_correction(s, face, F, K, h, ∇K, ∇h, P, N) =
-    face_correction(s, face, F, TotalCells(h, K, ∇h, ∇K, P, N)) - face_correction(s, face, F, CellPair(h, ∇h, P, N))
-
-# h + K and ∇h + ∇K at the cells P and N, loaded on use (the cell data `face_value` reads)
-struct TotalCells{A,B,GA,GB,I}
-    h::A
-    K::B
-    ∇h::GA
-    ∇K::GB
-    P::I
-    N::I
-end
-@inline Base.getproperty(c::TotalCells, s::Symbol) = _total(c, Val(s))
-@inline _total(c, ::Val{:φ_owner}) = _sum(c, :h, :K, :P)
-@inline _total(c, ::Val{:φ_neighbour}) = _sum(c, :h, :K, :N)
-@inline _total(c, ::Val{:∇φ_owner}) = _sum(c, :∇h, :∇K, :P)
-@inline _total(c, ::Val{:∇φ_neighbour}) = _sum(c, :∇h, :∇K, :N)
-@inline _sum(c, a, b, i) = (n = getfield(c, i); getfield(c, a)[n] + getfield(c, b)[n])
-
-function viscous_dissipation!(Phi::ScalarField, mueff_cell, gradU, U_BCs, config)
-    mesh = Phi.mesh
-    n_cells = length(mesh.cells)
-
-    launch!(_viscous_dissipation!, n_cells, Phi.values, mueff_cell, gradU.result)
-
-    for BC ∈ U_BCs
-        zero_viscous_dissipation!(BC, Phi, mesh)
-    end
+    has_correction(s) ? v + correction() : v
 end
 
-zero_viscous_dissipation!(BC, Phi, mesh) = nothing
-
-function zero_viscous_dissipation!(
-    BC::Union{Slip,Symmetry}, Phi, mesh)
-    (; IDs_range) = BC
-    ndrange = length(IDs_range)
-    ndrange == 0 && return nothing
-    launch!(_zero_viscous_dissipation!, ndrange, Phi.values, mesh.boundary_cellsID, IDs_range)
-end
-
-@kernel function _zero_viscous_dissipation!(Phi, boundary_cellsID, IDs_range)
-    i = @index(Global)
-    fID = IDs_range[i]
-    cID = boundary_cellsID[fID]
-    Phi[cID] = 0
-end
-
-@kernel function _viscous_dissipation!(Phi, mueff, gradU)
-    i = @index(Global)
-
-    G = gradU[i]
-
-    divU = G[1,1] + G[2,2] + G[3,3]
-    diag_terms_sq = G[1,1]^2 + G[2,2]^2 + G[3,3]^2
-    cross_terms_sq = (G[1,2] + G[2,1])^2 +
-                     (G[1,3] + G[3,1])^2 +
-                     (G[2,3] + G[3,2])^2
-
-    Phi[i] = mueff[i] * (2.0 * diag_terms_sq + cross_terms_sq - (2.0/3.0) * divU^2)
-end
-
-
-# Viscous work ∇·(τ·U) as Σ_f U_f·F_f, F_f the momentum viscous face force (Laplacian plus transpose
-# stress), U_f upwinded by the mass flux; boundary faces use `_boundary_sngrad` at `time`, periodic
-# faces the internal-face force of the pair; slip, symmetry and empty faces do no work.
-function viscous_work!(Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time, config)
-    mesh = Phi.mesh
-    (; cells, cell_faces, cell_nsign, faces, face_gDiff) = mesh
+function viscous_dissipation!(Phi::ScalarField, mueff_cell, gradU, U_BCs, mesh)
     G = gradU.result
-    launch!(_viscous_work_cells!, length(cells), Phi.values, mueff.values, mueff_cell.values, G, U, mdotf.values,
-        face_gDiff, cells, cell_faces, cell_nsign, faces)
-    for BC ∈ U_BCs
-        _viscous_work_boundary!(
-            Phi.values, mueff.values, mueff_cell.values, G, U, Uf, mdotf.values, BC, time, mesh)
+    foreach_cell(Phi) do i
+        Phi[i] = mueff_cell[i]*_devS2(G[i]) # τ:∇U = μ 2 dev(S):dev(S)
     end
-    nothing
+    zero_patch_cells!(BC -> BC isa Union{Slip,Symmetry}, Phi, mesh, U_BCs) # no shear stress at the patch
 end
 
-# stress per unit viscosity, τ/μ_eff, and its transpose part dev2((∇U)ᵀ), from G[i,j] = ∂U_i/∂x_j
-@inline _stress(G, ::Type{TF}) where TF = G + G' - (TF(2)/3)*tr(G)*I
-@inline _dev2_transpose(G, ::Type{TF}) where TF = G' - (TF(2)/3)*tr(G)*I
-
-@kernel inbounds=true function _viscous_work_cells!(
-    Phi, mueff, mueffc, gradU, U, mdotf, gDiff, cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces
-    ) where {TF,SV,UR}
-    i = @index(Global)
-    volume, faces_range = cells.volume[i], cells.faces_range[i]
-    Ti = _dev2_transpose(gradU[i], TF)
-    μi = _cell_coefficient(mueffc, i, TF)
-    Ui = U[i]
-    work = zero(TF)
-    for fi ∈ faces_range
-        fID = cell_faces[fi]
-        nsign = cell_nsign[fi]
-        ownerCells, area, normal, weight = faces.ownerCells[fID], faces.area[fID], faces.normal[fID], faces.weight[fID]
-        owner = ownerCells[1] == i
-        wi = owner ? weight : one(TF) - weight
-        nID = owner ? ownerCells[2] : ownerCells[1]
-        Un = U[nID]
-        Tt = _face_flux_tensor(nothing, mueffc, fID, wi, μi, Ti, nID, _dev2_transpose(gradU[nID], TF))
-        force = mueff[fID]*gDiff[fID]*(Un - Ui) + (Tt*normal)*(area*nsign)
-        Uup = mdotf[fID] >= zero(TF) ? U[ownerCells[1]] : U[ownerCells[2]]
-        work += Uup⋅force
-    end
-    Phi[i] = work/volume
-end
-
-_viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh) =
-    nothing
-
-function _viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh)
-    (; IDs_range) = BC
-    isempty(IDs_range) && return nothing
-    (; face_map, transform) = BC.value
-    (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    # the partner cell centre is shifted by -distance seen from the parent patch, +distance from the other
-    shift = BC isa PeriodicParent ? -transform.distance : transform.distance
-    launch!(_viscous_work_periodic_kernel!, length(boundary_cells),
-        Phi, mueff, mueffc, gradU, U, mdotf, IDs_range, face_map, shift, BC isa PeriodicParent, cells, faces,
-        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-end
-
-# Periodic face: internal-face work with the matched face's owner as neighbour (Laplacian coefficient
-# and viscosity of the parent face, interpolated transpose part); the upwind cell follows the parent
-# face's mass flux, so both faces of a pair use the same velocity and opposite forces.
-@kernel inbounds=true function _viscous_work_periodic_kernel!(
-    Phi, mueff, mueffc, gradU, U, mdotf, IDs_range, face_map, shift, isparent,
-    cells::AbstractArray{Cell{TF,SV,UR}}, faces,
-    boundary_cells, boundary_cell_faces_range, boundary_cell_faces) where {TF,SV,UR}
-    j = @index(Global)
-    cID = boundary_cells[j]
-    for k ∈ boundary_cell_faces_range[j]
-        fID = boundary_cell_faces[k]
-        fID ∈ IDs_range || continue
-        pfID = face_map[fID - first(IDs_range) + 1]
-        pcID = faces.ownerCells[pfID][1]
-        area, normal = faces.area[fID], faces.normal[fID]
-        delta, pdelta = faces.delta[fID], faces.delta[pfID]
-        w = pdelta/(delta + pdelta) # share of the owner cell
-        Ui, Un = U[cID], U[pcID]
-        fP = isparent ? fID : pfID
-        gD = faces.area[fP]/(abs(faces.normal[fP]⋅faces.e[fP])*norm(cells.centre[pcID] + shift - cells.centre[cID]))
-        Tt = _face_flux_tensor(nothing, mueffc, fID, w, _cell_coefficient(mueffc, cID, TF),
-            _dev2_transpose(gradU[cID], TF), pcID, _dev2_transpose(gradU[pcID], TF))
-        force = mueff[fP]*gD*(Un - Ui) + (Tt*normal)*area
-        # parent mass flux, positive out of the parent cell; at zero flux both faces take the parent cell
-        out = isparent ? mdotf[fID] >= zero(TF) : -mdotf[pfID] > zero(TF)
-        Uup = out ? Ui : Un
-        Phi[cID] += (Uup⋅force)/cells.volume[cID]
-    end
-end
-
-# one work item per boundary cell adds its faces of this patch in face order (deterministic)
-function _viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC, time, mesh)
-    (; IDs_range) = BC
-    isempty(IDs_range) && return nothing
-    (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    launch!(_viscous_work_boundary_kernel!, length(boundary_cells),
-        Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,
-        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-end
-
-@kernel inbounds=true function _viscous_work_boundary_kernel!(Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,
-    boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    j = @index(Global)
-    cID = boundary_cells[j]
-    for k ∈ boundary_cell_faces_range[j]
-        fID = boundary_cell_faces[k]
-        fID ∈ IDs_range || continue
-        normal, area, delta = faces.normal[fID], faces.area[fID], faces.delta[fID]
-        Mb = _patch_gradient(gradU[cID], _boundary_sngrad(BC, U[cID], delta, normal, faces, fID, time), normal)
-        τb = mueff[fID]*_stress(Mb, typeof(area))
-        Phi[cID] += (Uf[fID]⋅(τb*normal))*(area/cells.volume[cID])
-    end
-end
-
-function _compute_pdivU!(S::ScalarField, p, gradU, config)
-    mesh = S.mesh
-    n_cells = length(mesh.cells)
-    launch!(_pdivU_kernel!, n_cells, S.values, p.values, gradU.result)
-end
-
-@kernel function _pdivU_kernel!(S, p, gradU)
-    i = @index(Global)
-    G = gradU[i]
-    divU = G[1,1] + G[2,2] + G[3,3]
-    S[i] = p[i] * divU
-end

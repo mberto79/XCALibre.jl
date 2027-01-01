@@ -1,3 +1,10 @@
+# (CΔ)², refreshed when the geometry changes
+function _filter_width2(region, C)
+    Δ = ScalarField(mesh(region))
+    on_geometry!(region, () -> (delta!(Δ, mesh(region), region.numerics); @. Δ.values = (Δ.values*C)^2))
+    Δ
+end
+
 function delta!(Δ, mesh, config)
     (; cells) = mesh
     distance, power = delta_scaling(mesh, config.boundaries[1])
@@ -27,7 +34,7 @@ function delta_scaling(mesh::Mesh3, BCs) # Deal with 2D/3D FOAM grids
         if typeof(BC) <: Empty
             n = SVector{3}(Array(get_normal(mesh, BC))) # copy from device
             distance = extent_along(mesh, n)
-            @info "LES Delta: Empty boundary found (ID $(BC.ID)). Treat as 2D"
+            @info "LES Delta: Empty boundary found (ID $(patch_index(BC))). Treat as 2D"
             @info "LES Delta: Distance between Empty patches $distance"
             return scalar(distance), scalar(0.5) # distance, power
         end
@@ -56,7 +63,7 @@ end
 
 @kernel function _get_normal!(n, faces, BC)
     i = @index(Global)
-    ni = faces[BC.IDs_range[1]].normal 
+    ni = faces[patch_faces(BC)[1]].normal 
     n[1] = ni[1]
     n[2] = ni[2]
     n[3] = ni[3]

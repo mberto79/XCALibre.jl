@@ -50,7 +50,7 @@ function ls_system(m, s; kind=:scaled, petsc_options="")
     e = Equation(-Laplacian(ConstantScalar(1.0), T) == -Source(ScalarField(m)); name=:T, mesh=m, bcs=ls_bcs(m),
         schemes=Schemes(), solver=s, runtime=ls_runtime(m), petsc_options)
     assemble!(e)
-    apply_boundary_conditions!(e.eqn, e.bcs, nothing, 0.0, XCALibre.Equations._config(e))
+    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, 0.0, XCALibre.Equations._config(e))
     kind === :plain || edit!(e.eqn, orig_ids(m), kind)
     e
 end
@@ -128,6 +128,10 @@ const RES = Dict{Symbol,Float64}()
     @test isempty(w) && isempty(ws) && isempty(w0)
     # SolveStats from the solve itself: x₀ meeting the target takes no iteration
     @test st.converged && st.iterations > 0 && st0.converged && st0.iterations == 0
+    # final_residual: the outer residual of the solution, as `residual` evaluates it
+    fres = SV.residual(e.seam, nothing, XCALibre.Equations._config(e))
+    TB.name === :cpu ? (@test st.final_residual == fres) : (@test st.final_residual ≈ fres rtol=1e-12)
+    @test isfinite(st.final_residual) && st.final_residual < st.initial_residual && st0.final_residual == st0.initial_residual
     # one warning, from the reporting rank, with the Jacobi-scaled residual
     _, _, wu, _, stu = ls_solve(setup(s, pc, pr; rtol=0.0, atol=1e-14*R0, itmax=2); kind)
     @test !stu.converged && stu.iterations > 0
@@ -195,7 +199,7 @@ end
 const AMG_CFG = Configuration(solvers=(T=setup(Cg(), AMG()),), schemes=(T=Schemes(),), runtime=LS_RUNTIME,
     hardware=backend_hardware(TB), boundaries=(T=(),))
 const BK = TB.hardware.backend
-dev(A::SparseMatrixCSC) = XCALibre.ModelFramework._build_A(BK, findnz(A)..., size(A, 1))
+device_matrix(A::SparseMatrixCSC) = XCALibre.ModelFramework._build_A(BK, findnz(A)..., size(A, 1))
 xcsr(A::SparseMatrixCSC) = SparseXCSR(sparsecsr(findnz(A)..., size(A)...))
 
 function poisson2d(m)
@@ -223,7 +227,7 @@ function convection2d(m)
 end
 
 function amg_run(A, b, s, outer; itmax=200)
-    Ad, bd = dev(A), adapt(BK, b)
+    Ad, bd = device_matrix(A), adapt(BK, b)
     ws = SV.update!(_workspace(s, bd; solver=outer), Ad, s, AMG_CFG)
     x = adapt(BK, zero(b))
     SV._amg_solve_mode!(ws, ws.hierarchy, s, outer, SV.outer_operator(ws.hierarchy, Ad), bd, x; itmax, atol=0.0, rtol=1e-8)
@@ -277,10 +281,10 @@ if !is_distributed(TB)
     @testset "AMG refresh: new values of the same pattern reach every level in place ($T storage)" for T ∈ (Float64, Float32)
         (A, b), A2 = P10, P10[1]*1.07 + 0.3I
         s = SV._with_storage(AMG(SmoothedAggregation(); coarsest=8, refresh=1), T)
-        ws = SV.update!(_workspace(s, adapt(BK, b)), dev(A), s, AMG_CFG)
+        ws = SV.update!(_workspace(s, adapt(BK, b)), device_matrix(A), s, AMG_CFG)
         h = ws.hierarchy
         c0 = Array(SV._nzval(h.levels[2].A))
-        A2d = dev(A2)
+        A2d = device_matrix(A2)
         ws = SV.update!(ws, A2d, s, AMG_CFG)
         @test ws.hierarchy === h && ws.refresh_count == 1 && Array(SV._nzval(h.levels[2].A)) != c0
         x = adapt(BK, zero(b))
@@ -300,9 +304,9 @@ end
 if TB.name === :cuda
     @testset "device AMG hierarchy and the sequential-smoother refusal" begin
         s = AMG(SmoothedAggregation(); coarsest=8)
-        ws = SV.update!(_workspace(s, adapt(BK, P10[2])), dev(P10[1]), s, AMG_CFG)
+        ws = SV.update!(_workspace(s, adapt(BK, P10[2])), device_matrix(P10[1]), s, AMG_CFG)
         @test !(SV._nzval(ws.hierarchy.levels[1].A) isa Array) && ws.hierarchy.coarse_cpu.rhs isa Vector
-        @test_throws "sequential CPU smoother" SV.setup_hierarchy(dev(P10[1]), AMG(SmoothedAggregation(); smoother=GaussSeidel()), BK;
+        @test_throws "sequential CPU smoother" SV.setup_hierarchy(device_matrix(P10[1]), AMG(SmoothedAggregation(); smoother=GaussSeidel()), BK;
             log_diagnostics=false)
     end
 end

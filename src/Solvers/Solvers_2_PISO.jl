@@ -24,57 +24,49 @@ equation; `pref`: pressure reference value for cases with no fixed-pressure boun
 end
 
 built_on(::Type{<:PISO}) = :flow
+accepts(::Type{<:PISO}, fluid) = fluid isa Incompressible
 slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
-supports(::Type{<:PISO}, ::CrankNicolson) = true
+supports(::Type{<:PISO}, ::Union{CrankNicolson,BDF2}) = true
 distributed_ready(::Type{<:PISO}) = true
-step_dt(solver::Bound{<:PISO}) = time_step(solver.dt_control)
-update_models!(solver::Bound{<:PISO}, ::AfterFlow) = _update_turbulence!(solver)
 
 function setup(algorithm::PISO, state)
     (; model, config) = state
     base = incompressible_setup(algorithm, state)
     mesh = model.domain
-    (; U, mdotf, nueff, divHv, gradU, U_eqn, turbulenceModel) = base
+    (; U, p, ∇p, mdotf, nueff, divHv, gradU, U_eqn) = base
     config = base.config
     (; boundaries) = config
-    S = StrainRate(gradU, T(gradU), U)
+    (; region) = state
+    S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
-    Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.momentum.Uf)
-    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
+    Uface = FaceView(U; region, bcs=boundaries.U, buffer=model.momentum.Uf)
+    Hvface = FaceView(Hv; region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
-    t_start = state.region.clock.time
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U, config.schemes.p.laplacian)
-    lagged = LaggedTerms(U_eqn, (mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...);
-        evaluate=explicit_terms(turbulenceModel, model, S, nueff, model.fluid.nu, t_start, config))
-    dt_control = TimeStepControl((ConvectiveCo(),), model, config) # after restart, which may set dt
-    (; base..., S, Hv, rD, Uface, Hvface, div_Hv, tflux, lagged, dt_control)
+    clock = region.clock
+    predict!(region, mdotf, nueff, gradU.result; initial=() -> update_nueff!(nueff, model.fluid.nu, model.turbulence))
+    (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end
 
 start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)
 
 function iterate!(solver::Bound{<:PISO})
-    (; config, model, U, p, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, Hvface, tflux) = solver
+    (; config, model, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, Hvface) = solver
     (; pref, inner_loops) = solver.params
     clock = solver.region.clock
-    time, dt = clock.time, clock.dt
     (; boundaries) = config
 
-    if first_pass(solver)
-        begin_time_flux!(tflux, mdotf, U, nothing, nothing, dt; pressure=(p, ∇p))
-        extrapolate_lagged!(solver.lagged, time, dt, config) # explicit terms at the time level of the scheme
-    end
     update_models!(solver, BeforeFlow())
 
     solve!(U_eqn, -∇p)
 
-    face_coefficient!(rDf, rD, U_eqn, boundaries.U, tflux)
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
-        time_flux!(tflux, mdotf)
+        ddt_correction!(mdotf, rD, rDf, U_eqn)
         div!(div_Hv)
 
         solve!(p_eqn; reference=pref)

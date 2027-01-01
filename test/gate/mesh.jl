@@ -21,7 +21,7 @@ function wall_y(tb, mesh, walls; method=MeshWave())
     model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1.0), turbulence=RANS{KOmegaSST}(walls=walls,
         wall_distance=method), energy=Energy{Isothermal}(), domain=m)
     config = wall_distance!(model, walls, wall_config(tb); method=model.wall_info.method)
-    is_distributed(tb) && @test check_ghosts(model.turbulence.y) == 0
+    is_distributed(tb) && @test check_ghosts(m, model.turbulence.y) == 0
     host_cells(tb, m, model.turbulence.y)
 end
 
@@ -328,6 +328,13 @@ if TB.name === :cpu
             end
         end
 
+        @testset "OpenFOAM patch entries follow foam_patch_type" begin
+            entry = XCALibre.IOFormats._foam_boundary_entry
+            @test entry(InletOutlet(:x, 1.5)) == "\t{\n\t\ttype inletOutlet;\n\t\tinletValue uniform 1.5;\n\t\tvalue uniform 1.5;\n\t}\n"
+            @test entry(Dirichlet(:x, SVector(1.0, 0.0, 2.0))) == "\t{\n\t\ttype fixedValue;\n\t\tvalue uniform (1.0 0.0 2.0);\n\t}\n"
+            @test entry(Wall(:x, 0.0)) == entry(Neumann(:x, 0.0)) == "\t{\n\t\ttype zeroGradient;\n\t}\n"
+        end
+
         @testset "OpenFOAM writer rewrites a mismatched mesh" begin
             mktempdir() do dir
                 cd(dir) do
@@ -374,8 +381,8 @@ if TB.name === :cpu
             @test_throws ArgumentError XCALibre.Mesh.validate_single_precision_mesh(mesh; source="test")
             @test KernelAbstractions.get_backend(foam3.cells) isa CPU && KernelAbstractions.get_backend(foam3.faces) isa CPU &&
                 all(s -> s ∈ propertynames(foam3), (:cells, :faces, :nodes, :cell_volume, :face_area))
-            dims(label, labels=()) = XCALibre.IOFormats._foam_dimensions(label, labels)
-            @test [dims("U"), dims("p"), dims("p", ("U", "p", "rho", "T")), dims("T"), dims("omega"), dims("alpha")] ==
+            dims(u) = XCALibre.IOFormats._foam_dimensions(u)
+            @test [dims(SI.velocity), dims(SI.kinematic_pressure), dims(SI.pressure), dims(SI.temperature), dims(SI.frequency), dims(nothing)] ==
                 ["dimensions      [$d];\n" for d ∈ ("0 1 -1 0 0 0 0", "0 2 -2 0 0 0 0", "1 -1 -2 0 0 0 0", "0 0 0 1 0 0 0", "0 0 -1 0 0 0 0", "0 0 0 0 0 0 0")]
         end
     end

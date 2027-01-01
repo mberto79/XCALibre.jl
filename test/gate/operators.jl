@@ -1,6 +1,6 @@
-# Operators and equations: convection sources and the explicit viscous stress on every backend (off the CPU equal to
-# serial at round-off); Laplacian and convection matrices against hand values, second-order scheme identities, stress
-# exactness and boundary-face gradients, Equation and Bindings checks on the CPU.
+# Operators and equations: convection sources, viscous stress and node values on every backend (equal to serial at
+# round-off); matrices against hand values, scheme identities, stress exactness, boundary gradients, Equation and
+# Bindings checks, exact and periodic node values on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 const D = XCALibre.Discretise
 const EQ = XCALibre.Equations
@@ -46,21 +46,21 @@ function convection(tb, scheme, vector)
     config = cfg(tb)
     mdotf = face_flux(m, uflow)
     if vector
-        U = VectorField(m); initialise!(U, Uwave)
+        U = VectorField(m); initialise!(m, U, Uwave)
         bcs = assign(region=m, (U=[Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]),
             Symmetry(:top)],)).U
         g = Grad(U; mesh=m, limiter=CellBased(), bcs); grad!(g)
-        eqn = (Divergence{scheme}(mdotf, U, g.result) == Source(VectorField(m))) → VectorEquation(U, bcs)
-        discretise!(eqn, U, config)
+        eqn = (Divergence{scheme}(mdotf, U, g.result) == Source(VectorField(m))) → VectorEquation(m, bcs)
+        discretise!(m, eqn, U, config)
         [SVector(x, y) for (x, y) ∈ zip(gather_cells(tb, m, eqn.equation.bx), gather_cells(tb, m, eqn.equation.by))]
     else
-        φ = ScalarField(m); initialise!(φ, φwave)
+        φ = ScalarField(m); initialise!(m, φ, φwave)
         bcs = assign(region=m, (phi=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Neumann(:top, 0.5)],)).phi
         g = Grad(φ; mesh=m, limiter=CellBased(), bcs); grad!(g)
         eqn = (Divergence{scheme}(mdotf, φ, g.result) - Laplacian{Linear}(ConstantScalar(0.01), φ) == Source(ScalarField(m))
-            ) → ScalarEquation(φ, bcs)
-        discretise!(eqn, φ, config)
-        apply_boundary_conditions!(eqn, bcs, nothing, 0.0, config)
+            ) → ScalarEquation(m, bcs)
+        discretise!(m, eqn, φ, config)
+        apply_boundary_conditions!(m, eqn, bcs, nothing, 0.0, config)
         r = residual(eqn.equation.A, φ.values, eqn.equation.b)
         [SVector(b, r) for (b, r) ∈ zip(gather_cells(tb, m, eqn.equation.b), gather_cells(tb, m, r))]
     end
@@ -77,6 +77,26 @@ end
 inflow(x, t, i) = SVector{3}((1 + t)*4x[2]*(1 - x[2]), 0.1*t*x[2], 0.0)
 zero_wall(x, t, i) = SVector{3}(0.0, 0.0, 0.0)
 
+# ∇·(μ dev2((∇U)ᵀ)) per cell from the explicit face fluxes of a ViscousStress term: the right-hand side of the bound
+# -Laplacian(μ, U) with and without its TransposeStress part, boundary conditions applied, over the cell volume
+function stress_source(mu, gradU, BCs, t, config; cell=nothing)
+    U = gradU.field
+    m = gradU.mesh
+    rhs(parts) = begin
+        eqn = (Operator(mu, U, -1, Laplacian{Linear}(), parts) == Source(VectorField(m))) → VectorEquation(m, BCs)
+        discretise!(m, eqn, U, config)
+        map(((XDir(), :bx), (YDir(), :by), (ZDir(), :bz))) do (dir, b)
+            update_equation!(eqn, config)
+            apply_boundary_conditions!(m, eqn, BCs, dir, t, config)
+            copy(getproperty(eqn.equation, b))
+        end
+    end
+    with, without = rhs((D.TransposeStress(gradU, cell),)), rhs(())
+    s = VectorField(m)
+    foreach((c, a, b) -> (c.values .= (a .- b)./m.cells.volume), (s.x, s.y, s.z), with, without)
+    s
+end
+
 # ∇·(ν dev2((∇U)ᵀ)) with face and cell viscosity, and the viscous work; ∇U from grad! (ghost gradients exchanged)
 function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), outlet=Outlet(:right), periodic=false)
     m = backend_mesh(tb, mesh; periodic_patches=periodic ? [(:bottom, :top)] : ())
@@ -84,15 +104,15 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     BCs = assign(region=m, (U=[inlet, outlet, sides...],)).U
     config = cfg(tb)
     U, nuc = VectorField(m), ScalarField(m)
-    initialise!(U, Uwave); initialise!(nuc, νwave)
+    initialise!(m, U, Uwave); initialise!(m, nuc, νwave)
     nuf = FaceScalarField(m); copyto!(nuf.values, [νwave(c...) for c ∈ Array(m.face_centre)])
     mdotf = face_flux(m, c -> SVector(1.0, 1.0, 0.0))
     Uf = FaceVectorField(m)
     gradU = Grad(U; mesh=m, bcs=BCs, buffer=Uf, clock=Clock(Float64; time=t)); grad!(gradU)
-    s, sc, w = VectorField(m), VectorField(m), ScalarField(m)
-    EQ.transpose_stress!(s, nuf, gradU, BCs, t, config)
-    EQ.transpose_stress!(sc, nuf, gradU, BCs, t, config; cell_mueff=EQ.cell_nueff(nuc, nothing))
-    MP.viscous_work!(w, nuf, nuc, U, Uf, gradU, mdotf, BCs, t, config)
+    s = stress_source(nuf, gradU, BCs, t, config)
+    sc = stress_source(nuf, gradU, BCs, t, config; cell=EQ.cell_nueff(nuc, nothing))
+    w = ScalarField(m)
+    XCALibre.Calculate.viscous_work!(m, w, nuf, nuc, U, Uf, gradU, mdotf, BCs, t)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
 const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; centre=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
@@ -104,29 +124,118 @@ const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; cent
     end
 end
 
+# NEW SECTION: node values on every backend
+# on 2 ranks the top-left quadrant is rank 0's: its inner corner node touches a cell of rank 1 that is no ghost of rank 0
+const NODES = test_mesh_2d(8, 6; jitter=0.15)
+function node_values(tb)
+    m = if is_distributed(tb)
+        parts = [c[1] < 0.5 && c[2] > 0.5 ? 1 : 2 for c ∈ NODES.cell_centre]
+        XCALibre.Distribute.extract_subdomain(NODES, parts, XCALibre.Distribute.MPI.Comm_rank(tb.comm) + 1; comm=tb.comm)
+    else
+        backend_mesh(tb, NODES)
+    end
+    U = VectorField(m)
+    copyto!(U.x.values, [φwave(c...) for c ∈ Array(m.cell_centre)])
+    copyto!(U.y.values, [νwave(c...) for c ∈ Array(m.cell_centre)])
+    v = NodeView(U; mesh=m)
+    interpolate!(v)
+    # (coordinates, value) of each node of an owned cell, over the ranks; every rank holding a node gives one value
+    nodes = unique(Array(m.cell_nodes)[j] for c ∈ Array(m.cell_nodes_range)[1:n_owned_cells(m)] for j ∈ c)
+    x, vx, vy = Array(m.node_coords), Array(v.result.x.values), Array(v.result.y.values)
+    mine = [(x[n], SVector(vx[n], vy[n])) for n ∈ nodes]
+    MPI = XCALibre.Distribute.MPI
+    got = is_distributed(tb) ? reduce(vcat, MPI.bcast(MPI.gather(mine, tb.comm; root=0), tb.comm; root=0)) : mine
+    seen = Dict{SVector{3,Float64},SVector{2,Float64}}()
+    @test all(((k, a),) -> get!(seen, k, a) == a, got)
+    [seen[k] for k ∈ sort!(collect(keys(seen)))]
+end
+
+@testset "node values: one per node across ranks, equal to serial" begin
+    r = on_backend(node_values; rtol=1e-13)
+    @test length(r) == length(NODES.node_coords)
+end
+
+is_distributed(TB) && @testset "node values with periodic pairs on ranks: refused" begin
+    m = backend_mesh(TB, QUAD; periodic_patches=[(:bottom, :top)])
+    @test_throws ArgumentError NodeView(ScalarField(m); mesh=m, bcs=construct_periodic(m, TB.hardware.backend, :bottom, :top))
+end
+
 # A and b of Divergence{scheme} on a uniform-flux quad mesh with a gradient of φ (host)
 const STEP = test_mesh_2d(16, 16)
 function steady_matrix(scheme, bcs, φ=ScalarField(STEP); limiter=NoLimiter())
     BCs = assign(region=STEP, (phi=bcs,)).phi
     g = Grad(φ; mesh=STEP, limiter, bcs=BCs); grad!(g)
     eqn = (Divergence{scheme}(face_flux(STEP, _ -> SVector(1.0, 0.6, 0.0)), φ, g.result) == Source(ConstantScalar(0.0))
-        ) → ScalarEquation(φ, BCs)
-    discretise!(eqn, φ, CFG)
-    apply_boundary_conditions!(eqn, BCs, nothing, 0.0, CFG)
+        ) → ScalarEquation(STEP, BCs)
+    discretise!(STEP, eqn, φ, CFG)
+    apply_boundary_conditions!(STEP, eqn, BCs, nothing, 0.0, CFG)
     eqn.equation.A, eqn.equation.b
 end
 
 # NEW SECTION: host matrices, scheme identities, stress exactness, equations
+# a time scheme as a contributor writes one: a type and the two contract functions
+struct ToyTime <: D.TimeScheme end
+D.ddt_diagonal(::ToyTime, ρ, vol, step) = 3ρ*D.new_volume(vol)/step.dt
+D.ddt_source(::ToyTime, ρφ_olds, rate_old, vol, step) = 2ρφ_olds[1]*D.old_volume(vol, 1)/step.dt
+
 if TB.name === :cpu
+    @testset "time scheme contract: a type with ddt_diagonal and ddt_source assembles (scalar, vector)" begin
+        mesh = test_mesh_2d(4, 3)
+        n, dt = length(mesh.cells), 0.5
+        V = [c.volume for c ∈ mesh.cells]
+        rho, rho0 = ScalarField(mesh), ScalarField(mesh)
+        rho.values .= 1.5 .+ (1:n) ./ 10
+        rho0.values .= 0.5 .+ (1:n) ./ 7
+        zg = [Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)]
+        clock = Clock(Float64; dt)
+        φ0 = ScalarField(mesh); φ0.values .= sin.(1:n)
+        eqn = (Time{ToyTime}(rho, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, assign(region=mesh, (phi=zg,)).phi)
+        discretise!(mesh, eqn, φ0, CFG; rho_prev=rho0, clock)
+        @test diag(dense(eqn.equation.A)) ≈ 3rho.values .* V ./ dt
+        @test eqn.equation.b ≈ 2rho0.values .* φ0.values .* V ./ dt
+        U0 = VectorField(mesh); U0.x.values .= cos.(1:n); U0.y.values .= sin.(1:n)
+        U = VectorField(mesh)
+        veqn = (Time{ToyTime}(rho, U) == Source(VectorField(mesh))) → VectorEquation(mesh, assign(region=mesh, (U=zg,)).U)
+        discretise!(mesh, veqn, U0, CFG; rho_prev=rho0, clock)
+        @test diag(dense(XCALibre.ModelFramework._A0(veqn))) ≈ 3rho.values .* V ./ dt
+        @test veqn.equation.bx ≈ 2rho0.values .* U0.x.values .* V ./ dt && veqn.equation.by ≈ 2rho0.values .* U0.y.values .* V ./ dt
+        @test all(iszero, veqn.equation.bz)
+    end
+
+    @testset "BDF2: exact for quadratics in time under unequal steps (scalar, vector); first step backward Euler" begin
+        mesh = test_mesh_2d(4, 3)
+        n = length(mesh.cells)
+        V = [c.volume for c ∈ mesh.cells]
+        a, c = sin.(1:n), cos.(1:n)
+        φ(t) = a .* t^2 .+ c .* t
+        t0, t1, t2 = 0.4, 0.6, 0.9 # Δtⁿ⁻¹ = 0.2, Δtⁿ = 0.3
+        clock = Clock(Float64; time=t2, dt=t2 - t1)
+        clock.dt_prev = t1 - t0
+        level(t) = (s = ScalarField(mesh); s.values .= φ(t); s)
+        vlevel(t) = (v = VectorField(mesh); v.y.values .= φ(t); v)
+        one_ = ConstantScalar(1.0)
+        zg = [Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)]
+        eqn = (Time{BDF2}(one_, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, assign(region=mesh, (phi=zg,)).phi)
+        U = VectorField(mesh)
+        veqn = (Time{BDF2()}(one_, U) == Source(VectorField(mesh))) → VectorEquation(mesh, assign(region=mesh, (U=zg,)).U)
+        for (history, rate) ∈ ((2, 2a .* t2 .+ c), (1, (φ(t2) .- φ(t1)) ./ (t2 - t1)))
+            clock.history = history
+            discretise!(mesh, eqn, (level(t1), level(t0)), CFG; rho_prev=(one_, one_), clock)
+            @test dense(eqn.equation.A)*φ(t2) .- eqn.equation.b ≈ V .* rate
+            discretise!(mesh, veqn, (vlevel(t1), vlevel(t0)), CFG; rho_prev=(one_, one_), clock)
+            @test dense(XCALibre.ModelFramework._A0(veqn))*φ(t2) .- veqn.equation.by ≈ V .* rate && all(iszero, veqn.equation.bx)
+        end
+    end
+
     @testset "Laplacian: assembled A and b against hand values; +Laplacian negates them" begin
         mesh = test_mesh_2d(3, 3) # unit square: internal Γ A/δ = 1, boundary δ = 1/6 gives 2
         bcs = assign(region=mesh, (T=[Dirichlet(:left, 50.0), Neumann(:right, 2.0), Dirichlet(:bottom, 10.0), Zerogradient(:top)],)).T
         function system(sign)
             T = ScalarField(mesh)
             lap = Laplacian{Linear}(ConstantScalar(1.0), T)
-            eqn = ((sign > 0 ? lap : -lap) == Source(ConstantScalar(0.0))) → ScalarEquation(T, bcs)
-            discretise!(eqn, T, CFG)
-            apply_boundary_conditions!(eqn, bcs, nothing, 0.0, CFG)
+            eqn = ((sign > 0 ? lap : -lap) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bcs)
+            discretise!(mesh, eqn, T, CFG)
+            apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0, CFG)
             dense(eqn.equation.A), copy(eqn.equation.b)
         end
         ij = [ceil.(Int, 3c[1:2]) for c ∈ mesh.cells.centre]
@@ -136,6 +245,27 @@ if TB.name === :cpu
         Ap, bp = system(1)
         @test maximum(abs, Am - A) < 1e-12 && maximum(abs, bm - b) < 1e-12
         @test Ap == -Am && bp == -bm
+    end
+
+    # φ = sin πx' sin πy, x' = x - s y, vanishes on the sheared square: its tangential gradient there is zero
+    @testset "Laplacian on a sheared mesh: Corrected() second order, Orthogonal() inconsistent" begin
+        s = 0.5
+        φe(c) = sin(π*(c[1] - s*c[2]))*sin(π*c[2])
+        ∇²φ(c) = -π^2*((2 + s^2)*φe(c) + 2s*cos(π*(c[1] - s*c[2]))*cos(π*c[2]))
+        function err(L, n)
+            mesh = test_mesh_2d(n, n; skew=s)
+            bcs = assign(region=mesh, (φ=[Dirichlet(b, 0.0) for b ∈ (:left, :right, :bottom, :top)],)).φ
+            φ, q = ScalarField(mesh), ScalarField(mesh)
+            q.values .= ∇²φ.(mesh.cells.centre)
+            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=0.0, atol=1e-14)
+            e = Equation(-Laplacian(ConstantScalar(1.0), φ) == -Source(q); name=:φ, mesh, bcs, solver, schemes=Schemes(laplacian=L),
+                runtime=Runtime(iterations=1, write_interval=-1, time_step=1), grad=Grad(φ; mesh, bcs))
+            foreach(_ -> solve!(e), 1:30)
+            maximum(abs, φ.values .- φe.(mesh.cells.centre))
+        end
+        order(L) = log2(err(L, 8)/err(L, 16)), log2(err(L, 16)/err(L, 32))
+        @test all(>(1.9), order(Corrected())) # 2.03, 2.01
+        @test all(<(0.2), order(Orthogonal())) # 0.14, 0.02
     end
 
     @testset "residual kernel: b - Ax and |a_P x|, one pass for the outer residual and the Krylov stop norm" begin
@@ -159,17 +289,17 @@ if TB.name === :cpu
         mdotf = face_flux(mesh, _ -> U0)
         if vector
             U, gU = VectorField(mesh), TensorField(mesh)
-            initialise!(U, (x, y, z) -> G*SVector(x, y, z) + SVector(1.0, 2.0, 0.0))
+            initialise!(mesh, U, (x, y, z) -> G*SVector(x, y, z) + SVector(1.0, 2.0, 0.0))
             foreach(i -> gU[i] = G, eachindex(mesh.cells))
-            eqn = (Divergence{scheme}(mdotf, U, gU) == Source(VectorField(mesh))) → VectorEquation(U, ())
-            discretise!(eqn, U, CFG)
+            eqn = (Divergence{scheme}(mdotf, U, gU) == Source(VectorField(mesh))) → VectorEquation(mesh, ())
+            discretise!(mesh, eqn, U, CFG)
             (; A0, bx, by) = eqn.equation
             residual(A0, U.x.values, bx), residual(A0, U.y.values, by), copy(get_sparse_fields(A0)[1])
         else
             φ, gφ = ScalarField(mesh), VectorField(mesh)
-            initialise!(φ, (x, y, z) -> SLOPE⋅SVector(x, y, z) + 2.0); initialise!(gφ, [SLOPE...])
-            eqn = (Divergence{scheme}(mdotf, φ, gφ) == Source(ConstantScalar(0.0))) → ScalarEquation(φ, ())
-            discretise!(eqn, φ, CFG)
+            initialise!(mesh, φ, (x, y, z) -> SLOPE⋅SVector(x, y, z) + 2.0); initialise!(gφ, [SLOPE...])
+            eqn = (Divergence{scheme}(mdotf, φ, gφ) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, ())
+            discretise!(mesh, eqn, φ, CFG)
             residual(eqn.equation.A, φ.values, eqn.equation.b), copy(eqn.equation.b), copy(get_sparse_fields(eqn.equation.A)[1])
         end
     end
@@ -198,19 +328,19 @@ if TB.name === :cpu
         mdotf = face_flux(mesh, _ -> U0)
         rows(A, x, b) = (copy(get_sparse_fields(A)[1]), copy(b), residual(A, x, b))
         if vector
-            U = VectorField(mesh); initialise!(U, (x, y, z) -> SVector(1 + 0.2sin(3x), 0.1cos(2y), 0.0))
-            eqn = (Divergence{scheme}(mdotf, U, TensorField(mesh)) == Source(VectorField(mesh))) → VectorEquation(U, BCs)
-            discretise!(eqn, U, CFG)
+            U = VectorField(mesh); initialise!(mesh, U, (x, y, z) -> SVector(1 + 0.2sin(3x), 0.1cos(2y), 0.0))
+            eqn = (Divergence{scheme}(mdotf, U, TensorField(mesh)) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs)
+            discretise!(mesh, eqn, U, CFG)
             map(((XDir(), U.x.values, :bx), (YDir(), U.y.values, :by))) do (dir, x, b)
                 update_equation!(eqn, CFG)
-                apply_boundary_conditions!(eqn, BCs, dir, 0.0, CFG)
+                apply_boundary_conditions!(mesh, eqn, BCs, dir, 0.0, CFG)
                 rows(eqn.equation.A, x, getfield(eqn.equation, b))
             end
         else
-            φ = ScalarField(mesh); initialise!(φ, (x, y, z) -> 0.3 + sin(3x)*cos(2y) + 0.01sin(40x*y))
-            eqn = (Divergence{scheme}(mdotf, φ, VectorField(mesh)) == Source(ScalarField(mesh))) → ScalarEquation(φ, BCs)
-            discretise!(eqn, φ, CFG)
-            apply_boundary_conditions!(eqn, BCs, nothing, 0.0, CFG)
+            φ = ScalarField(mesh); initialise!(mesh, φ, (x, y, z) -> 0.3 + sin(3x)*cos(2y) + 0.01sin(40x*y))
+            eqn = (Divergence{scheme}(mdotf, φ, VectorField(mesh)) == Source(ScalarField(mesh))) → ScalarEquation(mesh, BCs)
+            discretise!(mesh, eqn, φ, CFG)
+            apply_boundary_conditions!(mesh, eqn, BCs, nothing, 0.0, CFG)
             (rows(eqn.equation.A, φ.values, eqn.equation.b),)
         end
     end
@@ -294,25 +424,27 @@ if TB.name === :cpu
     function linear_stress(mesh, c; bcs=WALLS)
         TF = eltype(mesh.face_area)
         U = VectorField(mesh)
-        initialise!(U, (x, y, z) -> GS*SVector(x, y, z))
+        initialise!(mesh, U, (x, y, z) -> GS*SVector(x, y, z))
         gradU = Grad(U; mesh, bcs=Prefilled())
         foreach(i -> gradU.result[i] = GS, eachindex(mesh.cells))
         nu = FaceScalarField(mesh); nu.values .= [1 + c*f[1] for f ∈ mesh.face_centre]
         BCs = assign(region=mesh, (U=bcs,)).U
-        s = VectorField(mesh)
-        EQ.transpose_stress!(s, nu, gradU, BCs, zero(TF), CFG)
+        s = stress_source(nu, gradU, BCs, zero(TF), CFG)
         s, U, gradU, nu, BCs
     end
+    # boundary cells take the law's normal gradient, not G
+    inner(mesh) = setdiff(eachindex(mesh.cells), mesh.boundary_cellsID)
 
-    @testset "transpose stress exact for a linear field (Float64, Float32), zero for constant ν" begin
+    @testset "transpose stress exact for a linear field away from the boundary (Float64, Float32), zero for constant ν" begin
         for (mesh, tol) ∈ ((QUAD, 1e-9), (test_mesh_2d(12, 10; jitter=0.15, float_type=Float32), 2e-3))
             s = linear_stress(mesh, 2.5)[1]
+            i = inner(mesh)
             @test eltype(s.x.values) === eltype(mesh.face_area)
-            @test maximum(abs, s.x.values .- 2.5GS[1, 1]) < tol && maximum(abs, s.y.values .- 2.5GS[1, 2]) < tol &&
+            @test maximum(abs, s.x.values[i] .- 2.5GS[1, 1]) < tol && maximum(abs, s.y.values[i] .- 2.5GS[1, 2]) < tol &&
                 maximum(abs, s.z.values) < tol
         end
         s = linear_stress(QUAD, 0.0)[1]
-        @test maximum(abs, s.x.values) < 1e-9 && maximum(abs, s.y.values) < 1e-9
+        @test maximum(abs, s.x.values[inner(QUAD)]) < 1e-9 && maximum(abs, s.y.values[inner(QUAD)]) < 1e-9
     end
 
     @testset "tensor divergence: face and cell coefficient against direct face sums; slip and symmetry faces left out" begin
@@ -327,7 +459,7 @@ if TB.name === :cpu
         for (kw, flux) ∈ (((Γc=Γc,), (f, fID, P, N) -> f.weight*Γc[P]*tensor[P] + (1 - f.weight)*Γc[N]*tensor[N]),
                 ((;), (f, fID, P, N) -> Γf[fID]*(f.weight*tensor[P] + (1 - f.weight)*tensor[N])))
             phi = VectorField(QUAD)
-            div!(phi, Γf, tensor, (), CFG; kw...)
+            div!(QUAD, phi, Γf, tensor, (), CFG; kw...)
             expected = zeros(SVector{3,Float64}, ncells)
             for fID ∈ nb+1:length(QUAD.faces)
                 f = QUAD.faces[fID]; P, N = f.ownerCells
@@ -342,7 +474,7 @@ if TB.name === :cpu
         Γf.values .= 1
         BCs = assign(region=QUAD, (U=[Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Symmetry(:bottom), Slip(:top)],)).U
         phi = VectorField(QUAD)
-        div!(phi, Γf, tensor, BCs, CFG)
+        div!(QUAD, phi, Γf, tensor, BCs, CFG)
         reference = zeros(SVector{3,Float64}, ncells)
         for b ∈ QUAD.boundaries[3:4], fID ∈ b.IDs_range
             f = QUAD.faces[fID]; cID = f.ownerCells[1]
@@ -352,7 +484,7 @@ if TB.name === :cpu
     end
 
     @testset "cell viscosity helpers" begin
-        nuc = ScalarField(QUAD); initialise!(nuc, νwave)
+        nuc = ScalarField(QUAD); initialise!(QUAD, nuc, νwave)
         @test EQ.cell_nueff(nuc, nothing)[7] == nuc.values[7] # laminar: ν alone
         rho = ScalarField(QUAD); rho.values .= 2.0
         nut = ScalarField(QUAD); nut.values .= 0.25
@@ -377,9 +509,8 @@ if TB.name === :cpu
         sheared = linear_stress(QUAD, 2.5; bcs=[DirichletFunction(:left, inflow), WALLS[2:end]...])
         _, U, gradU, nu, fixed = linear_stress(QUAD, 2.5; bcs=[Dirichlet(:left, [0.0, 0.0, 0.0]), WALLS[2:end]...])
         nuc = ScalarField(QUAD); nuc.values .= 1
-        s1, s0 = VectorField(QUAD), VectorField(QUAD)
-        EQ.transpose_stress!(s1, nu, gradU, sheared[5], t, CFG; cell_mueff=EQ.cell_nueff(nuc, nothing))
-        EQ.transpose_stress!(s0, nu, gradU, fixed, t, CFG; cell_mueff=EQ.cell_nueff(nuc, nothing))
+        s1 = stress_source(nu, gradU, sheared[5], t, CFG; cell=EQ.cell_nueff(nuc, nothing))
+        s0 = stress_source(nu, gradU, fixed, t, CFG; cell=EQ.cell_nueff(nuc, nothing))
         expected = zeros(SVector{3,Float64}, length(QUAD.cells))
         for (k, fID) ∈ enumerate(QUAD.boundaries[1].IDs_range)
             f = QUAD.faces[fID]; cID = f.ownerCells[1]
@@ -396,18 +527,17 @@ if TB.name === :cpu
         # the two faces of a pair take the internal-face flux, so they cancel in the domain integral
         pair = Tuple(assign(region=QUAD, (U=[Zerogradient(:left), Zerogradient(:right),
             construct_periodic(QUAD, CPU(), :bottom, :top)...],)).U[3:4])
-        U = VectorField(QUAD); initialise!(U, Uwave)
+        U = VectorField(QUAD); initialise!(QUAD, U, Uwave)
         gradU = Grad(U; mesh=QUAD, bcs=Prefilled())
         foreach(i -> ((x, y, _) = QUAD.cells[i].centre; gradU.result[i] = SMatrix{3,3}(1, y, 0, 6cos(6y), x, 0, 0, 0, 0)), eachindex(QUAD.cells))
-        nuc = ScalarField(QUAD); initialise!(nuc, νwave)
+        nuc = ScalarField(QUAD); initialise!(QUAD, nuc, νwave)
         nuf = FaceScalarField(QUAD); nuf.values .= [νwave(c...) for c ∈ QUAD.face_centre]
         mdotf = face_flux(QUAD, _ -> SVector(0.0, 1.0, 0.0))
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
-        st(bcs) = (s = VectorField(QUAD); EQ.transpose_stress!(s, nuf, gradU, bcs, 0.0, CFG; cell_mueff=EQ.cell_nueff(nuc, nothing));
-            host_cells(SERIAL, QUAD, s))
-        dv(bcs) = (s = VectorField(QUAD); div!(s, nuf, gradU.result, bcs, CFG); host_cells(SERIAL, QUAD, s))
-        wk(bcs) = (w = ScalarField(QUAD); MP.viscous_work!(w, nuf, nuc, U, FaceVectorField(QUAD), gradU, mdotf, bcs, 0.0, CFG); w.values)
+        st(bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, gradU, bcs, 0.0, CFG; cell=EQ.cell_nueff(nuc, nothing)))
+        dv(bcs) = (s = VectorField(QUAD); div!(QUAD, s, nuf, gradU.result, bcs, CFG); host_cells(SERIAL, QUAD, s))
+        wk(bcs) = (w = ScalarField(QUAD); XCALibre.Calculate.viscous_work!(QUAD, w, nuf, nuc, U, FaceVectorField(QUAD), gradU, mdotf, bcs, 0.0); w.values)
         @test conservative(st(pair) - st(()))
         @test conservative(dv(pair) - dv(()))
         @test conservative(wk(pair) - wk(()))
@@ -431,10 +561,10 @@ if TB.name === :cpu
         g.y.values .= 0.3; gs.y.values .= 0.3
         mdotf = face_flux(mesh, _ -> U0)
         φf, φsf = FaceScalarField(mesh), FaceScalarField(mesh)
-        interpolate!(φf, φ, s, mdotf, bcs; grad=g)
-        interpolate!(φsf, φs, s, mdotf, bcs; grad=gs)
+        interpolate!(mesh, φf, φ, s, mdotf, bcs; grad=g)
+        interpolate!(mesh, φsf, φs, s, mdotf, bcs; grad=gs)
         parent = first(b for b ∈ bcs if b isa PeriodicParent)
-        @test all(enumerate(parent.IDs_range)) do (i, fID)
+        @test all(enumerate(patch_faces(parent))) do (i, fID)
             P, N = mesh.faces[fID].ownerCells[1], mesh.faces[parent.value.face_map[i]].ownerCells[1]
             f = findfirst(f -> Set(f.ownerCells) == Set((to[P], to[N])), mesh.faces)
             φf[fID] ≈ φsf[f] && φf[parent.value.face_map[i]] == φf[fID]
@@ -448,8 +578,8 @@ if TB.name === :cpu
             construct_periodic(QUAD, CPU(), :bottom, :top)...],)).φ[3]
         φ, φf = ScalarField(QUAD), FaceScalarField(QUAD)
         φ.values .= sin.(1:length(cells))
-        interpolate!(φf, φ, Linear(), nothing, (parent,))
-        pairs = [(fID, parent.value.face_map[i]) for (i, fID) ∈ enumerate(parent.IDs_range)]
+        interpolate!(QUAD, φf, φ, Linear(), nothing, (parent,))
+        pairs = [(fID, parent.value.face_map[i]) for (i, fID) ∈ enumerate(patch_faces(parent))]
         cellsof(fID, pfID) = (faces[fID].ownerCells[1], faces[pfID].ownerCells[1])
         function normal_weight(fID, pfID)
             P, N = cellsof(fID, pfID)
@@ -464,9 +594,10 @@ if TB.name === :cpu
         mdotf = face_flux(QUAD, _ -> SVector(1.0, 0.3, 0.0))
         φ, g, a, b = ScalarField(QUAD), VectorField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
         φ.values .= sin.(1:length(QUAD.cells)); g.x.values .= cos.(1:length(QUAD.cells))
-        interpolate_upwind!(a, φ, mdotf, CFG); interpolate!(b, φ, Upwind(), mdotf, ())
+        XCALibre.ModelPhysics.remember_mesh!(QUAD, (φ,)) # as the Physics constructor does
+        interpolate_upwind!(a, φ, mdotf, CFG); interpolate!(QUAD, b, φ, Upwind(), mdotf, ())
         @test a.values == b.values
-        interpolate_vanleer!(a, φ, g, mdotf, CFG); interpolate!(b, φ, TVD(VanLeer()), mdotf, (); grad=g)
+        interpolate_vanleer!(a, φ, g, mdotf, CFG); interpolate!(QUAD, b, φ, TVD(VanLeer()), mdotf, (); grad=g)
         @test a.values == b.values
     end
 
@@ -523,6 +654,59 @@ if TB.name === :cpu
         @test c_eqn.eqn.model.terms[1].grad isa Grad
     end
 
+    @testset "Si on a vector unknown: a vector or matrix coefficient converges to D U = b; refused on a scalar" begin
+        mesh = test_mesh_2d(3, 2)
+        zg = assign(region=mesh, (U = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],)).U
+        solver = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-14, relax=1.0, rtol=0.0, atol=1e-15)
+        kw = (; name=:U, mesh, bcs=zg, schemes=Schemes(), solver, runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+        b = VectorField(mesh)
+        foreach(((c, v),) -> getproperty(b, c).values .= v, ((:x, 1.0), (:y, 2.0), (:z, 3.0)))
+        D = TensorField(mesh)
+        foreach(((c, v),) -> getproperty(D, c).values .= v, ((:xx, 2.0), (:xy, 0.5), (:yx, -0.5), (:yy, 4.0), (:zz, 3.0)))
+        # the shared diagonal is max(diag D) = 4: each pass contracts the error by at most 1/2; z is not solved in 2D
+        for (d, exact) ∈ ((ConstantVector(2.0, 4.0, 3.0), [0.5, 0.5]), (D, (D[1] \ [1.0, 2.0, 3.0])[1:2]))
+            U = VectorField(mesh)
+            eqn = Equation(Si(d, U) == Source(b); kw...)
+            foreach(_ -> solve!(eqn), 1:50)
+            @test all(i -> U[i][1:2] ≈ exact, eachindex(mesh.cells))
+        end
+        @test_throws ArgumentError Equation(Si(ConstantVector(1.0, 1.0, 1.0), ScalarField(mesh)) == 0; kw...)
+    end
+
+    @testset "node values: constant everywhere, linear at interior nodes, periodic pairs and corners" begin
+        φ = ScalarField(QUAD)
+        φ.values .= 2.5
+        v = NodeView(φ; mesh=QUAD)
+        interpolate!(v)
+        @test all(==(2.5), v.result.values)
+        # the equal-weight cell mean is exact for a linear field where the cells around a node are symmetric
+        m = test_mesh_2d(6, 4)
+        lin(x) = 2x[1] - 3x[2] + 0.5
+        φ = ScalarField(m)
+        φ.values .= lin.(m.cell_centre)
+        v = NodeView(φ; mesh=m)
+        interpolate!(v)
+        inner = [n for n ∈ eachindex(m.node_coords) if length(m.node_cells_range[n]) == 4]
+        @test length(inner) == 15 && all(n -> isapprox(v.result[n], lin(m.node_coords[n]); atol=1e-14), inner)
+        # periodic in x and z: a node takes the cells of every copy (8 around an edge of the box, as inside); a field
+        # periodic by construction gives the node values of the doubled domain
+        per(x) = sinpi(2x[1])*cospi(2x[3]) + x[2]^2
+        node_at(m, x) = argmin(n -> norm(m.node_coords[n] - x), eachindex(m.node_coords))
+        box, big = test_mesh_3d(4, 3, 4), test_mesh_3d(8, 3, 8; lengths=(2.0, 1.0, 2.0))
+        bcs = assign(region=box, (φ=[construct_periodic(box, CPU(), :left, :right)..., construct_periodic(box, CPU(), :back, :front)...,
+            Zerogradient(:bottom), Zerogradient(:top)],)).φ
+        φ, ψ = ScalarField(box), ScalarField(big)
+        φ.values .= per.(box.cell_centre); ψ.values .= per.(big.cell_centre)
+        vb = bind!(Bindings(; mesh=box, schemes=(φ=Schemes(),), boundaries=(; φ=bcs), fields=(; φ)), node(φ))
+        vg = NodeView(ψ; mesh=big)
+        interpolate!(vb); interpolate!(vg)
+        corners = [SVector(a, y, b) for a ∈ (0.0, 1.0) for b ∈ (0.0, 1.0) for y ∈ (1/3, 2/3)]
+        @test all(x -> vb.weights.inv[node_at(box, x)] == 1/8, corners)
+        @test all(x -> isapprox(vb.result[node_at(box, x)], vg.result[node_at(big, SVector(1.0, x[2], 1.0))]; atol=1e-14), corners)
+        @test all(x -> isapprox(vb.result[node_at(box, x)], vg.result[node_at(big, x + SVector(1.0, 0, 0))]; atol=1e-14),
+            [SVector(0.0, y, z) for y ∈ (1/3, 2/3) for z ∈ (0.25, 0.5, 0.75)])
+    end
+
     @testset "Bindings: identical requests bind to one object" begin
         mesh = test_mesh_2d(6, 6)
         U, p, Hv = VectorField(mesh), ScalarField(mesh), VectorField(mesh)
@@ -532,7 +716,7 @@ if TB.name === :cpu
         schemes = (U = Schemes(divergence=LinearUpwind(), limiter=MFaceBased(mesh)), p = Schemes())
         b = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         ∇U = bind!(b, grad(U))
-        @test ∇U isa Grad && ∇U.bcs === boundaries.U && ∇U.limiter === schemes.U.limiter
+        @test ∇U isa Grad && ∇U.bcs === specialise(boundaries.U, U, mesh) && ∇U.limiter === schemes.U.limiter
         @test bind!(b, grad(U)) === ∇U && bind!(b, grad(U; limited=false)) !== ∇U && bind!(b, grad(p)) !== ∇U
         @test bind!(b, grad(U; limited=false)) === bind!(b, grad(U; limited=false)) && ∇U.raw === nothing
         # a limited gradient bound after the raw one limits a copy of it
@@ -543,26 +727,28 @@ if TB.name === :cpu
         b2 = Bindings(; mesh, schemes=(; schemes..., U = Schemes(divergence=LinearUpwind())), boundaries, fields=(; U, p))
         @test bind!(b2, grad(U)).limiter !== ∇U.limiter
         Hvf = bind!(b, face(Hv; bcs=U))
-        @test Hvf isa FaceView && Hvf.bcs === boundaries.U && bind!(b, face(Hv; bcs=U)) === Hvf
+        @test Hvf isa FaceView && Hvf.bcs === specialise(boundaries.U, Hv, mesh) && bind!(b, face(Hv; bcs=U)) === Hvf
         @test bind!(b, face(Hv)) !== Hvf && bind!(b, face(Hv)).bcs === nothing
         mdotf = FaceScalarField(mesh)
         d = bind!(b, div(mdotf))
         @test d isa Div && bind!(b, div(mdotf)) === d && bind!(b, div(mdotf; result=p)).result === p
         @test_throws ArgumentError bind!(b, grad(Hv))
-        # an equation reads the declared gradient; its ViscousStress term needs one
+        # an equation reads the declared gradient; its ViscousStress term binds one when none is declared
         nu = FaceScalarField(mesh)
+        stress_part(e) = only(p for p ∈ e.eqn.model.terms[2].grad if p isa D.TransposeStress)
         eq(bindings; region=nothing) = Equation(Divergence(mdotf, U) - ViscousStress(nu, U) == 0; name=:U, region, mesh,
             bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
             convergence=1e-8, relax=0.8), runtime=Runtime(iterations=1, write_interval=-1, time_step=1), bindings)
         U_eqn = eq(b)
-        @test U_eqn.stress.grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
-        @test U_eqn.stress.cell === nothing
-        # a limited copy of a declared raw gradient, bound by the equation, is refreshed after the raw one
+        @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
+        @test stress_part(U_eqn).cell === nothing
+        # a limited copy of a declared raw gradient, bound by the equation, reads the raw one its owner refreshes
         b4 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         r4 = bind!(b4, grad(U; limited=false))
-        @test eq(b4).gradients === (r4, bind!(b4, grad(U)))
+        @test eq(b4).gradients === (bind!(b4, grad(U)),) && bind!(b4, grad(U)).raw === r4
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
-        @test_throws ArgumentError eq(nothing)
+        own = eq(nothing)
+        @test stress_part(own).grad === only(own.gradients) === own.eqn.model.terms[1].grad
         # without a declared gradient the equation binds its own and refreshes it
         c_eqn = Equation(Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U,
             solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=0.8),
@@ -573,6 +759,6 @@ if TB.name === :cpu
         nuc = ConstantScalar(1e-3)
         cell_view!(region, nu, nuc)
         U_eqn = eq(b; region)
-        @test U_eqn.stress.cell === nuc && region.equations == [U_eqn]
+        @test stress_part(U_eqn).cell === nuc && region.equations == [U_eqn]
     end
 end

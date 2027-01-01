@@ -1,13 +1,53 @@
-export runtime_postprocessing!
 export FieldAverage
-export convert_time_to_iterations
-@kwdef struct FieldAverage{T<:AbstractField,S<:AbstractString}
-    field::T
-    name::S
+
+# NEW SECTION. Accumulators: running means of the samples taken in their window, weighted by time
+
+# a monitor that averages samples: FieldAverage, FieldRMS, ReynoldsStress; the constructor records the field's name
+# and the window, the simulation allocates what it declares and setup binds (fields `nothing` until then)
+abstract type AbstractAccumulator <: AbstractMonitor end
+
+accumulates(::Type{<:AbstractAccumulator}) = true
+
+# a new simulation starts a new average; its arrays are carried from step to step
+function setup(m::AbstractAccumulator, region)
+    φ = _monitor_field(region, m)
+    b = _bound(m, φ, region)
+    foreach(((n, f),) -> restart_data!(region, n, f), accumulated_fields(b))
+    b
+end
+checkpoint_state(m::AbstractAccumulator) = (weight=m.weight[],)
+restore_state!(m::AbstractAccumulator, data) = (m.weight[] = data.weight; nothing)
+
+# each sample weighs the step it closes (one per iteration of a steady run); W accumulates on the host in Float64
+function update!(m::AbstractAccumulator, region)
+    w = Float64(region.clock.dt)
+    w > 0 || return nothing # a clock without a step (dt 0) would divide 0 by 0
+    W = m.weight[] += w
+    _accumulate!(m, eltype(first(_components(m.mean)).values)(w/W))
+    nothing
+end
+
+# the cell field a monitor names; the field-object form reaches setup only outside run!(model, config)
+_monitor_field(region, m) = _region_field(region, _source(m))
+_vector_field(m, φ) = φ isa VectorField ? φ :
+    throw(ArgumentError("$(nameof(typeof(m))) reads a vector field; $(m.field) is a $(nameof(typeof(φ)))"))
+
+_components(f::ScalarField) = (f,)
+_components(f::VectorField) = (f.x, f.y, f.z)
+# the name of the field a monitor reads, which its declared fields take the type of
+_source(m) = m.field isa Symbol ? m.field : throw(ArgumentError("$(nameof(typeof(m))): give the field by name, e.g. :U"))
+
+# NEW SECTION. Field average
+
+struct FieldAverage{F,T,S,N} <: AbstractAccumulator
+    field::F
+    name::String
     mean::T
-    start::Union{Real,Nothing}
-    stop::Union{Real,Nothing}
-    update_interval::Union{Real,Nothing}
+    start
+    stop
+    every
+    weight::N
+    source::S
 end
 
 """
@@ -17,133 +57,29 @@ end
     name::String,
 
     #optional keyword arguments
-    start::Union{Real,Nothing},
-    stop::Union{Real,Nothing},
-    update_interval::Union{Real,Nothing})
+    start::Union{Real,AtIteration,AtTime,Nothing},
+    stop::Union{Real,AtIteration,AtTime,Nothing},
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
 
-Constructor to allocate memory to store the time averaged field. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`
+Time average of a field, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates the average when it is built.
 
 # Input arguments 
-- `field` the `VectorField` or `ScalarField` to be averaged, e.g , `model.momentum.U`.
+- `field` the `VectorField` or `ScalarField` to be averaged, e.g , `model.momentum.U`, or its name, e.g. `:U`.
 - `name::String` the name of the field to be averaged, e.g "U_mean", this is used only when exporting to .vtk format
 
 # Optional arguments
-- `start::Union{Real,Nothing}` optional keyword which specifies the start time/iteration of the averaging window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the averaging window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` optional keyword which specifies how often the time average of the field is updated and stored (default value is 1 i.e average updates every timestep/iteration). Note that the frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`. 
+- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start time/iteration of the averaging window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
+- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the averaging window. Default value is the last iteration/timestep. 
+- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` has no effect on the result: the average takes every time step (iteration) of its window, each weighted by its time step (by one in steady runs). The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
 """
-function FieldAverage(field; name::AbstractString, start::Union{Real,Nothing}=nothing, stop::Union{Real,Nothing}=nothing,update_interval::Union{Real,Nothing}=nothing)
-    if field isa ScalarField
-        storage = ScalarField(field.mesh) 
-    elseif field isa VectorField
-        storage = VectorField(field.mesh)
-    else
-        throw(ArgumentError("Unsupported field type: $(typeof(field))"))
-    end
-    return FieldAverage(field=field, name=name, mean=storage,start=start, stop=stop, update_interval=update_interval)
-end
+FieldAverage(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing,
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) = FieldAverage(field, String(name), nothing, start, stop, update_interval, nothing, nothing)
 
-function runtime_postprocessing!(avg::FieldAverage{T,S},iter::Integer,n_iterations::Integer,Str,time,config) where {T<:ScalarField,S}
-    if must_calculate(avg,iter,n_iterations)
-        n = div(iter - avg.start,avg.update_interval) + 1
-        current_field = avg.field
-        _update_running_mean!(avg.mean.values,current_field.values,n)
-    end
-    return nothing
-end
+fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{_source(m)}),))
+_bound(m::FieldAverage, φ, region) = FieldAverage(m.field, m.name, shared_field(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), φ)
 
-function runtime_postprocessing!(avg::FieldAverage{T,S},iter::Integer,n_iterations::Integer,Str,time,config) where {T<:VectorField,S}
-    if must_calculate(avg,iter,n_iterations)
-        n = div(iter - avg.start,avg.update_interval) + 1
-        current_field = avg.field
-            _update_running_mean!(avg.mean.x.values,current_field.x.values,n)
-            _update_running_mean!(avg.mean.y.values,current_field.y.values,n)
-            _update_running_mean!(avg.mean.z.values,current_field.z.values,n)
-    end
-    return nothing 
-end
+_accumulate!(avg::FieldAverage, α) =
+    foreach((m, x) -> (@. m.values += α*(x.values - m.values)), _components(avg.mean), _components(avg.source))
 
-function runtime_postprocessing!(avg::Vector,iter::Integer,n_iterations::Integer,Str,time,config)
-    runtime_postprocessing!.(avg,Ref(iter),Ref(n_iterations),Ref(Str),Ref(time),Ref(config))
-    return nothing
-end
-
-runtime_postprocessing!(::Nothing,::Integer,::Integer,S,time,config) = ()
-
-
-function _update_running_mean!(stored_field_vals, current_vals, n)
-    a = 1.0 / n 
-    b = 1.0 - a
-    @. stored_field_vals = b * stored_field_vals + a * current_vals 
-    return nothing 
-end
-
-function must_calculate(field_struct,iter::Integer,n_iterations::Integer)
-    eff_stop = min(field_struct.stop, n_iterations)
-    interval = field_struct.update_interval
-    start = field_struct.start
-    iter ∈ start:interval:eff_stop
-end
-
-function convert_time_to_iterations(avg::FieldAverage, model,dt,iterations)
-    if model.time === Transient()
-        if avg.start === nothing
-            start = 1
-        else 
-            avg.start >= 0  || throw(ArgumentError("Start must be a value ≥ 0 (got $(avg.start))"))
-            start = clamp(ceil(Int, avg.start / dt), 1, iterations) 
-        end
-
-        if avg.stop === nothing 
-            stop = iterations
-        else
-            avg.stop ≥ 0 || throw(ArgumentError("stop must be ≥ 0 (got $(avg.stop))"))
-            stop = clamp(floor(Int,avg.stop / dt), 1, iterations)
-        end
-
-        if avg.update_interval === nothing 
-            update_interval = 1
-        else
-            avg.update_interval > 0 || throw(ArgumentError("update interval must be > 0 (got $(avg.update_interval))"))
-            update_interval = max(1, floor(Int,avg.update_interval / dt))
-        end
-        stop >= start || throw(ArgumentError("After conversion with dt=$dt the averaging window is empty (start = $start, stop = $stop)"))
-        return FieldAverage(field=avg.field,name=avg.name,mean=avg.mean,start=start,stop=stop,update_interval=update_interval)
-
-    else #for Steady runs use iterations 
-        if avg.start === nothing
-            start = 1
-        else 
-            avg.start isa Integer || throw(ArgumentError("For steady runs, start must be specified in iterations and therefore be an integer (got $(avg.start))"))
-            avg.start >=1     || throw(ArgumentError("Start must be ≥1 (got $(avg.start))"))
-            start = avg.start
-        end
-
-        if avg.stop === nothing 
-            stop = iterations
-        else
-            avg.stop isa Integer || throw(ArgumentError("For steady runs, stop must be specified in iterations and therefore be an integer (got $(avg.stop))"))
-            avg.stop >=1     || throw(ArgumentError("Stop must be ≥1 (got $(avg.stop))"))
-            stop = avg.stop
-        end
-
-        if avg.update_interval === nothing 
-            update_interval = 1
-        else
-            avg.update_interval isa Integer || throw(ArgumentError("For steady runs, update_interval must be specified in iterations and therefore be an integer (got $(avg.update_interval))"))
-            avg.update_interval >= 1 || throw(ArgumentError("update interval must be ≥1 (got $(avg.update_interval))"))
-            update_interval = avg.update_interval
-        end
-
-        stop >= start || throw(ArgumentError("stop iteration needs to be ≥ start  (got start = $start, stop = $stop)"))
-        stop <= iterations || throw(ArgumentError("stop ($stop) must be ≤ iterations ($iterations)"))
-        return FieldAverage(field=avg.field,name=avg.name,mean=avg.mean,start=start,stop=stop,update_interval=update_interval)
-    end
-end
-
-
-function convert_time_to_iterations(avg::Vector, model,dt,iterations)
-    convert_time_to_iterations.(avg::Vector, Ref(model),Ref(dt),Ref(iterations))
-end
-
-convert_time_to_iterations(::Nothing,model,dt,iterations) = nothing
+outputs(avg::FieldAverage) = (avg.name => avg.mean,)
+accumulated_fields(avg::FieldAverage) = (Symbol(avg.name) => avg.mean,)

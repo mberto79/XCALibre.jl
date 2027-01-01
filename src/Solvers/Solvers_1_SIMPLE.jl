@@ -39,6 +39,7 @@ end
 const SIMPLEFamily = Union{SIMPLE,SIMPLEC}
 
 built_on(::Type{<:SIMPLEFamily}) = :flow
+accepts(::Type{<:SIMPLEFamily}, fluid) = fluid isa Incompressible
 slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 distributed_ready(::Type{<:SIMPLEFamily}) = true
@@ -53,7 +54,7 @@ function incompressible_setup(algorithm, state; source=nothing)
     mesh = model.domain
 
     bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
-    mdotf = FaceScalarField(mesh)
+    mdotf = model.momentum.mdotf
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
     nueff = FaceScalarField(mesh)
@@ -63,23 +64,23 @@ function incompressible_setup(algorithm, state; source=nothing)
         viscous_stress(state, nueff, U, cell_nueff(model.fluid.nu, model.turbulence))
     U_eqn = Equation(source === nothing ? U_terms == 0 : U_terms == -Source(source);
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings, petsc_options)
+        bindings, petsc_options, ddt_correction=(; pressure=(p, ∇p, schemes.p.laplacian)))
     p_eqn = Equation(
         -Laplacian(rDf, p) == -Source(divHv);
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
 
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
+    flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, nueff, rDf, divHv,
-        ∇p, gradU, U_eqn, p_eqn, turbulenceModel)
+        ∇p, gradU, U_eqn, p_eqn)
 end
 
 # what the first iteration reads
 function incompressible_start!(solver, Uface)
     (; model, config, U, p, mdotf, nueff, ∇p, gradU) = solver
     mesh = model.domain
-    exchange!(U); exchange!(p) # prime ghosts
-    first_flux!(mdotf, model.momentum, mesh, Uface)
+    exchange!(mesh, U); exchange!(mesh, p) # prime ghosts
+    first_flux!(() -> flux!(mdotf, Uface), model.momentum, mesh)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
@@ -95,7 +96,7 @@ function setup(algorithm::SIMPLEFamily, state)
     (; U, p, mdotf, divHv, gradU) = base
     (; boundaries) = base.config
     (; Uf, pf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     rDt = algorithm isa SIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient
@@ -131,7 +132,7 @@ end
 function predicted_flux!(solver::Bound{<:SIMPLE})
     (; U_eqn, Hv, rD, rDf, mdotf, Hvface, config) = solver
     H!(Hv, rD, U_eqn)
-    interpolate!(rDf, rD, Linear(), nothing, config.boundaries.U)
+    interpolate!(U_eqn.mesh, rDf, rD, Linear(), nothing, config.boundaries.U)
     flux!(mdotf, Hvface)
 end
 
@@ -139,29 +140,23 @@ function predicted_flux!(solver::Bound{<:SIMPLEC})
     (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
     H!(Hv, rD, U_eqn)
     consistent_inverse_diagonal!(rDt, rD, U_eqn)
-    interpolate!(rDf, rDt, Linear(), nothing, config.boundaries.U)
+    interpolate!(U_eqn.mesh, rDf, rDt, Linear(), nothing, config.boundaries.U)
     flux!(mdotf, Hvface)
     # face and cell parts, after the fluxes were built from H/a_P
     interpolate!(pface)
-    consistent_flux!(mdotf, nothing, rDt, rD, p, pface.result, config)
+    consistent_flux!(U_eqn.mesh, mdotf, nothing, rDt, rD, p, pface.result)
     consistent_H!(Hv, rDt, rD, ∇p, config)
 end
 
-# today's output of the solver's fields
-save_fields(solver::Bound, writer, step, time) =
-    save_output(solver.model, writer, step, time, solver.config)
-
 # the turbulence model, after the velocity correction
-update_models!(solver::Bound{<:SIMPLEFamily}, ::AfterFlow) = _update_turbulence!(solver)
-_update_turbulence!(solver) =
-    turbulence!(solver.turbulenceModel, solver.model, solver.S, solver.region.clock.time, solver.config)
 
 # NEW SECTION: face flux corrections
 
 # face flux correction of a pressure equation: Laplacian flux, non-orthogonal correction and boundaries
 function correct_mass_flux!(mdotf, p_eqn::Equation, config)
     p = p_eqn.unknown
-    (; faces, cells, boundary_cellsID) = p.mesh
+    (; mesh) = p_eqn
+    (; faces, cells, boundary_cellsID) = mesh
 
     n_faces = length(faces)
     n_bfaces = length(boundary_cellsID)
@@ -171,23 +166,23 @@ function correct_mass_flux!(mdotf, p_eqn::Equation, config)
     # holds the pressure-convection coefficients, which the solvers add to mdotf themselves
     pterm = find_term(Laplacian, p_eqn)
     launch!(_correct_mass_flux!, n_ifaces,
-        mdotf, p, pterm.flux, pterm.sign, p.mesh.face_gDiff, faces, n_bfaces)
+        mdotf, p, pterm.flux, pterm.sign, mesh.face_gDiff, faces, n_bfaces)
 
-    correct_nonorthogonal_mass_flux!(mdotf, p_eqn.correction, config)
+    correct_nonorthogonal_mass_flux!(mesh, mdotf, p_eqn.correction)
 
     for BC ∈ p_eqn.bcs
         correct_mass_periodic(BC, mdotf, p, pterm, cells, faces)
     end
 
-    correct_boundary_mass_flux!(
-        mdotf, pterm, p_eqn.bcs, config.boundaries.U, p_eqn.reference, p_eqn.clock.time, config)
+    launch!(_correct_boundary_mass_flux!, n_bfaces, p_eqn.bcs, config.boundaries.U, mdotf, p, p_eqn.reference,
+        pterm.flux, pterm.sign, faces, boundary_cellsID, p_eqn.clock.time)
 end
 
-correct_nonorthogonal_mass_flux!(mdotf, ::Nothing, config) = nothing
+correct_nonorthogonal_mass_flux!(mesh, mdotf, ::Nothing) = nothing
 
-function correct_nonorthogonal_mass_flux!(mdotf, correction, config)
-    n_bfaces = length(correction.mesh.boundary_cellsID)
-    launch!(_correct_nonorthogonal_mass_flux!, length(correction.mesh.faces) - n_bfaces,
+function correct_nonorthogonal_mass_flux!(mesh, mdotf, correction)
+    n_bfaces = length(mesh.boundary_cellsID)
+    launch!(_correct_nonorthogonal_mass_flux!, length(mesh.faces) - n_bfaces,
         mdotf, correction, n_bfaces)
 end
 
@@ -217,7 +212,7 @@ correct_mass_periodic(arg...) = nothing
 # interior face to the same partner cell and, when compressible, the pressure-convection coefficients
 function correct_mass_periodic(
     BC::PeriodicParent, mdotf, p, pterm, cells, faces)
-    (; IDs_range, value) = BC
+    IDs_range, value = patch_faces(BC), BC.value
     (; face_map, transform) = value
     launch!(_correct_mass_periodic, length(IDs_range),
         mdotf, p, pterm.flux, pterm.sign, cells, faces, IDs_range, face_map, transform)
@@ -237,149 +232,36 @@ end
     mdotf[pfID] = -mdotf[fID]
 end
 
-### Correct mass flux at pressure boundaries
-
-function correct_boundary_mass_flux!(
-    mdotf, pterm, p_BCs, U_BCs, previous, time, config)
-    p = pterm.phi
-    pflux = pterm.flux
-    psign = pterm.sign
-
-    (; faces, boundary_cellsID) = p.mesh
-    launch!(_correct_boundary_mass_flux!, length(boundary_cellsID),
-        p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
-        faces, boundary_cellsID, time)
-end
-
 @kernel function _correct_boundary_mass_flux!(
     p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
     faces, boundary_cellsID, time)
     fID = @index(Global)
+    @inbounds _boundary_mass_flux!(p_BCs, U_BCs, mdotf, p, previous, pflux, psign, faces, boundary_cellsID, time, fID)
+end
 
-    @inbounds begin
-        correct_boundary_mass_flux_dispatch!(
-            p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
-            faces, boundary_cellsID, time, fID)
+# the pressure condition of face fID changes its flux by its law's boundary_flux; a lagged pressure value
+# only where the velocity condition of the patch leaves the normal velocity free
+@inline _boundary_mass_flux!(::Tuple{}, args...) = nothing
+@inline function _boundary_mass_flux!(p_BCs::Tuple, U_BCs, mdotf, p, previous, pflux, psign, faces,
+    boundary_cellsID, time, fID)
+    BC = first(p_BCs)
+    (; start, stop) = patch_faces(BC)
+    if start <= fID <= stop
+        @inbounds begin
+            cID = boundary_cellsID[fID]
+            face = BoundaryFace(faces, fID, cID, fID - start + 1)
+            r = boundary_law(BC, face, patch_data(BC), (; time))
+            adjustable = !_fixes_value(U_BCs, fID)
+            _add_flux!(mdotf, fID, boundary_flux(r, face, psign, pflux[fID], p[cID], previous, adjustable))
+        end
+        return nothing
     end
+    _boundary_mass_flux!(Base.tail(p_BCs), U_BCs, mdotf, p, previous, pflux, psign, faces, boundary_cellsID, time, fID)
 end
+@inline _add_flux!(mdotf, fID, ::Nothing) = nothing
+@inline _add_flux!(mdotf, fID, x) = (@inbounds mdotf[fID] += x; nothing)
 
-@generated function correct_boundary_mass_flux_dispatch!(
-    p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
-    faces, boundary_cellsID, time, fID)
-
-    calls = Expr(:block)
-    for bci ∈ 1:length(p_BCs.parameters)
-        push!(calls.args, quote
-            BC = p_BCs[$bci]
-            (; start, stop) = BC.IDs_range
-            if start <= fID <= stop
-                i = fID - start + 1
-                correct_boundary_mass_flux_bc!(
-                    BC, U_BCs, mdotf, p, previous, pflux, psign, faces,
-                    boundary_cellsID, time, i, fID)
-                return nothing
-            end
-        end)
-    end
-
-    return calls
-end
-
-@inline correct_boundary_mass_flux_bc!(
-    BC, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID) = nothing
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::Dirichlet, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    @inbounds begin
-        face = faces[fID]
-        cID = boundary_cellsID[fID]
-        (; area, delta) = face
-        flux = pflux[fID] * area / delta
-        ap = psign * (-flux)
-        mdotf[fID] += ap * (p[cID] - BC.value)
-    end
-    nothing
-end
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::DirichletFunction, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    @inbounds begin
-        face = faces[fID]
-        cID = boundary_cellsID[fID]
-        (; area, delta, centre) = face
-        flux = pflux[fID] * area / delta
-        ap = psign * (-flux)
-        value = BC.value(centre, time, i)
-        mdotf[fID] += ap * (p[cID] - value)
-    end
-    nothing
-end
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::Neumann, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    @inbounds begin
-        face = faces[fID]
-        mdotf[fID] -= pflux[fID] * face.area * BC.value
-    end
-    nothing
-end
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::NeumannFunction, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    @inbounds begin
-        face = faces[fID]
-        mdotf[fID] -= pflux[fID] * face.area * BC.value(face.centre, time, i)
-    end
-    nothing
-end
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::Extrapolated, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    correct_extrapolated_mass_flux_dispatch!(
-        U_BCs, BC.ID, mdotf, p, previous, pflux, psign, faces,
-        boundary_cellsID, fID)
-end
-
-# Only pressure-adjustable velocity patches receive the deferred flux correction.
-@generated function correct_extrapolated_mass_flux_dispatch!(
-    U_BCs, patch_ID, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, fID)
-
-    calls = Expr(:block)
-    for bci ∈ 1:length(U_BCs.parameters)
-        push!(calls.args, quote
-            U_BC = U_BCs[$bci]
-            if U_BC.ID == patch_ID
-                correct_extrapolated_mass_flux_bc!(
-                    U_BC, mdotf, p, previous, pflux, psign,
-                    faces, boundary_cellsID, fID)
-                return nothing
-            end
-        end)
-    end
-    push!(calls.args, :(return nothing))
-    return calls
-end
-
-@inline correct_extrapolated_mass_flux_bc!(
-    U_BC, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, fID) = nothing
-
-@inline function correct_extrapolated_mass_flux_bc!(
-    U_BC::AbstractNeumann, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, fID)
-    @inbounds begin
-        face = faces[fID]
-        cID = boundary_cellsID[fID]
-        flux = pflux[fID] * face.area / face.delta
-        ap = psign * (-flux)
-        mdotf[fID] += ap * (p[cID] - previous[cID])
-    end
-    nothing
-end
+# fixes_value of the velocity condition on face fID; true where there is none
+@inline _fixes_value(::Tuple{}, fID) = true
+@inline _fixes_value(BCs::Tuple, fID) =
+    patch_faces(first(BCs)).start <= fID <= patch_faces(first(BCs)).stop ? fixes_value(first(BCs)) : _fixes_value(Base.tail(BCs), fID)

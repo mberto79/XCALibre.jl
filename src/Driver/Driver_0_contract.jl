@@ -1,5 +1,5 @@
 # the contract functions stay unexported: generic names (`setup`, `residuals`) would clash in case scripts
-export AbstractAlgorithm, Bound, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow
+export AbstractAlgorithm, ModelLoop
 
 """
     AbstractAlgorithm
@@ -18,48 +18,6 @@ its options and implements:
 returned. The driver (`run!(sim)`) owns the loop, the clock, the log, stops and output.
 """
 abstract type AbstractAlgorithm end
-
-"""
-    AbstractSlot
-
-A point of an iteration where models are updated: `BeforeFlow()`, `AfterPhase()`,
-`AfterMomentum()`, `AfterFlow()`. An algorithm calls `update_models!(solver, slot)` at each.
-"""
-abstract type AbstractSlot end
-struct BeforeFlow <: AbstractSlot end
-struct AfterPhase <: AbstractSlot end
-struct AfterMomentum <: AbstractSlot end
-struct AfterFlow <: AbstractSlot end
-
-"""
-    Bound{A}
-
-A bound algorithm or model: `.params` (the parameter struct), `.region` (mesh, clock), and every
-object its `setup` returned, as properties.
-"""
-struct Bound{A,N<:NamedTuple,R}
-    params::A
-    parts::N
-    region::R
-end
-nonvalue(@nospecialize(T::Type{<:Bound})) = true
-
-@inline function Base.getproperty(b::Bound, s::Symbol)
-    s === :params && return getfield(b, :params)
-    s === :region && return getfield(b, :region)
-    getproperty(getfield(b, :parts), s)
-end
-Base.propertynames(b::Bound) = (:params, :region, keys(getfield(b, :parts))...)
-Base.show(io::IO, b::Bound) = print(io, "Bound{", nameof(typeof(b.params)), "}(",
-    join(keys(getfield(b, :parts)), ", "), ")")
-
-struct MissingMethodError <: Exception
-    f::Symbol
-    T::Type
-    hint::String
-end
-Base.showerror(io::IO, e::MissingMethodError) =
-    print(io, "MissingMethodError: $(nameof(e.T)) does not implement `$(e.f)`. ", e.hint)
 
 """
     setup(algorithm, state)
@@ -96,19 +54,20 @@ built_on(T::Type{<:AbstractAlgorithm}) = throw(MissingMethodError(:built_on, T,
     "Define `built_on(::Type{<:$(nameof(T))}) = :flow` (or `:energy`, `:structure`, `nothing`)."))
 
 """
+    accepts(::Type{<:AbstractAlgorithm}, part)
+
+Whether an algorithm solves `part`, the part of `Physics` it is built on (`built_on`): `accepts(::Type{<:SIMPLE},
+flow) = !compressible(flow)`. Checked when the simulation is built; the error lists the algorithms that do.
+Default: yes.
+"""
+accepts(::Type{<:AbstractAlgorithm}, part) = true
+
+"""
     writes(::Type{<:AbstractAlgorithm})
 
 Names of fields owned by another part of `Physics` that the algorithm writes. Default `()`.
 """
 writes(::Type{<:AbstractAlgorithm}) = ()
-
-"""
-    residuals(solver)
-
-Normalised residuals, as a `NamedTuple`, of an algorithm or model that solves no `Equation`. They
-are logged and tested by `Converged()` with the solved equations. Default `()`.
-"""
-residuals(solver) = (;)
 
 """
     slots(::Type{<:AbstractAlgorithm})
@@ -120,9 +79,29 @@ slots(::Type{<:AbstractAlgorithm}) = ()
 """
     update_models!(solver, slot)
 
-Updates the models whose slot is `slot`. Called by the algorithm at each slot it supports.
+Updates the models whose slot is `slot`, in declared order. Called by the algorithm at each slot it supports.
 """
-update_models!(solver::Bound, ::AbstractSlot) = nothing
+function update_models!(solver::Bound, s::AbstractSlot)
+    _update!(s, solver.params, solver.models, solver.model_lags)
+    s === prepare_after(typeof(solver.params)) && prepare_boundaries!(solver.region)
+    nothing
+end
+
+"""
+    prepare_after(::Type{<:AbstractAlgorithm})
+
+The slot after which the boundary data is prepared (`prepare!` of every BC), on every outer pass, so that
+it follows the models updated before it: `BeforeFlow()` when the algorithm calls it. `nothing`: the driver
+prepares it at the start of each pass.
+"""
+prepare_after(A::Type{<:AbstractAlgorithm}) = BeforeFlow() ∈ slots(A) ? BeforeFlow() : nothing
+
+_update!(s, algorithm, ::Tuple{}, ::Tuple{}) = nothing
+function _update!(s, algorithm, models::Tuple, lags::Tuple)
+    m = first(models)
+    slot(algorithm, m.params) === s && due(m) && (lag!(first(lags)); update!(m))
+    _update!(s, algorithm, Base.tail(models), Base.tail(lags))
+end
 
 first_pass(solver::Bound) = first_pass(solver.region.clock)
 last_pass(solver::Bound) = last_pass(solver.region.clock)
@@ -154,15 +133,132 @@ simulation is built. Every algorithm accepts `Euler()`; another scheme only wher
 supports(::Type{<:AbstractAlgorithm}, scheme) = false
 supports(::Type{<:AbstractAlgorithm}, ::Union{SteadyState,Euler}) = true
 
+"""
+    output_fields(solver, fields)
+
+The fields written with the results: `fields`, the `name => field` pairs marked on the region, in
+order, by default. An algorithm adds work fields or fields derived at write time (the polar
+velocity of `SIMPLE_MRF`). Optional.
+"""
+output_fields(solver::Bound, fields) = fields
+
 # Internal until every framework operation is distributed (stage 10): whether an algorithm runs on a
 # distributed mesh, and the models of the region that do not, as "the <name> <kind> model" strings
 distributed_ready(::Type{<:AbstractAlgorithm}) = false
+contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
+    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, distributed_ready))
 unready_models(A, models) = ()
 
-# Internal hooks of the driver, overloaded by algorithms that need them until the driver builds the
-# time-step control (stage 7).
+# NEW SECTION: ModelLoop
+
+"""
+    ModelLoop()
+
+The algorithm of a region whose physics is all in models (a standalone PDE, a passive scalar on a
+given velocity): each pass updates every model at its slot, in slot order and then in declared order,
+`AfterFlow()` included on every outer pass. The default when no part of `Physics` proposes an algorithm.
+"""
+struct ModelLoop <: AbstractAlgorithm end
+
+const _SLOT_ORDER = (BeforeFlow(), AfterPhase(), AfterMomentum(), AfterFlow())
+built_on(::Type{ModelLoop}) = nothing
+slots(::Type{ModelLoop}) = _SLOT_ORDER
+setup(::ModelLoop, state) = (;)
+iterate!(solver::Bound{ModelLoop}) = foreach(s -> update_models!(solver, s), _SLOT_ORDER)
+supports(::Type{ModelLoop}, ::Union{CrankNicolson,BDF2}) = true
+distributed_ready(::Type{ModelLoop}) = true
+
+# NEW SECTION: binding models
+
+# the models of a region (today's Physics: its turbulence and energy models)
+region_models(::Nothing) = ()
+
+# a model bound on `region`: its declared fields (the region's, else allocated) and inputs by name, the old levels and predictions its fields
+# take under the time scheme, then what its setup returns
+function bind_model(model, region)
+    own = fields(model)
+    for (n, spec) ∈ pairs(own)
+        haskey(region.declarations, n) && throw(ArgumentError("$(model_name(model)) declares `$n`, which another model " *
+            "of the region owns: give one of them a scope, Scoped(:name, model)"))
+        region.declarations[n] = spec
+    end
+    mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], mesh(region)), keys(own)))
+    deps = map(n -> registered(region, registry_name(n), model), reads(model))
+    lags = _lags!(region, own, mine)
+    mine = local_names(model, mine)
+    parts = setup(model, (; region, mine..., deps...))
+    parts isa NamedTuple || throw(ArgumentError(
+        "setup(::$(model_name(model)), state) must return a NamedTuple, got $(typeof(parts))"))
+    named = merge(mine, deps)
+    clash = filter(n -> haskey(named, n) && parts[n] !== named[n], keys(parts))
+    isempty(clash) || throw(ArgumentError("setup(::$(model_name(model)), state) returns $(join(clash, ", ")), " *
+        "also names of its fields or dependencies: give them other names"))
+    m = Bound(model, merge(named, parts), region)
+    predict!(region, (f for (f, s) ∈ zip(mine, own) if _predicted(s) && !s.solved)..., (l.lag => l.field for l ∈ lags)...)
+    m, lags
+end
+
+
+# a read of a field solved later in the same pass (a later slot, or later in declared order) sees the previous pass
+_position(algorithm, models, i) = (something(findfirst(==(slot(algorithm, models[i].params)), slots(typeof(algorithm))), 0), i)
+function _later_solver(algorithm, models, i, name)
+    solves(j) = (s = get(fields(models[j].params), name, nothing); s isa FieldSpec && s.solved)
+    j = findfirst(j -> solves(j) && _position(algorithm, models, j) > _position(algorithm, models, i), 1:length(models))
+    isnothing(j) ? nothing : models[j]
+end
+behind(algorithm, models, i, d) = !isnothing(_later_solver(algorithm, models, i, registry_name(d)))
+
+function warn_lagged_reads(algorithm, models)
+    for (i, m) ∈ enumerate(models), d ∈ values(reads(m.params))
+        d isa Lagged && continue
+        o = _later_solver(algorithm, models, i, d)
+        a, b = model_name(m.params), isnothing(o) ? nothing : model_name(o.params)
+        isnothing(o) || @warn "$a reads `$d`, which $b solves later in the same pass: it sees the value of the " *
+            "previous pass. Put $b first in `models=`, move a model with `At(slot, model)`, or declare the read " *
+            "`lagged(:$d)` in the dependencies of $a."
+    end
+end
+
+# a registry entry by name: a field of the region, one shared with it or state marked with restart_data!; else nothing
+lookup(region, name) = haskey(region.fields, name) ? region.fields[name] :
+    something(shared_field(region, name), restart_field(region, name), Some(nothing))
+function registered(region, name, model)
+    f = lookup(region, name)
+    isnothing(f) || return f
+    throw(ArgumentError("$(model_name(model)) reads `$name`, which the region lacks; it has " *
+        join(keys(region.fields), ", ")))
+end
+
+# under a time scheme with a predictor, a solved field's coefficients take its prediction (the lag) and its Time term
+# the value at the step start (old)
+function _lags!(region, specs, fields)
+    p = predictor(time_scheme(region.numerics, true))
+    lags = isnothing(p) ? () : Tuple((field=fields[n], lag=zero(fields[n]), old=zero(fields[n])) # no prediction before the second step
+        for n ∈ keys(specs) if _predicted(specs[n]) && specs[n].solved)
+    append!(region.lagged, lags)
+    lags
+end
+_predicted(s::FieldSpec) = s.predicted
+_predicted(s) = false
+
+function lag!(lags)
+    foreach(lags) do l
+        copyto!(l.old.values, l.field.values)
+        @. l.field.values = ifelse(l.lag.values > 0, l.lag.values, l.old.values)
+    end
+end
+
+# Internal hooks of the driver, overloaded by algorithms that need them
 
 # time step of the next step; `nothing` keeps the current one
 step_dt(solver::Bound) = nothing
+
+"""
+    time_step_control(solver)
+
+The time-step control of a transient run, built by the driver at bind from the algorithm's
+`courant_criteria` and `time_step_limits` and every model's `max_dt`; `solver.dt_control`.
+"""
+time_step_control(solver) = nothing
 # the algorithm sets the clock time itself, inside its iteration (explicit solvers)
 sets_time(solver::Bound) = false

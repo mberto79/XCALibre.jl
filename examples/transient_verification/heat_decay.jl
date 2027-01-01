@@ -2,7 +2,7 @@ using XCALibre
 
 # Transient conduction (laplace!): decay of T = 1 + cos(πx) on a 1-D strip with zero-gradient ends.
 # cos(πxᵢ) is an eigenvector of the discrete Laplacian (eigenvalue λₕ), so the error against
-# 1 + cos(πx)exp(λₕt) is purely temporal; also runs the off-centred CrankNicolson(0.9).
+# 1 + cos(πx)exp(λₕt) is purely temporal; also runs the off-centred CrankNicolson(0.9) and BDF2.
 
 nx = 20  # Mesh: 20 × 1 cells
 L = 1.0
@@ -71,7 +71,7 @@ end
 # Scheme comparison: max error at t = tend against the exact solution, observed order
 dts = [0.005, 0.0025, 0.00125, 0.000625]
 time_schemes = ["Euler" => Euler, "CrankNicolson(0.9)" => CrankNicolson(0.9),
-    "CrankNicolson" => CrankNicolson]
+    "CrankNicolson" => CrankNicolson, "BDF2" => BDF2]
 errors = Dict{String,Vector{Float64}}()
 orders = Dict{String,Vector{Float64}}()
 for (name, timeScheme) ∈ time_schemes

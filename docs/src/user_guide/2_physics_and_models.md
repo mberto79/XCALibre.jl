@@ -120,7 +120,7 @@ Physics(
 )
 ```
 
-For a density-based compressible simulation (dispatches to the GODUNOV solver)
+For a density-based compressible simulation (dispatches to the Godunov solver)
 ```julia
 Physics(
     time = Transient(),
@@ -471,6 +471,14 @@ See [`XCALibre.Discretise.NeumannFunction`](@ref) for the full contract.
 
 ```@docs; canonical=false
 Robin
+```
+
+### `InletOutlet` condition
+
+`InletOutlet` is a zero gradient where the flow leaves the domain and a fixed value where it enters, for outlets with backflow and far fields with entrainment.
+
+```@docs; canonical=false
+InletOutlet
 ```
 
 ### `AbstractPhysicalConstraint` conditions

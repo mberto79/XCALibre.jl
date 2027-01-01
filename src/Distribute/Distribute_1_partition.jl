@@ -1,5 +1,5 @@
 export build_dual_graph, partition_cells, extract_subdomain, distribute
-export partition_mesh, is_root
+export partition_mesh
 
 # NEW SECTION: partitioning
 
@@ -371,8 +371,8 @@ MPI was never initialised, so one guard serves both:
 
     is_root() && println("final residual ", residuals.p[end])
 """
-is_root() = !(MPI.Initialized() && !MPI.Finalized()) || is_root(MPI.COMM_WORLD)
-is_root(comm) = MPI.Comm_rank(comm) == 0
+Simulate.is_root() = !(MPI.Initialized() && !MPI.Finalized()) || is_root(MPI.COMM_WORLD)
+Simulate.is_root(comm::MPI.Comm) = MPI.Comm_rank(comm) == 0
 
 # non-root ranks: silence @info/@debug, keep @warn/@error so crashes still surface from any rank
 function quiet_nonroot!(comm)

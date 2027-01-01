@@ -1,4 +1,5 @@
-export scheme!, scheme_source!, scheme_face_source!
+export scheme!, scheme_source!, scheme_face_source!, nonorthogonal_flux
+export ddt_diagonal, ddt_source, keeps_rate, new_volume, old_volume
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
 #= NOTE:
@@ -7,63 +8,98 @@ cID - Index of the cell outer loop. Use to index "b"
 cIndex - Index of the cell based on sparse matrix. Use to index "nzval_array"
 =#
 
-# TIME 
+# NEW SECTION: time scheme contract
 
-# SteadyState
+@doc raw"""
+    ddt_diagonal(scheme::TimeScheme, ρ, vol, step::StepData)
+
+Required for every time scheme. The diagonal coefficient of the `Time` term in the row of a
+cell, from its `ρ` at the new level, its volume levels `vol` (read with `new_volume(vol)` and
+`old_volume(vol, k)`; one value on a fixed mesh) and the step data `step` (`dt`, `dt_prev`, `history`).
+"""
+function ddt_diagonal end
+
+@doc raw"""
+    ddt_source(scheme::TimeScheme, ρφ_olds, rate_old, vol, step::StepData)
+
+Required for every time scheme. The right-hand side of the `Time` term in the row of a cell, from
+the tuple of its previous levels `ρφ_olds = (ρⁿφⁿ, ρⁿ⁻¹φⁿ⁻¹, ...)`, `previous_levels(scheme)` long,
+and the rate of the step before (`rate_old`, read only by a scheme that `keeps_rate`). Values are
+numbers for a scalar unknown and `SVector`s for a vector one.
+"""
+function ddt_source end
+
+"""
+    keeps_rate(scheme::TimeScheme)
+
+`true` when the scheme keeps the rate of the step before: its source is filled once per step and
+the assembly reads it (default `false`).
+"""
+keeps_rate(scheme) = false
+
+contract(::Type{<:TimeScheme}) = (required=(ddt_diagonal, ddt_source), optional=(keeps_rate, previous_levels))
+
+# the cell volume at the new level and k levels back; a fixed mesh keeps one
+@inline new_volume(vol::Number) = vol
+@inline old_volume(vol::Number, k) = vol
+
+@inline ddt_diagonal(::SteadyState, ρ, vol, step) = zero(new_volume(vol))
+@inline ddt_source(::SteadyState, ρφ_olds, rate_old, vol, step) = zero(new_volume(vol))
+
+@inline ddt_diagonal(::Euler, ρ, vol, step) = ρ*(new_volume(vol)/step.dt)
+@inline ddt_source(::Euler, ρφ_olds, rate_old, vol, step) = ρφ_olds[1]*(old_volume(vol, 1)/step.dt)
+
+# ∂ρφ/∂t = (a₀ρφⁿ⁺¹ - Σₖ aₖρφₖ)/Δt for a scheme without a rate: the rates (ddt!) combine old levels with these weights
+@inline ddt_weights(::Euler, step) = (1, (1,))
+@inline function ddt_weights(::BDF2, step)
+    T = typeof(step.dt)
+    step.history < 2 && return (one(T), (one(T), zero(T))) # first step of a run: backward Euler
+    r = step.dt/step.dt_prev
+    ((1 + 2r)/(1 + r), (1 + r, -r^2/(1 + r)))
+end
+
+# Σₖ aₖxₖ, and its elementwise form over arrays of the levels
+@inline old_sum(a::Tuple{Any}, x::Tuple{Any}) = a[1]*x[1]
+@inline old_sum(a::Tuple, x::Tuple) = a[1]*x[1] + old_sum(Base.tail(a), Base.tail(x))
+struct OldSum{A}
+    a::A
+end
+@inline (s::OldSum)(x...) = old_sum(s.a, x)
+
+# grouped as Euler's, so the backward-Euler first step is Euler's to the bit
+@inline ddt_diagonal(s::BDF2, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
+@inline ddt_source(s::BDF2, ρφ_olds, rate_old, vol, step) = old_sum(last(ddt_weights(s, step)),
+    (ρφ_olds[1]*(old_volume(vol, 1)/step.dt), ρφ_olds[2]*(old_volume(vol, 2)/step.dt)))
+
+# TIME: one operator for every scheme; `prev` is the source array of a scheme that keeps a rate
 @inline function scheme!(
-    term::Operator{F,P,I,<:Time{SteadyState}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
-    # nothing
+    term::Operator{F,P,I,<:Time},
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)  where {F,P,I}
     z = zero(eltype(nzval_array))
     z, z
 end
-@inline scheme_source!(
-    term::Operator{F,P,I,<:Time{SteadyState}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
-    z = zero(eltype(cells.volume))
-    z, z
+@inline function scheme_source!(
+    term::Operator{F,P,I,<:Time}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I}
+    s = ddt_scheme(term.type)
+    vol = cells.volume[cID]
+    ac = ddt_diagonal(s, term.flux[cID], vol, step)
+    b = keeps_rate(s) ? prev[cID]*vol : ddt_source(s, _ρφ_olds(Val(previous_levels(s)), prev, rho_prev, cID), nothing, vol, step)
+    ac, b
 end
 
-## Euler
-@inline function scheme!(
-    term::Operator{F,P,I,<:Time{Euler}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
-    0.0, 0.0 # add types if this approach works
-end
+# the scheme a kernel sees; a scheme with step state adapts its Time operator to carry it
+@inline ddt_scheme(::Time{T,Nothing}) where T = ModelFramework._scheme_instance(T)
+@inline ddt_scheme(t::Time) = t.state
 
-# b is an SVector for a vector unknown (prev[cID] of a VectorField)
-@inline scheme_source!(
-    term::Operator{F,P,I,<:Time{Euler}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
-        volume = cells.volume[cID]
-        vol_rdt = volume/runtime.dt[1]
-        rho = term.flux[cID]
-        ac = rho * vol_rdt
-        b = rho_prev[cID]*prev[cID]*vol_rdt
-        return ac, b
-end
-
-## Crank-Nicolson: the matrix carries (1 + c)ρV/Δt and the source V·S, with S = (1 + c)ρxⁿ/Δt +
-## c ddtⁿ set by `time_level!` (c = ψ, or 0 on the backward-Euler first step); in a kernel the
-## operator's state is the 1-element array holding 1 + c
-@inline function scheme!(
-    term::Operator{F,P,I,<:Time{CrankNicolson}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
-    z = zero(eltype(nzval_array))
-    z, z
-end
-@inline scheme_source!(
-    term::Operator{F,P,I,<:Time{CrankNicolson}}, cells, cID, cIndex, prev, runtime, rho_prev
-    )  where {F,P,I} = begin
-        volume = cells.volume[cID]
-        ac = term.type.state[1]*term.flux[cID]*volume/runtime.dt[1]
-        b = prev[cID]*volume
-        return ac, b
-end
+@inline _ρφ_olds(::Val{0}, prev, rho_prev, cID) = ()
+@inline _ρφ_olds(::Val{1}, prev, rho_prev, cID) = (rho_prev[cID]*prev[cID],)
+@inline _ρφ_olds(::Val{2}, prev, rho_prev, cID) = (rho_prev[1][cID]*prev[1][cID], rho_prev[2][cID]*prev[2][cID])
 
 # LAPLACIAN
 
 @inline function scheme!(
     term::Operator{F,P,I,Laplacian{Linear}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
     )  where {F,P,I}
 
     ap = term.sign*term.flux[fID]*face_gDiff[fID]
@@ -74,9 +110,82 @@ end
     return ac, an
 end
 @inline scheme_source!(
-    term::Operator{F,P,I,Laplacian{Linear}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
+    term::Operator{F,P,I,Laplacian{Linear}}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
     0.0, 0.0
 end
+
+# NEW SECTION: explicit face fluxes of a Laplacian
+# `grad` of a bound Laplacian: explicit parts whose face fluxes go to the right-hand side (assembly loop, boundary laws)
+
+# floor on dPN⋅n/|dPN|: past it the correction is clamped, a bounded explicit source in place of the exact gradient
+const MIN_PROJECTED_DELTA_RATIO = 0.05
+
+"""
+    nonorthogonal_flux(face, cells, grad, coefficient)
+
+Explicit non-orthogonal part of the Laplacian flux of an interior face out of its owner cell,
+`coefficient·A·(∇φ)_f⋅(n - d/(n⋅d))`, with `(∇φ)_f` the linear interpolation of the cell gradient `grad`.
+"""
+@inline function nonorthogonal_flux(face, cells, grad, coefficient)
+    (; ownerCells, area, normal, weight) = face
+    cID1, cID2 = ownerCells
+    gradi = weight*grad[cID1] + (one(weight) - weight)*grad[cID2]
+    dPN = cells[cID2].centre - cells[cID1].centre
+    projected_delta = max(dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
+    coefficient*area*reconstruct(gradi, normal - dPN/projected_delta)
+end
+
+# the non-orthogonal correction of a Corrected() Laplacian from the cell gradient `grad` of the unknown; `store`
+# (a face field or nothing) keeps it per face for the flux correction of a pressure equation
+struct NonOrthogonal{G,S}
+    grad::G
+    store::S
+end
+Adapt.@adapt_structure NonOrthogonal
+
+# ∇·(μ dev2((∇U)ᵀ)), the explicit rest of a ViscousStress term; `cell` the cell view of μ (nothing: face values)
+struct TransposeStress{G,C}
+    grad::G
+    cell::C
+end
+Adapt.@adapt_structure TransposeStress
+
+
+@inline function explicit_flux(p::NonOrthogonal, t, cells, faces, fID, ns)
+    v = nonorthogonal_flux(faces[fID], cells, p.grad, t.flux[fID])
+    ns > 0 && store_face_correction!(p.store, fID, v)
+    v
+end
+
+# the interpolated product of the cell view and the tensor: a large neighbour viscosity must not multiply the
+# steep gradient of a thin near-wall cell
+@inline function explicit_flux(p::TransposeStress, t, cells, faces, fID, ns)
+    o, n = faces.ownerCells[fID]
+    w = faces.weight[fID]
+    TF = typeof(w)
+    μT = _stress_product(p.cell, t.flux, fID, o, n, w, dev2(p.grad[o]'), dev2(p.grad[n]'))
+    (μT*faces.normal[fID])*faces.area[fID]
+end
+@inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
+@inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = w*oftype(w, μc[o])*To + (one(w) - w)*oftype(w, μc[n])*Tn
+
+@inline store_face_correction!(::Nothing, fID, value) = nothing
+@inline store_face_correction!(store, fID, value) = (@inbounds store[fID] = value; nothing)
+
+# the explicit flux of a Laplacian's parts at a face (`nothing`: none); interior and boundary faces by arity
+@inline _explicit_sum(::Union{Nothing,Tuple{}}, args...) = nothing
+@inline _explicit_sum(parts::Tuple, args...) =
+    _add_flux(explicit_flux(first(parts), args...), _explicit_sum(Base.tail(parts), args...))
+@inline _add_flux(a, b) = a + b
+@inline _add_flux(a, ::Nothing) = a
+@inline _add_flux(::Nothing, b) = b
+@inline _add_flux(::Nothing, ::Nothing) = nothing
+
+@inline has_face_source(::Operator{F,P,I,<:Laplacian,<:Tuple{Any,Vararg}}) where {F,P,I} = true
+
+# fluxes are evaluated in the owner's orientation, so the two cells of a face add exactly opposite values
+@inline scheme_face_source!(term::Operator{F,P,I,<:Laplacian,<:Tuple{Any,Vararg}}, cells, faces, cID, nID, ns, fID
+    ) where {F,P,I} = -term.sign*(ns*_explicit_sum(term.grad, term, cells, faces, fID, ns))
 
 # DIVERGENCE
 
@@ -125,6 +234,8 @@ Tuple of the data the scheme reads beyond the cell values, e.g. `(CellGradient()
 """
 requires(::ConvectionScheme) = ()
 
+contract(::Type{<:ConvectionScheme}) = (required=(face_weights,), optional=(face_correction, has_correction, requires))
+
 """
     reconstruct(∇φ, d)
 
@@ -168,7 +279,7 @@ end
 
 @inline function scheme!(
     term::Operator{F,P,I,Divergence{S}},
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
     ) where {F,P,I,S<:ConvectionScheme}
     s = term.type.scheme
     flux = term.flux[fID]*ns
@@ -178,7 +289,7 @@ end
 end
 
 @inline scheme_source!(
-    term::Operator{F,P,I,Divergence{S}}, cells, cID, cIndex, prev, runtime, rho_prev
+    term::Operator{F,P,I,Divergence{S}}, cells, cID, cIndex, prev, step, rho_prev
     ) where {F,P,I,S<:ConvectionScheme} = (0.0, 0.0)
 
 # explicit contribution of an internal face (fID) of cell cID to the right-hand side; only operators
@@ -341,16 +452,20 @@ has_correction(b::Bounded) = has_correction(b.scheme)
 # IMPLICIT SOURCE
 @inline function scheme!(
     term::Operator{F,P,I,Si}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
     )  where {F,P,I}
     z = zero(eltype(nzval_array))
     z, z
 end
-@inline scheme_source!(
-    term::Operator{F,P,I,Si}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
-    
-    # Retrieve and calculate flux for cell 
-    flux = term.sign*term.flux[cID]*cells.volume[cID] # indexed with cID
-    ac = flux # indexed with cIndex
-    ac, zero(ac)
+@inline scheme_source!(term::Operator{F,P,I,Si}, cells, cID, cIndex, prev, step, rho_prev) where {F,P,I} =
+    implicit_source(term.sign*term.flux[cID]*cells.volume[cID], term.phi, cID)
+
+# D·V of a cell: a number is implicit; on a vector unknown, a vector (per component) or a matrix shares one diagonal
+# c = max(0, max diag) and the rest, (cI - D)φ at the current iterate, is explicit: every component's outer iteration
+# contracts, exact at convergence (OpenFOAM's porous resistance tensor takes its trace)
+@inline implicit_source(d::Number, phi, cID) = (d, zero(d))
+@inline implicit_source(d::SVector{3}, phi, cID) = implicit_source(SMatrix{3,3}(Diagonal(d)), phi, cID)
+@inline function implicit_source(D::SMatrix{3,3}, phi, cID)
+    c = max(zero(eltype(D)), maximum(diag(D)))
+    c, (c*I - D)*phi[cID]
 end

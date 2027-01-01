@@ -294,11 +294,17 @@ function write_results(
 
     backend = _get_backend(mesh)
     boundaries_cpu = get_data(mesh.boundaries, backend) # get cpu copy
-    labels = first.(args)
 
-    for arg ∈ args
+    cells, points = by_location(args)
+    for a ∈ points
+        label = a[1]
+        point_field(joinpath(timedirpath, label), label, node_values(a[2]), "$iteration", _written_units(a),
+            [b.name for b ∈ boundaries_cpu]; binary=false)
+    end
+    for arg ∈ cells
         label = arg[1]
         field = arg[2]
+        units = _written_units(arg)
         filename = joinpath(timedirpath, label)
         field_type = typeof(field)
         if field_type <: ScalarField
@@ -314,7 +320,7 @@ function write_results(
                 }
                 
                 """)
-                write(io, _foam_dimensions(label, labels))
+                write(io, _foam_dimensions(units))
                 write(io, "internalField   nonuniform List<scalar>\n")
                 println(io, length(mesh.cells))
                 println(io, "(")
@@ -347,7 +353,7 @@ function write_results(
                 }
                 
                 """)
-                write(io, _foam_dimensions(label, labels))
+                write(io, _foam_dimensions(units))
                 write(io, "internalField   nonuniform List<vector>\n")
                 println(io, length(mesh.cells))
                 println(io, "(")                
@@ -375,10 +381,40 @@ function write_results(
     end
 end
 
+# NEW SECTION: point fields
+
+# node values on the host: numbers, or SVectors of a vector field
+node_values(f::NodeScalarField) = Array(f.values)
+node_values(f::NodeVectorField) = [SVector{3}(x, y, z) for (x, y, z) ∈ zip(Array(f.x.values), Array(f.y.values), Array(f.z.values))]
+node_values(f) = throw(ArgumentError("a point field is a NodeScalarField or NodeVectorField, got $(typeof(f))"))
+
+# a pointScalarField or pointVectorField: calculated on each of `patches` (names), processor on each of `processors`
+function point_field(path, label, values, location, units, patches; binary, processors=())
+    vector = eltype(values) <: SVector
+    open(path, "w") do io
+        write(io, _foam_header(vector ? "pointVectorField" : "pointScalarField", location, label; binary))
+        println(io)
+        write(io, _foam_dimensions(units))
+        write(io, "internalField   nonuniform List<$(vector ? "vector" : "scalar")>")
+        if binary
+            _bin_list(io, vector ? SVector{3,Float64}.(values) : Float64.(values))
+            println(io, ";")
+        else
+            println(io, "\n", length(values), "\n(")
+            foreach(v -> println(io, vector ? "($(v[1]) $(v[2]) $(v[3]))" : v), values)
+            println(io, ");")
+        end
+        println(io, "boundaryField\n{")
+        foreach(p -> println(io, "\t", p, "\n\t{\n\t\ttype calculated;\n\t}"), patches)
+        foreach(p -> println(io, "\t", p, "\n\t{\n\t\ttype processor;\n\t}"), processors)
+        println(io, "}")
+    end
+end
+
 # A field without boundary conditions of its own (density, MeshWave wall distance) is written
-# zero-gradient on every mesh patch: a bare (; ID) takes the catch-all _foam_boundary_entry
+# zero-gradient on every mesh patch
 _field_bcs(BCs, label, boundaries) = hasproperty(BCs, Symbol(label)) ?
-    getproperty(BCs, Symbol(label)) : ((; ID) for ID ∈ eachindex(boundaries))
+    getproperty(BCs, Symbol(label)) : (Zerogradient(BoundPatch(i, b.IDs_range), 0) for (i, b) ∈ enumerate(boundaries))
 
 # post-processed fields (suffix "") take the patch types of p (scalars) or U (vectors); cases
 # without that field write them zero-gradient
@@ -389,86 +425,19 @@ end
 
 function _write_patch_entries(io, fieldBCs, boundaries_cpu)
     for BC ∈ fieldBCs
-        println(io, "\t", boundaries_cpu[BC.ID].name)
+        println(io, "\t", boundaries_cpu[patch_index(BC)].name)
         println(io, _foam_boundary_entry(BC))
     end
 end
 
-# OpenFOAM utilities refuse a field without the entry; pressure is kinematic unless density is written
-# alongside it, which every compressible and multiphase output does; unknown names are dimensionless
-function _foam_dimensions(label, labels)
-    pa = "rho" ∈ labels
-    d = label == "U" ? "0 1 -1" : label ∈ ("p", "p_rgh") ? (pa ? "1 -1 -2" : "0 2 -2") :
-        label == "k" ? "0 2 -2" : label == "omega" ? "0 0 -1" : label ∈ ("nut", "nu") ? "0 2 -1" :
-        label == "rho" ? "1 -3 0" : label == "phi" ? (pa ? "1 0 -1" : "0 3 -1") : label == "y" ? "0 1 0" : "0 0 0"
-    "dimensions      [$d $(label == "T" ? "1" : "0") 0 0 0];\n"
-end
+# OpenFOAM utilities refuse a field without the entry; an undeclared field is written dimensionless
+_foam_dimensions(::Nothing) = "dimensions      [0 0 0 0 0 0 0];\n"
+_foam_dimensions(d) = "dimensions      [$(join(d.exponents, ' '))];\n"
 
-_foam_boundary_entry(BC) = begin # catch all method
-    """
-    \t{
-    \t\ttype zeroGradient;
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Neumann) = begin
-    """
-    \t{
-    \t\ttype zeroGradient;
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Symmetry)  =  begin
-    """
-    \t{
-    \t\ttype zeroGradient;
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Dirichlet{ID,Value}) where {ID,Value<:Number} =  begin
-    """
-    \t{
-    \t\ttype fixedValue;
-    \t\tvalue uniform $(BC.value);
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Dirichlet{ID,Value}) where {ID,Value<:SVector} =  begin
-    value = BC.value
-    """
-    \t{
-    \t\ttype fixedValue;
-    \t\tvalue uniform ($(value[1]) $(value[2]) $(value[3]));
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Wall{ID,Value}) where {ID,Value<:Number} =  begin
-    """
-    \t{
-    \t\ttype zeroGradient;
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Wall{ID,Value}) where {ID,Value<:SVector} =  begin
-    value = BC.value; ux = value[1]; uy = value[2]; uz = value[3]
-    """
-    \t{
-    \t\ttype fixedValue;
-    \t\tvalue uniform ($ux $uy $uz);
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Empty) =  begin
-    """
-    \t{
-    \t\ttype empty;
-    \t}
-    """
-end
+# the patch entry of a field, from the BC's OpenFOAM patch type
+_foam_boundary_entry(BC) = (t = foam_patch_type(BC); "\t{\n\t\ttype $t;\n" * _foam_values(Val(t), BC) * "\t}\n")
+_foam_values(::Val{:fixedValue}, BC) = "\t\tvalue uniform $(_foam_value(BC.value));\n"
+_foam_values(::Val{:inletOutlet}, BC) = (v = _foam_value(BC.value); "\t\tinletValue uniform $v;\n\t\tvalue uniform $v;\n")
+_foam_values(type, BC) = ""
+_foam_value(v::Number) = string(v)
+_foam_value(v::SVector) = "($(v[1]) $(v[2]) $(v[3]))"

@@ -20,8 +20,9 @@ of `T` per iteration; a `NonUniform` solid updates `k` and `cₚ` after it.
 struct HeatConduction <: AbstractAlgorithm end
 
 built_on(::Type{<:HeatConduction}) = :energy
+accepts(::Type{<:HeatConduction}, energy) = energy isa Conduction
 default_algorithm(::Conduction, time) = HeatConduction()
-supports(::Type{HeatConduction}, ::CrankNicolson) = true
+supports(::Type{HeatConduction}, ::Union{CrankNicolson,BDF2}) = true
 distributed_ready(::Type{HeatConduction}) = true
 
 function setup(::HeatConduction, state)
@@ -30,35 +31,21 @@ function setup(::HeatConduction, state)
     check_steady_runtime(model, config.runtime)
     (; solvers, schemes, runtime, boundaries) = config
     (; T, Tf) = model.energy
-    (; k, kf, cp, rho, rhocp, rDf) = model.solid
-    mesh = model.domain
-    source_field = ScalarField(mesh)
+    (; rhocp, rDf) = model.solid
+    source_field = ScalarField(model.domain)
     T_eqn = Equation(
         Time(rhocp, T) - Laplacian(rDf, T) == -Source(source_field);
         name=:T, region=state.region, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=nothing,
         petsc_options)
-    energyModel = initialise(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config; region=state.region)
-    interpolate!(Tf, T)
-    (; T_eqn, energyModel, model, config)
+    interpolate!(model.domain, Tf, T)
+    (; T_eqn, model)
 end
 
-start!(solver::Bound{<:HeatConduction}) = exchange!(solver.model.energy.T)
+slots(::Type{HeatConduction}) = (AfterFlow(),)
+courant_criteria(::Bound{<:HeatConduction}) = () # no velocity: its models' max_dt limit the step
+start!(solver::Bound{<:HeatConduction}) = (exchange!(solver.region, solver.model.energy.T); foreach(derived!, solver.models))
 
 function iterate!(solver::Bound{<:HeatConduction})
-    (; T_eqn, energyModel, model, config) = solver
-    solve!(T_eqn)
-    if model.solid isa NonUniform
-        (; T) = model.energy
-        (; k, kf, cp, rho, rhocp, rDf) = model.solid
-        energy!(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config)
-    end
-end
-
-function ModelPhysics.save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu,E<:Conduction,D,BI}
-    
-    args = (
-        ("T", model.energy.T),
-    )
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
+    solve!(solver.T_eqn)
+    update_models!(solver, AfterFlow())
 end

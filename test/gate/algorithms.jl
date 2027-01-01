@@ -28,9 +28,9 @@ end
     m = backend_mesh(TB, mesh)
     Uf, phif, U = FaceVectorField(m), FaceScalarField(m), VectorField(m)
     initialise!(Uf, E)
-    flux!(phif, Uf)
+    flux!(m, phif, Uf)
     moments = KernelAbstractions.allocate(TB.hardware.backend, Float64, length(m.cell_volume), 9)
-    XCALibre.Solvers.reconstruct!(U, phif, moments, (hardware=backend_hardware(TB),))
+    XCALibre.Solvers.reconstruct!(m, U, phif, moments)
     @test maxdiff(host_cells(TB, m, U), Iterators.repeated(E)) < 1e-12
 end
 
@@ -102,20 +102,29 @@ if !is_distributed(TB)
         @test maximum(abs, Array(model.momentum.p.values)) > 1 # the case does exercise the pressure
         @test imbalance(mesh, sim.algorithm.mdotf.values) < 1e-10
     end
+end
 
+# multiphase and film properties are maths: cpu only (the vof, mixture and film fingerprints show the device matches)
+if TB.name === :cpu
     # the pressure equation's face coefficient of a periodic pair is one value, as its face flux is
     @testset "face rD shared on periodic pairs: $name" for (name, case) ∈ (("VOF", multiphase), ("film", film))
         model, config, kw = case(TB; iterations=1, periodic=true)
         rDf = Array(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.rDf.values)
         bc = first(b for b ∈ config.boundaries.U if b isa PeriodicParent)
-        @test rDf[collect(bc.IDs_range)] == rDf[Array(bc.value.face_map)]
+        @test rDf[collect(patch_faces(bc))] == rDf[Array(bc.value.face_map)]
     end
 
-    # p_rgh takes no non-orthogonal correction; both faces of a periodic pair take the parent's g·h, exact for g ⊥ shift
-    @testset "multiphase refuses ncorrectors and gravity along a periodic shift" begin
-        model, config, kw = multiphase(TB; iterations=1)
-        @test_throws ArgumentError multiphase!(model, config; ncorrectors=1)
-        @test_throws ArgumentError Simulation(model, config; ncorrectors=1)
+    # p_rgh's correction acts on the joint face jump of p_rgh, gh ρ and σκ α, zero in hydrostatic balance
+    @testset "flat interface at rest on a sheared mesh with ncorrectors" begin
+        mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), skew=0.5)
+        model, config, kw = multiphase(TB; iterations=5, mesh, sigma=0.0, alpha=(x, y, z) -> y < 0.05 ? 1.0 : 0.0)
+        initialise!(model.fluid.p_rgh, (x, y, z) -> y < 0.05 ? 9.81*0.05*(1000 - 1.2) : 0.0)
+        cd(() -> run!(Simulation(model, config; ncorrectors=2)), mktempdir())
+        @test maximum(norm, host_cells(TB, model.domain, model.momentum.U)) < 1e-12
+    end
+
+    # both faces of a periodic pair take the parent's g·h, exact for g ⊥ shift
+    @testset "multiphase refuses gravity along a periodic shift" begin
         model, config, kw = multiphase(TB; iterations=1, periodic=true, gravity=[1.0, -9.81, 0.0])
         @test_throws ArgumentError Simulation(model, config; kw...)
     end
@@ -132,14 +141,38 @@ if !is_distributed(TB)
     @testset "MULES predictor takes the boundary low-order flux" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1)
         model, config, kw = multiphase(TB; iterations=2, mesh, alpha=(x, y, z) -> y > 0.08 ? 1.0 : 0.0)
-        (; alpha_prev, alpha_star, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        (; alpha0, alpha_star, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
         phiL, out = Array(phiLf.values), zeros(length(mesh.cells))
         for (f, (c1, c2)) ∈ enumerate(mesh.faces.ownerCells)
             out[c1] += phiL[f]
             c1 == c2 || (out[c2] -= phiL[f])
         end
-        predictor = Array(alpha_prev.values) .- 1e-4 .* out ./ [c.volume for c ∈ mesh.cells]
+        predictor = Array(alpha0.values) .- 1e-4 .* out ./ [c.volume for c ∈ mesh.cells]
         @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
+    end
+
+    # every pass of a step starts MULES from the step's old(alpha) and U from old(U): passes do not compound (one pass: fingerprints)
+    @testset "multiphase outer passes start MULES from old(alpha) ($name)" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
+        model, config, kw = multiphase(TB; iterations=2, mixture)
+        sim = Simulation(model, config; kw..., outer_loops=2)
+        alpha = model.fluid.alpha
+        cd(mktempdir()) do
+            start_run!(sim)
+            step!(sim)
+            a1 = copy(alpha.values)
+            step!(sim)
+            finish!(sim)
+            (; alpha0, div_alpha, div_mdotf) = sim.algorithm.mules
+            @test alpha0.values == a1 && alpha.values != a1
+            @test maxdiff(Array(alpha.values), Array(@. a1 - 1e-4*(div_alpha.values - a1*div_mdotf.values))) < 1e-15
+            @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(alpha.values))
+        end
+        # U's Time term reads old(U): one step of two passes stays near one step, not two (VOF 0.22, mixture 4e-6)
+        U(n, passes) = (c = multiphase(TB; iterations=n, mixture);
+            cd(() -> run!(Simulation(c[1], c[2]; c[3]..., outer_loops=passes)), mktempdir());
+            host_cells(TB, c[1].domain, c[1].momentum.U))
+        U1 = U(1, 1)
+        @test maxdiff(U(1, 2), U1) < 0.5*maxdiff(U(2, 1), U1)
     end
 
     # the drift flux takes α upwind by its own sign, not the mass flux's (as OpenFOAM's driftFlux)
@@ -152,7 +185,7 @@ if !is_distributed(TB)
         mdotf, zf, phiAf = (FaceScalarField(model.domain) for _ ∈ 1:3)
         fill!(mixture.Urdotf.values, 1.0)
         fill!(mdotf.values, -1.0)
-        XCALibre.Solvers.antidiffusive_alpha_flux!(model.fluid.model, phiAf, zf, mdotf, zf, zf, model.fluid.alpha,
+        XCALibre.Solvers.antidiffusive_alpha_flux!(model.domain, model.fluid.model, phiAf, zf, mdotf, zf, zf, model.fluid.alpha,
             mixture, config.boundaries.alpha, 0.0)
         inner = [c1 != c2 for (c1, c2) ∈ mesh.faces.ownerCells]
         αo = [αh[c1] for (c1, _) ∈ mesh.faces.ownerCells[inner]]
@@ -183,9 +216,9 @@ end
     # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection
     @testset "SST convection limits copies of the raw k and ω gradients" begin
         model, config, kw = incompressible(TB; iterations=3, turbulence=RANS{KOmegaSST}(walls=(:bottom,)), variant=true)
-        rans = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.turbulenceModel
-        @test rans.convection[1] !== rans.∇k && rans.convection[1].raw === rans.∇k && rans.convection[2].raw === rans.∇ω
-        @test rans.k_eqn.gradients === rans.ω_eqn.gradients === () # only turbulence! computes them, once per iteration
+        rans = first(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.models)
+        gk, gω = only(rans.k_eqn.gradients), only(rans.ω_eqn.gradients) # the model refreshes the raw ones
+        @test gk !== rans.∇k && gk.raw === rans.∇k && gω.raw === rans.∇ω
     end
 
     # momentum.Uf holds the face velocity of the step's final U: the solver refreshes ∇U after the velocity correction
@@ -194,37 +227,47 @@ end
         model, config, kw = case(TB; iterations=2, kw0...)
         cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         U = model.momentum.U
-        fresh = Grad(U; mesh=U.mesh, bcs=config.boundaries.U)
+        fresh = Grad(U; mesh=model.domain, bcs=config.boundaries.U)
         grad!(fresh)
         @test all(c -> Array(getfield(fresh.buffer, c).values) == Array(getfield(model.momentum.Uf, c).values), (:x, :y, :z))
     end
 end
 
-# NEW SECTION: steady state independent of Δt (Euler, face flux with the weighted old-time correction)
-# lid-driven cavity, steady by t = 8, Δt 100 times apart: the cells' old-time source gives 6.0e-2 of the lid speed (pressure
-# 0.38), the weighted face correction 2.8e-2 (0.18); carrying the face's old flux in full (2.6e-3) is unstable (graded mesh)
+# NEW SECTION: steady state independent of Δt (face flux with the weighted old-time correction)
+# lid-driven cavity steady by t = 8, Δt 100 times apart (cpiso!: isothermal closed box, Mach 0.003). Euler's weighted
+# face correction leaves 2.8e-2 of the lid speed (p 0.18); BDF2 carries both old fluxes (θ_f < 1 where a_P < 0): 2.6e-3
 const CAV = test_mesh_2d(16, 16)
 
-function cavity(tb, dt; tend=8.0)
+function cavity(tb, dt, scheme, alg; tend=8.0)
     m = backend_mesh(tb, CAV)
-    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=0.05), turbulence=RANS{Laminar}(),
-        energy=Energy{Isothermal}(), domain=m)
+    cpiso = alg === :cpiso
+    model = Physics(time=Transient(), fluid=cpiso ? Fluid{Compressible}(nu=0.05, cp=1005.0, gamma=1.4, Pr=0.7) :
+        Fluid{Incompressible}(nu=0.05), turbulence=RANS{Laminar}(),
+        energy=cpiso ? Energy{SensibleEnthalpy}(Tref=288.15) : Energy{Isothermal}(), domain=m)
     w = [0.0, 0.0, 0.0]
-    bcs = (U=[Wall(:left, w), Wall(:right, w), Wall(:bottom, w), Dirichlet(:top, [1.0, 0.0, 0.0])],
-        p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)])
-    config = Configuration(solvers=(U=tight12(Bicgstab()), p=tight12(Cg())), schemes=(U=Schemes(time=Euler), p=Schemes()),
-        hardware=backend_hardware(tb), boundaries=assign(region=m, bcs),
+    walls = (:left, :right, :bottom, :top)
+    bcs = (U=[Wall(:left, w), Wall(:right, w), Wall(:bottom, w), Dirichlet(:top, [1.0, 0.0, 0.0])], p=[Wall(n) for n ∈ walls])
+    s = Schemes(time=scheme)
+    solvers, schemes = (U=tight12(Bicgstab()), p=tight12(cpiso ? Bicgstab() : Cg())), (U=s, p=s)
+    if cpiso
+        bcs = (; bcs..., he=[FixedTemperature(n, T=300.0, Enthalpy(cp=1005.0, Tref=288.15)) for n ∈ walls])
+        solvers, schemes = (; solvers..., he=tight12(Bicgstab())), (; schemes..., rho=s, he=s)
+    end
+    config = Configuration(; solvers, schemes, hardware=backend_hardware(tb), boundaries=assign(region=m, bcs),
         runtime=Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt))
     initialise!(model.momentum.U, w)
-    initialise!(model.momentum.p, 0.0)
-    run!(Simulation(model, config; pref=0.0))
-    [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, model.momentum.U.x.values), gather_cells(tb, m, model.momentum.p.values))]
+    initialise!(model.momentum.p, cpiso ? 1e5 : 0.0)
+    cpiso && (initialise!(model.energy.T, 300.0); initialise!(model.fluid.rho, 1e5/(287.0*300.0)))
+    run!(Simulation(model, config; (cpiso ? (;) : (; pref=0.0))...))
+    p = gather_cells(tb, m, model.momentum.p.values)
+    [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, model.momentum.U.x.values), cpiso ? p .- sum(p)/length(p) : p)]
 end
 
-@testset "cavity steady state independent of Δt" begin
-    coarse = on_backend(tb -> cavity(tb, 0.2); rtol=1e-8)
+const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler, BDF2) if alg === :piso || TB.name !== :mpi]
+@testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
+    coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg); rtol=alg === :piso ? 1e-8 : 1e-6)
     if TB.name === :cpu
-        fine = cavity(TB, 0.002)
+        fine = cavity(TB, 0.002, scheme, alg)
         @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-2
         @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.25
     end
@@ -232,8 +275,9 @@ end
 
 if TB.name === :cpu
     # cells shrink fivefold along the flow, Linear convection, Courant number 1.2 in the smallest cells where a_P < V/Δt:
-    # the face's old flux carried in full grew the face/cell mismatch by ≈ 1.3 per step (max|Ux| 1.3e8 after 500 steps)
-    @testset "Δt-consistent face flux stable on a graded mesh" begin
+    # the face's old flux carried in full grew the face/cell mismatch by ≈ 1.3 per step (max|Ux| 1.3e8 after 500 steps);
+    # BDF2 at θ_f = 1 or min(1, Δt/(ρ_f·rD_f)) too (max|Ux| 1e7, 2e6 after 500 steps)
+    @testset "Δt-consistent face flux stable on a graded mesh, $scheme" for scheme ∈ (Euler, BDF2)
         mesh = FOAM3D_mesh(pkgdir(XCALibre, "test/grids/OF_graded_channel/polyMesh"), scale=1)
         model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-5), turbulence=RANS{Laminar}(),
             energy=Energy{Isothermal}(), domain=mesh)
@@ -242,7 +286,7 @@ if TB.name === :cpu
             p=[Zerogradient(:inlet), Dirichlet(:outlet, 0.0), Wall(:wall), Dirichlet(:top, 0.0), Empty(:frontAndBack)])
         s(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-8, atol=1e-10, relax=1.0)
         config = Configuration(solvers=(U=s(Bicgstab()), p=s(Cg())),
-            schemes=(U=Schemes(time=Euler, divergence=Linear), p=Schemes(time=Euler)), hardware=backend_hardware(TB),
+            schemes=(U=Schemes(time=scheme, divergence=Linear), p=Schemes(time=scheme)), hardware=backend_hardware(TB),
             boundaries=assign(region=mesh, bcs), runtime=Runtime(iterations=500, write_interval=-1, time_step=0.003))
         initialise!(model.momentum.U, [1.0, 0.0, 0.0])
         initialise!(model.momentum.p, 0.0)
@@ -262,5 +306,148 @@ if TB.name === :cpu
         sim = Simulation(model, config; ncorrectors=2)
         run!(sim)
         @test imbalance(model.domain, sim.algorithm.mdotf.values) < 1e-8
+    end
+end
+
+# NEW SECTION: a standalone PDE on ModelLoop (no flow, no material)
+struct DiffusionDecay{T} <: AbstractModel
+    D::T
+    k::T
+end
+XCALibre.ModelFramework.fields(::DiffusionDecay) = (phi=FieldSpec(ScalarField),)
+XCALibre.ModelFramework.setup(m::DiffusionDecay, state) =
+    (; eqn=Equation(Time(state.phi) - Laplacian(ConstantScalar(m.D), state.phi) + Si(ConstantScalar(m.k), state.phi)
+        == Source(ConstantScalar(0.0)); state.region))
+XCALibre.ModelFramework.update!(m::Bound{<:DiffusionDecay}) = solve!(m.eqn)
+
+@testset "steady diffusion with decay on ModelLoop against cosh(m(L-x))/cosh(mL)" begin
+    host = test_mesh_2d(40, 1; lengths=(1.0, 0.1))
+    mesh = backend_mesh(TB, host)
+    model = Physics(time=Steady(), domain=mesh, models=(DiffusionDecay(1.0, 100.0),))
+    bcs = assign(region=mesh, (phi=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],))
+    config = Configuration(solvers=(phi=tight12(Cg()),), schemes=(phi=Schemes(time=SteadyState),), boundaries=bcs,
+        runtime=Runtime(iterations=2, write_interval=-1, time_step=1), hardware=backend_hardware(TB))
+    sim = cd(() -> run!(Simulation(model, config)), mktempdir())
+    @test sim.algorithm.params isa ModelLoop
+    x = [c.centre[1] for c ∈ host.cells]
+    φ = gather_cells(TB, mesh, model.models[1].phi)
+    @test maximum(abs, φ .- cosh.(10 .* (1 .- x)) ./ cosh(10)) < 2e-2
+end
+
+# a Gaussian of width² 4D t0 at x0 spreads and decays: φ = √(t0/(t0 + t)) exp(-(x - x0)²/(4D(t0 + t)) - kt)
+@testset "transient diffusion with decay on ModelLoop against a spreading Gaussian" begin
+    host = test_mesh_2d(100, 1; lengths=(1.0, 0.01))
+    mesh = backend_mesh(TB, host)
+    D, k, t0, t, x0 = 1.0, 10.0, 2e-3, 2e-3, 0.5
+    gauss(x, τ) = sqrt(t0/(t0 + τ))*exp(-(x - x0)^2/(4D*(t0 + τ)) - k*τ)
+    model = Physics(time=Transient(), domain=mesh, models=(DiffusionDecay(D, k),))
+    phi = model.models[1].phi
+    copyto!(phi.values, [gauss(c[1], 0.0) for c ∈ Array(mesh.cell_centre)])
+    bcs = assign(region=mesh, (phi=[Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)],))
+    config = Configuration(solvers=(phi=tight12(Cg()),), schemes=(phi=Schemes(time=CrankNicolson),), boundaries=bcs,
+        runtime=Runtime(iterations=20, write_interval=-1, time_step=t/20), hardware=backend_hardware(TB))
+    sim = cd(() -> run!(Simulation(model, config)), mktempdir())
+    @test sim.clock.time ≈ t
+    φ = gather_cells(TB, mesh, phi)
+    @test maximum(abs, φ .- [gauss(c.centre[1], t) for c ∈ host.cells]) < 1e-2
+end
+
+# reads `src` (`:phi`, or `lagged(:phi)`) as the source of its own diffusion equation
+struct Follower{R} <: AbstractModel
+    reads::R
+end
+XCALibre.ModelFramework.fields(::Follower) = (psi=FieldSpec(ScalarField),)
+XCALibre.ModelFramework.dependencies(f::Follower) = (src=f.reads,)
+XCALibre.ModelFramework.setup(::Follower, state) =
+    (; eqn=Equation(Time(state.psi) - Laplacian(ConstantScalar(1.0), state.psi) == Source(state.src); state.region))
+XCALibre.ModelFramework.update!(m::Bound{<:Follower}) = solve!(m.eqn)
+struct Counter <: AbstractModel end
+XCALibre.ModelFramework.fields(::Counter) = (count=FieldSpec(ScalarField; solved=false),)
+XCALibre.ModelFramework.update!(m::Bound{Counter}) = (m.count.values .+= 1; nothing)
+struct Capped <: AbstractModel
+    dt::Float64
+end
+# adds the number of its updates to phi: state outside the fields, which a restart must carry
+struct Ramp <: AbstractModel end
+XCALibre.ModelFramework.fields(::Ramp) = (phi=FieldSpec(ScalarField; solved=false), n=ScalarSpec())
+XCALibre.ModelFramework.update!(m::Bound{Ramp}) = (m.n.value += 1; m.phi.values .+= m.n.value; nothing)
+XCALibre.ModelFramework.update!(::Bound{Capped}) = nothing
+XCALibre.ModelFramework.max_dt(m::Bound{Capped}) = m.params.dt
+
+if TB.name === :cpu
+    @testset "update order: lag warning, lagged, describe, Every" begin
+        mesh = test_mesh_2d(4, 1)
+        bc(n) = [Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
+        case(models) = (Physics(; time=Steady(), domain=mesh, models), Configuration(solvers=(phi=tight12(Cg()), psi=tight12(Cg())),
+            schemes=(phi=Schemes(time=SteadyState), psi=Schemes(time=SteadyState)), boundaries=assign(region=mesh, (phi=bc(:phi), psi=bc(:psi))),
+            runtime=Runtime(iterations=6, write_interval=-1, time_step=1), hardware=backend_hardware(TB)))
+        wrong = case((Follower(:phi), DiffusionDecay(1.0, 1.0), Every(3, Counter())))
+        sim = @test_logs (:warn, r"Follower reads `phi`, which DiffusionDecay solves later") match_mode=:any Simulation(wrong...)
+        @test describe(sim).update_order[1].reads[1].pass == "previous pass"
+        @test describe(sim).update_order[2].model == "DiffusionDecay"
+        cd(() -> run!(sim), mktempdir())
+        @test sim.clock.step ≥ 3 && all(==(sim.clock.step ÷ 3), sim.region.models.models[3].count.values)
+        sim = @test_logs min_level=Base.CoreLogging.Warn Simulation(case((Follower(lagged(:phi)), DiffusionDecay(1.0, 1.0)))...)
+        @test describe(sim).update_order[1].reads[1].pass == "previous pass"
+        sim = @test_logs min_level=Base.CoreLogging.Warn Simulation(case((DiffusionDecay(1.0, 1.0), Follower(:phi)))...)
+        @test describe(sim).update_order[2].reads[1].pass == "this pass"
+    end
+
+    @testset "At moves a model to a slot; Scoped renames what it owns and the reads it is given" begin
+        mesh = test_mesh_2d(4, 1)
+        bc = [Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
+        per(names, v) = NamedTuple{names}(map(_ -> v, names))
+        case(models, names) = (Physics(; time=Steady(), domain=mesh, models), Configuration(solvers=per(names, tight12(Cg())),
+            schemes=per(names, Schemes(time=SteadyState)), boundaries=assign(region=mesh, per(names, bc)),
+            runtime=Runtime(iterations=3, write_interval=-1, time_step=1), hardware=backend_hardware(TB)))
+        run(models, names) = cd(() -> run!(Simulation(case(models, names)...)), mktempdir())
+        plain = run((DiffusionDecay(1.0, 1.0), Follower(:phi)), (:phi, :psi))
+        scoped = run((Scoped(:a, DiffusionDecay(1.0, 1.0)), Scoped(:a, Follower(:phi); reads=(:phi,))), (:phi_a, :psi_a))
+        @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values
+        nested = run((Scoped(:b, Scoped(:a, DiffusionDecay(1.0, 1.0))),), (:phi_a_b,))
+        @test plain.region.fields[:phi].values == nested.region.fields[:phi_a_b].values
+        sim = Simulation(case((At(BeforeFlow(), Counter()),), (:phi,))...)
+        @test describe(sim).update_order[1].slot == "BeforeFlow"
+        model, config, _ = incompressible(TB; iterations=1, models=(At(AfterMomentum(), Counter()),))
+        @test_throws r"SIMPLE does not call.*BeforeFlow\(\), AfterFlow\(\)" Simulation(model, config)
+    end
+
+    @testset "test_model: a model's state outside its fields is restored after a rebuilt setup (G1)" begin
+        test_model(Ramp())
+    end
+
+    @testset "a model's max_dt limits the step of a transient algorithm" begin
+        model, config, _ = incompressible(TB; iterations=2, transient=true, dt=2e-4, models=(Capped(5e-5),))
+        sim = cd(() -> run!(Simulation(model, config)), mktempdir())
+        @test sim.clock.dt == 5e-5 && sim.clock.time ≈ 1e-4
+    end
+
+    @testset "Physics bind checks name the valid choices" begin
+        refusal(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "" end
+        mesh = test_mesh_2d(4, 1)
+        model, config, _ = incompressible(TB; iterations=1)
+        @test occursin(r"use PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, config; algorithm=CSIMPLE())))
+        bind(; kw...) = refusal(() -> Simulation(Physics(; time=Steady(), domain=mesh, kw...), config))
+        @test occursin("needs a fluid", bind(turbulence=RANS{KOmega}()))
+        @test occursin("Energy{SensibleEnthalpy}", bind(fluid=Fluid{WeaklyCompressible}(nu=1e-4, cp=1005.0, gamma=1.4, Pr=0.7)))
+        @test occursin("needs a solid", bind(energy=Energy{Conduction}()))
+        m, c, kw = film(TB; iterations=1, energy=Energy{SensibleEnthalpy}(Tref=288.15))
+        @test occursin("Energy{Isothermal}()", refusal(() -> Simulation(m, c; kw...)))
+        air = Fluid{Compressible}(nu=1e-5, cp=1005.0, gamma=1.4, Pr=0.7)
+        @test occursin("use Godunov()", bind(fluid=air, energy=Energy{TotalEnergy}()))
+        m, c, kw = godunov(TB; iterations=1, energy=Energy{InternalEnergy}(Tref=0.0))
+        @test occursin("Energy{TotalEnergy}()", refusal(() -> Simulation(m, c; kw...)))
+    end
+
+    # the cell names give the solver each case ran before the parts proposed their algorithm
+    @testset "default_algorithm picks today's solver for every fingerprint case" begin
+        today = ("csimplec" => CSIMPLEC, "csimple" => CSIMPLE, "cpiso" => CPISO, "simplec" => SIMPLEC, "simple" => SIMPLE,
+            "piso" => PISO, "les" => PISO, "heat" => HeatConduction, "mrf" => XCALibre.Solvers.SIMPLE_MRF, "godunov" => Godunov,
+            "film" => FilmPISO, "vof" => VOFPISO, "mixture" => VOFPISO)
+        for (name, c) ∈ CELLS
+            model, _, kw = c.case(TB; iterations=1, c.kw...)
+            @test (name => nameof(typeof(XCALibre._legacy_algorithm(model; kw...)))) ==
+                (name => nameof(last(first(filter(p -> startswith(name, first(p)), today)))))
+        end
     end
 end

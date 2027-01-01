@@ -1,12 +1,12 @@
 export KernelView, LaunchSettings, LAUNCH, launch_settings
-export launch!, foreach_cell, foreach_face, check_kernel_args, launch_config
+export launch!, foreach_cell, foreach_face, check_kernel_args, launch_config, wait_device, device_time
 
 """
     KernelView()
 
 `Adapt` target applied to every kernel argument by `launch!`, `foreach_cell`, `foreach_face`
-and field broadcast. Fields lose their mesh, bound objects (`Grad`) become their values, and
-closures are rebuilt with their captured variables adapted, so no kernel receives a mesh.
+and field broadcast. Bound objects (`Grad`) become their values and closures are rebuilt with their
+captured variables adapted, so no kernel receives a mesh.
 """
 struct KernelView end
 
@@ -41,6 +41,7 @@ _cpu_workgroup(s::LaunchSettings, n) = s.cpu == 0 ? cld(max(n, 1), Threads.nthre
 kernel_backend(x) = nothing
 kernel_backend(x::AbstractArray) = KernelAbstractions.get_backend(x)
 kernel_backend(::Union{AbstractRange,StaticArray}) = nothing
+kernel_backend(t::Tuple) = foldl((b, a) -> _same_backend(b, kernel_backend(a)), t; init=nothing)
 
 # the backend every array and field argument shares; folds to a type check for concrete arguments
 @inline _args_backend(args...) = _agreed(nothing, args...)
@@ -105,11 +106,26 @@ end
 # NEW SECTION: launchers
 
 """
+    wait_device(x)
+    device_time(x)
+
+`wait_device` returns once the work queued on the backend of `x` (a backend, array or field) is
+done. `device_time` is the wall time `time()` after that wait, so a timer charges each kernel to
+the code that launched it.
+"""
+wait_device(b::KernelAbstractions.Backend) = KernelAbstractions.synchronize(b)
+wait_device(x) = wait_device(_args_backend(x))
+device_time(x) = (wait_device(x); time())
+
+"""
     launch!(kernel, n, args...)
 
 Launches the `KernelAbstractions` kernel function `kernel` over `1:n` on the backend shared by
-the array and field arguments (an `ArgumentError` if they differ), then synchronises that backend. Every argument is adapted with
-`KernelView()`, so kernels receive fields without their mesh and `Grad` objects as their result.
+the array and field arguments (an `ArgumentError` if they differ). Every argument is adapted with
+`KernelView()`, so kernels receive `Grad` objects as their result.
+On a GPU it returns before the kernel ends; work on the same backend runs in launch order, and a
+host copy or reduction waits for it. Code that hands device memory to MPI or a raw pointer, or
+reads a timer, calls `wait_device` first.
 """
 function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
     kargs = Adapt.adapt(KernelView(), args)
@@ -117,7 +133,6 @@ function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
     check_kernel_args(kargs)
     n == 0 && return nothing
     _launch!(kernel, backend, LAUNCH[], n, kargs)
-    KernelAbstractions.synchronize(backend)
     nothing
 end
 
@@ -132,7 +147,7 @@ _launch!(kernel, backend, s, n, kargs) = kernel(backend, s.gpu)(kargs...; ndrang
 
 Calls `f(i)` for every index of `field` (cells of a cell field, faces of a face field), in one
 kernel on the backend of `field`. `f` is usually a `do i` block; the fields it captures reach
-the kernel without their mesh.
+the kernel as their values.
 """
 foreach_cell(f::F, field) where F = _foreach(f, field)
 foreach_face(f::F, field) where F = _foreach(f, field)
@@ -144,7 +159,6 @@ function _foreach(f::F, field) where F
     arr = kernel_index_array(field)
     length(arr) == 0 && return nothing
     _foreach_launch(fk, arr, backend, LAUNCH[])
-    KernelAbstractions.synchronize(backend)
     nothing
 end
 

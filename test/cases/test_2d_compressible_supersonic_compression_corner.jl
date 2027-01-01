@@ -26,20 +26,17 @@ M = 2
 Umag = M*sqrt(gamma*R*temp)
 velocity = [Umag, 0.0, 0.0]
 
-# Mach 2 supersonic compression corner run with BoundedUpwind convection.
+# Mach 2 supersonic compression corner run with Bounded(Upwind()) convection.
 # Runs the same case with both energy models, adjusting the FixedTemperature converter.
 function run_compression_corner(energy, he_inlet)
     model = Physics(
         time = Steady(),
-        fluid = Fluid{Compressible}(nu=nu, cp=cp, gamma=gamma, Pr=Pr),
-        turbulence = RANS{Laminar}(),
+        flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
         energy = energy,
         domain = mesh_dev
         )
 
-    BCs = assign(
-        region = mesh,
-        (
+    BCs = (
             U = [
                 Dirichlet(:inlet, velocity),
                 Zerogradient(:outlet),
@@ -59,57 +56,52 @@ function run_compression_corner(energy, he_inlet)
                 Zerogradient(:wall)
             ]
         )
-    )
 
     solvers = (
         U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.7, rtol=0.0, atol=1e-2),
         p = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.3, limit=(0.5*pressure, 5*pressure), rtol=0.0, atol=1e-2),
-        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.3, limit=(800.0, 3000.0), rtol=0.0, atol=1e-2)
+        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.3, rtol=0.0, atol=1e-2)
     )
 
     schemes = (
-        U = Schemes(time=SteadyState, divergence=BoundedUpwind),
-        p = Schemes(time=SteadyState, divergence=Upwind),
-        he = Schemes(time=SteadyState, divergence=BoundedUpwind)
+        U = Schemes(divergence=Bounded(Upwind())),
+        p = Schemes(divergence=Upwind()),
+        he = Schemes(divergence=Bounded(Upwind()))
     )
 
-    runtime = Runtime(iterations=200, write_interval=201, time_step=1)
-    hardware = Hardware(backend=backend, workgroup=workgroup)
-    config = Configuration(; solvers, schemes, runtime, hardware, boundaries=BCs)
+    runtime = Runtime(iterations=200)
+    config = Configuration(; solvers, schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp))
 
     GC.gc()
-    @test initialise!(model.momentum.U, velocity) === nothing
-    @test initialise!(model.momentum.p, pressure) === nothing
-    @test initialise!(model.energy.T, temp) === nothing
 
-    residuals = run!(model, config; progress=false)
+    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(201)), workgroup = workgroup, overwrite = true, progress = false))
 
-    inlet = boundary_average(:inlet, model.momentum.U, BCs.U, config)
-    outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+    inlet = surface_average(sim, :U, :inlet)
+    outlet = surface_average(sim, :U, :outlet)
 
     @test Umag ≈ inlet[1]                       # inlet Dirichlet enforced
     @test outlet[2] > 0.0                        # flow deflected by the oblique shock
-    @test all(isfinite, residuals.Ux)            # BoundedUpwind stays bounded
+    @test all(isfinite, sim.log.Ux.initial_residual)            # Bounded(Upwind()) stays bounded
     # converging: residuals (taken before each solve) fall >= 70x (Ux) and >= 450x (p) from their peak
-    @test last(residuals.Ux) < 5e-2*maximum(residuals.Ux)
-    @test last(residuals.p) < 1e-2*maximum(residuals.p)
-    @test all(isfinite, model.energy.T.values)
+    @test last(sim.log.Ux.initial_residual) < 5e-2*maximum(sim.log.Ux.initial_residual)
+    @test last(sim.log.p.initial_residual) < 1e-2*maximum(sim.log.p.initial_residual)
+    @test all(isfinite, sim[:T].values)
     # T cannot exceed stagnation temperature T0 = T(1 + 0.2 M^2) = 1800 K; also guards
     # the kinetic-energy source wrongly entering the internal-energy equation
-    @test maximum(model.energy.T.values) <= 1.8*temp
-    @test maximum(model.momentum.p.values) <= 4.5*pressure
+    @test maximum(sim[:T].values) <= 1.8*temp
+    @test maximum(sim[:p].values) <= 4.5*pressure
 end
 
 @testset "SensibleEnthalpy" begin
     run_compression_corner(
-        Energy{SensibleEnthalpy}(Tref=Tref),
-        FixedTemperature(:inlet, T=temp, Enthalpy(cp=cp, Tref=Tref))
+        SensibleEnthalpy(Tref=Tref, T_limits=(800.0, 3000.0)),
+        FixedTemperature(:inlet, temp)
     )
 end
 
 @testset "InternalEnergy" begin
     run_compression_corner(
-        Energy{InternalEnergy}(Tref=Tref),
-        FixedTemperature(:inlet, T=temp, IEnergy(cv=cv, Tref=Tref))
+        InternalEnergy(Tref=Tref, T_limits=(800.0, 3000.0)),
+        FixedTemperature(:inlet, temp)
     )
 end

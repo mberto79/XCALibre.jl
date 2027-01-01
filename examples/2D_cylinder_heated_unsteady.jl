@@ -9,9 +9,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 # Inlet conditions
@@ -29,20 +28,17 @@ Pr = 0.7
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{WeaklyCompressible}(
-        nu = Viscosity{SutherlandViscosity}(mu_ref=1.8e-5, T_ref=288.15, S=110.4),
+    flow = WeaklyCompressible(), material = IdealGas(
+        mu = Sutherland(mu_ref=1.8e-5, T_ref=288.15, S=110.4),
         cp = cp,
         gamma = gamma,
-        Pr = Pr
+        kappa = PrandtlNumber(Pr)
         ),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=288.15),
+    energy = SensibleEnthalpy(Tref=288.15),
     domain = mesh_dev
     )
 
-BCs =assign(
-    region =  mesh_dev,
-    (
+BCs =(
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet, 0.0),
@@ -58,14 +54,13 @@ BCs =assign(
             Zerogradient(:top, 0.0)
         ],
         he = [
-            FixedTemperature(:inlet, T=temp, Enthalpy(cp=cp, Tref=288.15)),
+            FixedTemperature(:inlet, temp),
             Zerogradient(:outlet, 0.0),
-            FixedTemperature(:cylinder, T=330.0, Enthalpy(cp=cp, Tref=288.15)),
+            FixedTemperature(:cylinder, 330.0),
             Zerogradient(:bottom, 0.0),
             Zerogradient(:top, 0.0)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -93,24 +88,19 @@ solvers = (
 )
 
 schemes = (
-    rho = Schemes(time=Euler),
-    U = Schemes(divergence=Upwind, gradient=Midpoint, time=Euler),
-    p = Schemes(gradient=Midpoint, time=Euler),
-    he = Schemes(divergence=Upwind, gradient=Midpoint, time=Euler)
+    rho = Schemes(),
+    U = Schemes(divergence=Upwind(), gradient=Midpoint()),
+    p = Schemes(gradient=Midpoint()),
+    he = Schemes(divergence=Upwind(), gradient=Midpoint())
 )
 
-runtime = Runtime(iterations=1000, write_interval=100, time_step=0.01)
+runtime = Runtime(iterations=1000, dt=0.01)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp, rho = pressure/(R*temp)), time = Euler(), algorithm = CPISO(ncorrectors = 1))
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, pressure)
-initialise!(model.energy.T, temp)
-initialise!(model.fluid.rho, pressure/(R*temp))
 
-residuals = run!(model, config, ncorrectors=1)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup))

@@ -90,13 +90,17 @@ _data(x::Union{Function,Module}, d) = string(nameof(x))
 _data(x::Union{Type,IO,Ptr,AbstractField,AbstractDomain}, d) = x isa Type ? string(x) : string(nameof(typeof(x)))
 _data(x::Union{Tuple,NamedTuple}, d) = map(v -> _data(v, d + 1), x)
 _data(x::ConstantScalar, d) = x.values
+_data(x::Declared, d) = _data(x.params, d) # the description, not its fields
+_data(::Val{x}, d) where x = string(x)
 _data(x::AbstractRange, d) = string(x)
 _data(o::Output, d) = (type="Output", format=_data(o.format, d + 1), fields=_data(o.fields, d + 1), every=_data(o.every, d + 1),
     directory=o.directory === nothing ? nothing : relpath(o.directory))
 _data(x::AbstractDict, d) = Dict(string(k) => _data(v, d + 1) for (k, v) ∈ x)
 _data(x::Pair, d) = (_data(x.first, d + 1), _data(x.second, d + 1))
 _data(x::AbstractArray, d) = length(x) <= 8 ? [_data(v, d + 1) for v ∈ Array(x)] : summary(x)
-function _data(x::T, d) where T
+# compiled once, not per type: describe walks every kind of the package
+Base.@nospecializeinfer function _data(@nospecialize(x), d)
+    T = typeof(x)
     name = string(nameof(T))
     (nfields(x) == 0 || d >= 4) && return name
     merge((; type=name), NamedTuple(f => isdefined(x, f) ? _data(getfield(x, f), d + 1) : nothing for f ∈ fieldnames(T)))
@@ -154,10 +158,18 @@ function _write_case!(sim)
     _report_rank(sim) && open(io -> write_json(io, data), joinpath(sim.directory, "case.json"), "w")
 end
 
-# a fresh binding over the files of another run (0.7.x: a warning; 0.8.0: an error unless overwrite=true)
-function _warn_overwrite(region, output, directory, restart, overwrite)
-    (output === nothing || restart !== nothing || overwrite || !is_report_rank(mesh(region))) && return
-    found = filter(f -> isfile(joinpath(directory, f)), ["log.txt", "case.json"])
-    isempty(found) || @warn "$(abspath(directory)) holds the files of another run ($(join(found, ", "))): " *
-        "this run overwrites them. From 0.8.0 this is an error unless overwrite=true or the run restarts from them."
+# a fresh binding over the files of another run is refused unless overwrite=true or it restarts from them
+function _check_overwrite(region, output, directory, restart, overwrite)
+    (output === nothing || _restarts(restart, directory) || overwrite) && return
+    found = is_root(region) ? _run_files(directory, _directory(output)) : String[]
+    found = broadcast(region, found) # every rank stops
+    isempty(found) || throw(ArgumentError("$(abspath(directory)) holds the files of another run ($(join(found, ", "))): " *
+        "give another directory, overwrite=true to replace them, or restart= to continue that run"))
 end
+
+_run_files(directory, results) = [filter(f -> isfile(joinpath(directory, f)), ["log.txt", "case.json"]);
+    (d = joinpath(directory, results); results != "." && isdir(d) && !isempty(readdir(d)) ? [results * "/"] : String[])]
+# LatestCheckpoint() starts a new run when there is no checkpoint yet
+_restarts(::Nothing, directory) = false
+_restarts(::LatestCheckpoint, directory) = isfile(joinpath(directory, "checkpoints", "latest"))
+_restarts(restart, directory) = true

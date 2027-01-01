@@ -9,6 +9,7 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
+import XCALibre.ModelFramework: units
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Calculate

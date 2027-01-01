@@ -6,6 +6,9 @@ using XCALibre
 
 ENV["GKSwstype"] = "100"
 
+# the jldoctest cases run in docs/: clear the files of a previous build's run, which a new run refuses to overwrite
+foreach(f -> rm(joinpath(@__DIR__, f); force=true, recursive=true), ("log.txt", "case.json", "residuals.csv", "results", "postProcessing", "XCALibre.foam"))
+
 # Generate a Documenter-friendly changelog from CHANGELOG.md plus unreleased entries
 include(joinpath(@__DIR__, "..", "changelog", "assemble.jl"))
 changelog_file = tempname() * ".md"
@@ -52,7 +55,8 @@ makedocs(
         "benchmarks.md",
         "contributor_guide.md",
         "reference.md",
-        "release_notes.md"
+        "release_notes.md",
+        "Migrating to 0.8" => "migration_0.8.md"
     ]
 )
 

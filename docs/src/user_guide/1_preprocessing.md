@@ -91,19 +91,18 @@ Selecting a given backend is straight-forward. The examples below show how to as
 
 ### CPU backend
 
-Selecting the CPU backend is straight-forward. See the example below. Notice that `CPU()` is a backend type provided by [KernelAbstractions.jl](https://juliagpu.github.io/KernelAbstractions.jl/stable/) which we re-export for convenience. Call [`activate_multithread`](@ref) with the backend before building the model: fields and equations are allocated with the backend it is given.
+Selecting the CPU backend is straight-forward. See the example below. Notice that `CPU()` is a backend type provided by [KernelAbstractions.jl](https://juliagpu.github.io/KernelAbstractions.jl/stable/) which we re-export for convenience. The CPU backend runs on the threads Julia was started with (`julia -t 8`).
 
 CPU Example 
 ```julia
 mesh = # call function to load mesh e.g. UNV2_mesh, UNV3_mesh or FOAM3D_mesh
 backend = CPU()
-activate_multithread(backend)
 mesh_dev = mesh # dummy reference to emphasise the mesh in on our chosen dev (or backend)
 ```
 
 #### Multi-socket CPUs: NUMA placement
 
-On nodes with several NUMA domains (e.g. two-socket servers), memory is fastest when each thread works on data held in its own domain. Linux places a page in the domain of the thread that first writes it, but the mesh and the sparse matrices are built on a single thread, so without further steps all threads read them from one domain. Following the [KernelAbstractions.jl advice](https://juliagpu.github.io/KernelAbstractions.jl/stable/examples/numa_aware/), pin the threads and pass a static backend to `activate_multithread`: fields, equations and matrices are then allocated with it, so each thread first writes the chunk it later works on. Pass the mesh through [`first_touch`](@ref) before building the model to place it the same way:
+On nodes with several NUMA domains (e.g. two-socket servers), memory is fastest when each thread works on data held in its own domain. Linux places a page in the domain of the thread that first writes it, but the mesh and the sparse matrices are built on a single thread, so without further steps all threads read them from one domain. Following the [KernelAbstractions.jl advice](https://juliagpu.github.io/KernelAbstractions.jl/stable/examples/numa_aware/), pin the threads and pass a static backend to [`activate_multithread`](@ref): fields, equations and matrices are then allocated with it, so each thread first writes the chunk it later works on. Pass the mesh through [`first_touch`](@ref) before building the model to place it the same way:
 
 ```julia
 using ThreadPinning
@@ -137,11 +136,8 @@ backend = ROCBackend()
 mesh_dev = adapt(backend, mesh) # make mesh object backend compatible and move to GPU
 ```
 
-## Hardware configuration
+## Workgroup size
 ---
 
-In order to configure the backend the `Hardware` function can be used. 
-
-```@docs; canonical=false
-Hardware
-```
+The backend of a case is that of its mesh. The number of work items that cooperate in a kernel is chosen
+automatically; `Simulation(model, config; runtime, workgroup=32)` sets it, e.g. to the warp size of a GPU.

@@ -1,32 +1,4 @@
-export cpiso!, CPISO
-
-"""
-    cpiso!(model, config;
-        output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true)
-
-Compressible and transient variant of the PISO algorithm with a sensible enthalpy transport equation for the energy.
-
-# Input arguments
-
-- `model` reference to a `Physics` model defined by the user.
-- `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
-- `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC (default = `nothing`)
-- `ncorrectors` number of non-orthogonality correction loops (default = `0`)
-- `inner_loops` number to inner loops used in transient solver based on PISO algorithm (default = `0`)
-- `outer_loops` passes over momentum, energy and pressure per time step, so that the density of
-  the time terms matches the state equation at the new time level (default = `1`)
-- `transpose_stress` include the explicit viscous stress ∇·(μ_eff dev2((∇U)ᵀ)) in the momentum equation (default = `true`)
-
-# Output
-
-- `Ux` Vector of x-velocity residuals for each iteration.
-- `Uy` Vector of y-velocity residuals for each iteration.
-- `Uz` Vector of y-velocity residuals for each iteration.
-- `p` Vector of pressure residuals for each iteration.
-"""
-cpiso!(model, config; ncorrectors=0, pref=nothing, inner_loops=2, kwargs...) =
-    run!(model, config; algorithm=CPISO(; ncorrectors, pref, inner_loops), kwargs...)
+export CPISO
 
 function setup(algorithm::CPISO, state)
     (; model, config) = state
@@ -37,7 +9,7 @@ function setup(algorithm::CPISO, state)
     (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn) = base
     config = base.config
     (; boundaries) = config
-    (; Uf, pf) = model.momentum
+    (; Uf, pf) = model.flow
     S = StrainRate(gradU, transpose(gradU), U)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
@@ -60,7 +32,7 @@ function iterate!(solver::Bound{<:CPISO})
     (; model, config, U, p, U_eqn, p_eqn, ∇p, gradU, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, pf,
         Hvface, pface, div_Hv, rDf) = solver
     (; pref, inner_loops) = solver.params
-    (; rho, rhof) = model.fluid
+    (; rho, rhof) = model.material
     (; schemes, boundaries) = config
     clock = solver.region.clock
 
@@ -81,7 +53,7 @@ function iterate!(solver::Bound{<:CPISO})
         interpolate!(Hvface)
         Hvf = Hvface.result
 
-        if model.fluid isa Compressible
+        if params(model.flow) isa Compressible
             flux!(Hvface.mesh, pconv, Hvf)
             ddt_correction!(pconv, rD, rDf, U_eqn)
             copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
@@ -99,7 +71,7 @@ function iterate!(solver::Bound{<:CPISO})
         solve!(p_eqn; reference=pref)
 
         # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
-        model.fluid isa Compressible && (interpolate!(pface);
+        params(model.flow) isa Compressible && (interpolate!(pface);
             add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
 
@@ -112,11 +84,10 @@ function iterate!(solver::Bound{<:CPISO})
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
     update_effective_viscosity!(model, solver.nueff, solver.mueff)
-    update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
 end
 
 # molecular, effective and dynamic viscosities from the current fields
 function update_effective_viscosity!(model, nueff, mueff)
-    update_nueff!(nueff, model.fluid.nuf, model.turbulence)
+    update_nueff!(nueff, model.material.nuf, model.turbulence)
     dynamic_viscosity!(model, nueff, mueff)
 end

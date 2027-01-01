@@ -5,8 +5,7 @@ using XCALibre
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 mesh = UNV2D_mesh(joinpath(grids_dir, "cylinder_d10mm_5mm.unv"), scale=0.001)
 
-backend = CPU(); workgroup = AutoTune(); activate_multithread(backend)
-hardware = Hardware(backend=backend, workgroup=workgroup)
+backend = CPU(); workgroup = AutoTune()
 mesh_dev = adapt(backend, mesh)
 
 gamma = 1.4; cp = 1005.0; Pr = 0.7; nu = 1e-5
@@ -18,38 +17,32 @@ velocity = [U_inf, 0.0, 0.0]
 function run_case(time_stepping, adaptive; iterations=4000)
     model = Physics(
         time = Transient(),
-        fluid = Fluid{SupersonicFlow}(nu=nu, cp=cp, gamma=gamma, Pr=Pr),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{SensibleEnthalpy}(Tref=0.0),
+        flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
+        energy = TotalEnergy(),
         domain = mesh_dev)
-    BCs = assign(region=mesh_dev, (
+    BCs = (
         U = [Dirichlet(:inlet, velocity), Zerogradient(:outlet),
              Slip(:cylinder), Slip(:top), Slip(:bottom)],
         p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
              Zerogradient(:top), Zerogradient(:bottom)],
         T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
-             Zerogradient(:top), Zerogradient(:bottom)]))
+             Zerogradient(:top), Zerogradient(:bottom)])
     schemes = (
-        U = Schemes(gradient=Gauss), p = Schemes(gradient=Gauss), T = Schemes(gradient=Gauss),
-        flux = HLLC(), time_stepping = time_stepping, reconstruction = MUSCL{VanLeer}())
-    runtime = Runtime(iterations=iterations, write_interval=-1, time_step=adaptive)
-    config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes,
-        runtime=runtime, hardware=hardware, boundaries=BCs)
-    initialise!(model.momentum.U, velocity)
-    initialise!(model.momentum.p, p_inf)
-    initialise!(model.energy.T, T_inf)
-    return run!(model, config; progress=false)
+        U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))
+    runtime = Runtime(iterations=iterations, dt=adaptive)
+    config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), algorithm = Godunov(flux = HLLC(), time_stepping = time_stepping, reconstruction = MUSCL{VanLeer}()))
+    return run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 end
 
 cases = [
-    "global dt, FEuler, CFL 0.5" => (FEuler(), AdaptiveTimeStepping(dt=1e-7, maxCo=0.5)),
-    "global dt, RK2, CFL 0.5"    => (RK2(),    AdaptiveTimeStepping(dt=1e-7, maxCo=0.5)),
+    "global dt, FEuler, CFL 0.5" => (FEuler(), Adaptive(initial=1e-7, max_courant=0.5)),
+    "global dt, RK2, CFL 0.5"    => (RK2(),    Adaptive(initial=1e-7, max_courant=0.5)),
     "LTS, RK2, CFL 0.5"          => (RK2(),    LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=200)),
     "LTS, RK3, CFL 1.0"          => (RK3(),    LocalTimeStepping(maxCo=1.0, startCo=0.1, ramp=200)),
 ]
 for (name, (ts, ad)) in cases
     t = @elapsed res = run_case(ts, ad)
     println(rpad(name, 30), " density residual at iterations 500/1000/2000/4000: ",
-            round.([res.rho[k] for k in (500, 1000, 2000, 4000)], sigdigits=3),
+            round.(res.log.rho.initial_residual[[500, 1000, 2000, 4000]], sigdigits=3),
             "   wall time ", round(t, digits=1), " s")
 end

@@ -6,7 +6,6 @@ export KOmega
     KOmega(; beta_plus=0.09, alpha1=0.52, beta1=0.072, sigma_k=0.5, sigma_omega=0.5)
 
 Wilcox's k-ω model. Owns `k`, `omega` (solved), `nut` and its face values `nutf` (derived).
-Until 0.8.0 a case gives it as `RANS{KOmega}(β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5)`.
 """
 @kwdef struct KOmega{T} <: AbstractRANSModel
     beta_plus::T = 0.09
@@ -15,8 +14,6 @@ Until 0.8.0 a case gives it as `RANS{KOmega}(β⁺=0.09, α1=0.52, β1=0.072, σ
     sigma_k::T = 0.5
     sigma_omega::T = 0.5
 end
-
-RANS{KOmega}(; β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5) = RANS{KOmega}(KOmega(promote(β⁺, α1, β1, σk, σω)...))
 
 fields(::KOmega) = (
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),

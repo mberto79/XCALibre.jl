@@ -36,6 +36,7 @@ struct NeumannFunction{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
+units(::Type{<:NeumannFunction}) = (value=SI.of_field/SI.distance,)
 
 # face-normal gradient g of patch face `fID` (local index `i`) at `time`
 

@@ -15,7 +15,7 @@ Fixed wall heat flux boundary condition for a temperature field.
 
 # Implementation
 
-For a temperature equation containing `- Laplacian{scheme}(keff, T)`, the
+For a temperature equation containing `- Laplacian(keff, T)`, the
 diffusive term integrated over a boundary cell contributes
 
     -sum_f keff * area * (dT/dn)_out
@@ -33,5 +33,6 @@ struct FixedHeatFlux{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
+units(::Type{<:FixedHeatFlux}) = (value=SI.heat_flux,)
 
 @inline boundary_law(bc::FixedHeatFlux, face, data, step) = DiffusiveFlux(bc.value)

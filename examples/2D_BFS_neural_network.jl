@@ -73,31 +73,12 @@ Adapt.@adapt_structure Inflow
     return @inbounds SVector{3}(velocity[1], velocity[2], velocity[3])
 end
 
-# import XCALibre.Discretise: update_boundary!
-
-XCALibre.Discretise.update_user_boundary!(
-    BC::DirichletFunction{I,V,R}, faces, cells, facesID_range, time, config
-    ) where{I,V<:Inflow,R} = 
-begin
-
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    kernel_range = length(facesID_range)
-    kernel! = _update_user_boundary!(backend, workgroup, kernel_range)
-    kernel!(BC, faces, cells, facesID_range, time, ndrange=kernel_range)
-    KernelAbstractions.synchronize(backend)
-
-    (; output, input, U, network, xdir) = BC.value
-    output .= U.*network(input).*xdir # convert to vector
-end
-
-@kernel function _update_user_boundary!(BC, faces, cells, facesID_range, time)
-    i = @index(Global)
-    startID = facesID_range[1]
-    fID = i + startID - 1
-    coords = faces[fID].centre
-    BC.value.input[i] = coords[2]/BC.value.H # scale coordinates
+# the inlet profile from the network, at start-up and every outer pass
+function XCALibre.Discretise.prepare!(bc::DirichletFunction{P,<:Inflow}, patch, data, clock) where P
+    (; output, input, H, U, network, xdir) = bc.value
+    input[1, :] .= getindex.(Array(patch.centres), 2) ./ H # scaled y of the face centres
+    output .= U.*network(input).*xdir
+    nothing
 end
 
 
@@ -110,9 +91,8 @@ mesh = UNV2D_mesh(mesh_file, scale=0.001)
 nfaces = mesh.boundaries[1].IDs_range |> length
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 U = 0.5 # maximum velocity
@@ -137,15 +117,11 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh
     )
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             DirichletFunction(:inlet, inlet_profile), # Pass functor
             Extrapolated(:outlet),
@@ -159,10 +135,9 @@ BCs = assign(
             Wall(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence = Linear),
+    U = Schemes(divergence = Linear()),
     p = Schemes()
 )
 
@@ -184,17 +159,14 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=500, time_step=1, write_interval=500)
-# runtime = Runtime(iterations=1, time_step=1, write_interval=-1) # hide
+runtime = Runtime(iterations=500)
+# runtime = Runtime(iterations=1) # hide
 
-hardware = Hardware(backend=CPU(), workgroup=1024)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = 1024))

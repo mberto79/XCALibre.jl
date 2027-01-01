@@ -99,12 +99,10 @@ shared_dir() = is_distributed(TB) ? D.MPI.bcast(_rank() == 0 ? mktempdir() : "",
 
 function written_files(case, n, kw, format, pp)
     model, config, simkw = case(TB; iterations=n, kw...)
-    r = config.runtime
-    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, r.dt, WRITE_EVERY, r.mode, r.control),
-        config.hardware, config.boundaries, pp === nothing ? nothing : pp(TB, model))
     dir = shared_dir()
     CL.with_logger(CL.NullLogger()) do
-        cd(() -> run!(Simulation(model, config; simkw..., output=format)), dir)
+        cd(() -> run!(Simulation(model, config; simkw..., output=Output(; format, every=Iterations(WRITE_EVERY)),
+            monitors=something(pp, ()))), dir)
     end
     is_distributed(TB) && D.MPI.Barrier(TB.comm)
     dir
@@ -151,7 +149,7 @@ end
             dir = mktempdir()
             sim, counts, _ = cd(() -> run_cell(case, n, kw), dir) # compiles
             t_first = time() - t0
-            @test isempty(readdir(dir)) # write_interval=-1 writes nothing
+            @test isempty(readdir(dir)) # output=nothing writes nothing
             fp = fingerprint(sim)
             sim2, counts2, st = cd(() -> run_cell(case, n, kw), mktempdir())
             repeats = isequal(fingerprint(sim2), fp)

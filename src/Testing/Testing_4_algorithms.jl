@@ -1,57 +1,51 @@
 """
     conduction_case(; transient=true, mesh=test_mesh_2d(8, 8), iterations=3)
 
-A small heat-conduction case, `(model, config)`, built afresh on each call: `T` fixed on the
-left and bottom patches, zero gradient on the others. For [`test_algorithm`](@ref) of an algorithm
-built on `:energy`.
+A small heat-conduction case, `(model, config, (; runtime, output))`, the arguments of `Simulation`, built
+afresh on each call: `T` fixed on the left and bottom patches, zero gradient on the others; no files written.
+For [`test_algorithm`](@ref) of an algorithm built on `:energy`.
 """
 function conduction_case(; transient=true, mesh=test_mesh_2d(8, 8), iterations=3)
-    time = transient ? Transient() : Steady()
-    model = Physics(time=time, solid=Solid{Uniform}(k=10.0, cp=500.0, rho=8000.0), energy=Energy{Conduction}(), domain=mesh)
-    boundaries = assign(region=mesh, (T=[Dirichlet(:left, 10.0), Zerogradient(:right),
-        Dirichlet(:bottom, 20.0), Zerogradient(:top)],))
-    solvers = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-4,
-        atol=1e-10)
-    schemes = Schemes(time=transient ? Euler : SteadyState, laplacian=Linear)
-    runtime = Runtime(iterations=iterations, write_interval=-1, time_step=transient ? 0.1 : 1)
-    model, Configuration(; solvers, schemes, runtime, hardware=Hardware(backend=CPU(), workgroup=1024),
-        boundaries)
+    model = Physics(time=transient ? Transient() : Steady(), material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0),
+        energy=Conduction(), domain=mesh)
+    T = [Dirichlet(:left, 10.0), Zerogradient(:right), Dirichlet(:bottom, 20.0), Zerogradient(:top)]
+    solvers = (T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-4, atol=1e-10),)
+    model, Configuration(; solvers, schemes=(T=Schemes(laplacian=Corrected()),), boundaries=(; T)),
+        _keywords(iterations, transient ? 0.1 : nothing)
 end
 
 """
     cavity_case(; transient=false, mesh=test_mesh_2d(8, 8), iterations=3, models=())
 
-A small lid-driven cavity, `(model, config)`, laminar and incompressible, built afresh on each
-call: the top patch moves at 1 m/s. For [`test_algorithm`](@ref) of an algorithm built on `:flow`,
+A small lid-driven cavity, `(model, config, (; runtime, output))`, laminar and incompressible, built afresh on
+each call: the top patch moves at 1 m/s. For [`test_algorithm`](@ref) of an algorithm built on `:flow`,
 and [`test_model`](@ref) of `models` that read the flow (each field they solve is 1 on the left
 wall, zero-gradient on the others).
 """
 function cavity_case(; transient=false, mesh=test_mesh_2d(8, 8), iterations=3, models=())
-    time = transient ? Transient() : Steady()
-    model = Physics(time=time, fluid=Fluid{Incompressible}(nu=1e-2), turbulence=RANS{Laminar}(),
-        energy=Energy{Isothermal}(), domain=mesh, models=models)
-    t = transient ? Euler : SteadyState
-    own = _model_numerics(models, mesh, t)
-    boundaries = assign(region=mesh, (
-        U=[Wall(:left, [0.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
+    model = Physics(time=transient ? Transient() : Steady(), flow=Incompressible(), material=Newtonian(nu=1e-2),
+        domain=mesh, models=models)
+    own = _model_numerics(models, mesh)
+    boundaries = (U=[Wall(:left, [0.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
             Wall(:top, [1.0, 0.0, 0.0])],
-        p=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top)], own.boundaries...))
+        p=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top)], own.boundaries...)
     solvers = (
         U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=transient ? 1.0 : 0.8,
             rtol=1e-3),
         p=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=transient ? 1.0 : 0.2,
             rtol=1e-3), own.solvers...)
-    schemes = (U=Schemes(time=t, divergence=Linear()), p=Schemes(time=t), own.schemes...)
-    runtime = Runtime(iterations=iterations, write_interval=-1, time_step=transient ? 0.01 : 1)
-    model, Configuration(; solvers, schemes, runtime, hardware=Hardware(backend=CPU(), workgroup=1024),
-        boundaries)
+    schemes = (U=Schemes(divergence=Linear()), p=Schemes(), own.schemes...)
+    model, Configuration(; solvers, schemes, boundaries), _keywords(iterations, transient ? 0.01 : nothing)
 end
+
+# the keywords of `Simulation` of a test case: its run length, no files
+_keywords(iterations, dt) = (runtime=Runtime(; iterations, dt), output=nothing)
 
 """
     test_algorithm(algorithm, case; outer_loops=(1,))
 
 Conformance tests of an algorithm on the driver (`?AbstractAlgorithm` has the contract). `case()`
-returns a fresh `(model, config)` on each call, e.g. [`cavity_case`](@ref) or
+returns fresh arguments of `Simulation`, `(model, config, keywords)`, on each call, e.g. [`cavity_case`](@ref) or
 [`conduction_case`](@ref) with its keywords. For each number of outer passes:
 
 - `built_on` and `slots` are declared; `setup` binds on the case (it returns a `NamedTuple`);
@@ -68,16 +62,14 @@ function test_algorithm(algorithm::AbstractAlgorithm, case; outer_loops=(1,))
         @test Driver.slots(T) isa Tuple && all(s -> s isa AbstractSlot, Driver.slots(T))
         for n ∈ outer_loops
             cd(mktempdir()) do
-                model, config = case()
                 # never-written arrays may hold NaN, so the comparison is `isequal`
-                sim = Simulation(model, config; algorithm, outer_loops=n)
+                sim = _simulation(case, algorithm, n)
                 @test sim.algorithm isa Bound{T}
                 run!(sim)
                 @test sim.status ∈ (:max_iterations, :converged)
                 @test !isempty(sim.log.names)
                 @test all(s -> all(isfinite, sim.log.series[s].initial_residual), sim.log.names)
-                model2, config2 = case()
-                sim2 = start_run!(Simulation(model2, config2; algorithm, outer_loops=n))
+                sim2 = start_run!(_simulation(case, algorithm, n))
                 while sim2.status === :running
                     step!(sim2)
                 end
@@ -87,6 +79,20 @@ function test_algorithm(algorithm::AbstractAlgorithm, case; outer_loops=(1,))
             end
         end
     end
+end
+
+"""
+    bound(case; kw...)
+
+The `Simulation` of a test case `(model, config, keywords)`, as [`conduction_case`](@ref) returns it; `kw` adds
+keywords or replaces those of the case.
+"""
+bound((model, config, keywords); kw...) = Simulation(model, config; keywords..., kw...)
+
+# the case run by `algorithm` with `outer_loops` passes
+function _simulation(case, algorithm, outer_loops)
+    model, config, kw = case()
+    bound((model, @set(config.algorithm = algorithm), @set(kw.runtime.control.outer_loops = outer_loops)))
 end
 
 _arrays(f::AbstractScalarField) = _host(f.values)

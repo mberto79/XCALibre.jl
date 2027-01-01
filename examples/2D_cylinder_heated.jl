@@ -11,9 +11,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 # Inlet conditions
@@ -34,20 +33,17 @@ S = 110.4
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{WeaklyCompressible}(
-        nu = Viscosity{SutherlandViscosity}(mu_ref=mu_ref, T_ref=T_ref, S=S),
+    flow = WeaklyCompressible(), material = IdealGas(
+        mu = Sutherland(mu_ref=mu_ref, T_ref=T_ref, S=S),
         cp = cp,
         gamma = gamma,
-        Pr = Pr
+        kappa = PrandtlNumber(Pr)
         ),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=288.15),
+    energy = SensibleEnthalpy(Tref=288.15),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -63,14 +59,13 @@ BCs = assign(
             Zerogradient(:top)
         ],
         he = [
-            FixedTemperature(:inlet, T=300.0, Enthalpy(cp=cp, Tref=288.15)),
+            FixedTemperature(:inlet, 300.0),
             Zerogradient(:outlet),
-            FixedTemperature(:cylinder, T=330.0, Enthalpy(cp=cp, Tref=288.15)),
+            FixedTemperature(:cylinder, 330.0),
             Zerogradient(:bottom),
             Zerogradient(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -97,22 +92,19 @@ solvers = (
 )
 
 schemes = (
-    U = Schemes(divergence=LUST, gradient=Gauss),
-    p = Schemes(divergence=LUST, gradient=Gauss),
-    he = Schemes(divergence=LUST, gradient=Gauss)
+    U = Schemes(divergence=LUST(), gradient=Gauss()),
+    p = Schemes(divergence=LUST(), gradient=Gauss()),
+    he = Schemes(divergence=LUST(), gradient=Gauss())
 )
 
-runtime = Runtime(iterations=500, write_interval=100, time_step=1)
+runtime = Runtime(iterations=500)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp), algorithm = CSIMPLE(ncorrectors = 2))
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, pressure)
-initialise!(model.energy.T, temp)
 
-println("Maxh ", maximum(model.energy.T.values), " minh ", minimum(model.energy.T.values))
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)); #, pref=0.0)
 
-residuals = run!(model, config, ncorrectors=2); #, pref=0.0)
+println("max T ", maximum(sim[:T].values), " min T ", minimum(sim[:T].values))

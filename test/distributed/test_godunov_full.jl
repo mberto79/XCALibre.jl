@@ -11,11 +11,11 @@ include(joinpath(@__DIR__, "godunov_case.jl"))
 
 cases = [
     ("Rusanov Upwind FEuler fixed dt", (flux=Rusanov(), reconstruction=Upwind(), time_stepping=FEuler())),
-    ("HLLC MUSCL RK2 adaptive dt", (time_step=AdaptiveTimeStepping(dt=1e-7, maxCo=0.5),)),
-    ("HLLC MUSCL RK3 LTS LeastSquares", (time_stepping=RK3(), gradient=LeastSquares,
-        time_step=LocalTimeStepping(maxCo=0.8, startCo=0.2, ramp=10))),
+    ("HLLC MUSCL RK2 adaptive dt", (dt=Adaptive(initial=1e-7, max_courant=0.5),)),
+    ("HLLC MUSCL RK3 LTS LeastSquares", (time_stepping=RK3(), gradient=LeastSquares(),
+        dt=LocalTimeStepping(maxCo=0.8, startCo=0.2, ramp=10))),
     ("SST HLLC MUSCL RK2 LTS", (sst=true, iterations=20,
-        time_step=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=10, turbulence_dt=:mean))),
+        dt=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=10, turbulence_dt=:mean))),
 ]
 gmesh = rank == 0 ? cylinder_mesh() : nothing
 dm = distribute(gmesh; comm=comm)
@@ -26,9 +26,7 @@ end
 # 3D with KOmegaSST, written in the decomposed OpenFOAM layout at the last iteration
 gbox = rank == 0 ? box_mesh() : nothing
 ref = if rank == 0
-    ms, cs = box_case(gbox)
-    run!(ms, cs; progress=false)
-    map(f -> collect(f.values), godunov_fields(ms))
+    map(f -> collect(f.values), godunov_fields(run!(bound(box_case(gbox)))))
 else
     nothing
 end
@@ -37,20 +35,20 @@ fields_s = MPI.bcast(ref, comm; root=0)
 dbox = distribute(gbox; comm=comm)
 tmp = MPI.bcast(rank == 0 ? mktempdir() : nothing, comm; root=0) # one cwd for processor<rank>/
 cd(tmp) do
-    model, config = box_case(dbox; write_interval=10)
-    run!(model, config; output=OpenFOAM(), progress=false)
+    sim = run!(bound(box_case(dbox; output=Output(format=OpenFOAM(), every=Iterations(10)))))
     nb = dbox.partition.n_owned
     ob = dbox.orig_cells
     err = maximum(relerr(Array(f.values)[1:nb], fs[ob[1:nb]], fs)
-        for (f, fs) ∈ zip(godunov_fields(model), fields_s))
+        for (f, fs) ∈ zip(godunov_fields(sim), fields_s))
     @testset "3D box KOmegaSST with OpenFOAM output (rank $rank)" begin
         @test err < 1e-9
         # one time directory (named after the pseudo-time), with the fields that have no
         # boundary conditions of their own (rho, y) as well
-        times = filter(!=("constant"), readdir("processor$rank"))
+        proc = joinpath("results", "processor$rank")
+        times = filter(!=("constant"), readdir(proc))
         @test length(times) == 1
         for name ∈ ("U", "p", "T", "rho", "k", "omega", "nut", "y")
-            @test isfile(joinpath("processor$rank", only(times), name))
+            @test isfile(joinpath(proc, only(times), name))
         end
     end
     rank == 0 && println("godunov 3D box n=$(MPI.Comm_size(comm)): owned=$err")

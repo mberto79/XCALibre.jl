@@ -1,14 +1,4 @@
-export piso!, PISO
-
-"""
-    piso!(model, config; output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, progress=true,
-        transpose_stress=true)
-
-Runs the transient incompressible case `model` with the PISO algorithm, as `run!(model, config)`
-does. Returns a `NamedTuple` with the residuals `Ux`, `Uy`, `Uz` and `p` of each time step.
-"""
-piso!(model, config; ncorrectors=0, pref=nothing, inner_loops=2, kwargs...) =
-    run!(model, config; algorithm=PISO(; ncorrectors, pref, inner_loops), kwargs...)
+export PISO
 
 """
     PISO(; ncorrectors=0, pref=nothing, inner_loops=2)
@@ -41,11 +31,11 @@ function setup(algorithm::PISO, state)
     S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
-    Uface = FaceView(U; region, bcs=boundaries.U, buffer=model.momentum.Uf)
+    Uface = FaceView(U; region, bcs=boundaries.U, buffer=model.flow.Uf)
     Hvface = FaceView(Hv; region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     clock = region.clock
-    predict!(region, mdotf, nueff, gradU.result; initial=() -> update_nueff!(nueff, model.fluid.nu, model.turbulence))
+    predict!(region, mdotf, nueff, gradU.result; initial=() -> update_nueff!(nueff, model.material.nu, model.turbulence))
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end
 
@@ -76,7 +66,6 @@ function iterate!(solver::Bound{<:PISO})
 
     if last_pass(solver)
         update_models!(solver, AfterFlow())
-        update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
-        update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
+        update_nueff!(solver.nueff, model.material.nu, model.turbulence)
     end
 end

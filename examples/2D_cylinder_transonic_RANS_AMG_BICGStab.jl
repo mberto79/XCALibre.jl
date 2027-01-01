@@ -37,16 +37,14 @@ k_inlet = 1.5*(Tu*U_inf)^2
 model = Physics(
     # time = Transient(),
     time = Steady(),
-    fluid = Fluid{Compressible}(nu=nu, cp=cp, gamma=gamma, Pr=Pr),
-    turbulence = RANS{KOmega}(),
-    energy = Energy{SensibleEnthalpy}(Tref=Tref),
-    # energy = Energy{InternalEnergy}(Tref=Tref),
+    flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
+    turbulence = KOmega(),
+    energy = SensibleEnthalpy(Tref=Tref, T_limits=(50.0, 6000.0)),
+    # energy = InternalEnergy(Tref=Tref),
     domain = mesh_dev
     )
 
-boundaries = assign(
-    region = mesh,
-    (
+boundaries = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -62,11 +60,9 @@ boundaries = assign(
             Zerogradient(:bottom)
         ],
         he = [
-            FixedTemperature(:inlet, T=T_inf, Enthalpy(cp=cp, Tref=Tref)),
-            # FixedTemperature(:inlet, T=T_inf, IEnergy(cv=cv, Tref=Tref)),
+            FixedTemperature(:inlet, T_inf),
             Zerogradient(:outlet),
-            FixedTemperature(:cylinder, T=T_inf, Enthalpy(cp=cp, Tref=Tref)),
-            # FixedTemperature(:cylinder, T=T_inf, IEnergy(cv=cv, Tref=Tref)),
+            FixedTemperature(:cylinder, T_inf),
             Zerogradient(:top),
             Zerogradient(:bottom)
         ],
@@ -92,11 +88,10 @@ boundaries = assign(
             Zerogradient(:bottom)
         ]
     )
-)
-time = SteadyState # Euler
+time = SteadyState() # Euler()
 
-relax_p = time() isa SteadyState ? 0.3 : 1.00
-relax_U = time() isa SteadyState ? 0.7 : 1.00
+relax_p = time isa SteadyState ? 0.3 : 1.00
+relax_U = time isa SteadyState ? 0.7 : 1.00
 convergence = 1e-8
 solvers = (
     U = SolverSetup(
@@ -109,7 +104,7 @@ solvers = (
         ),
     he = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=relax_p,
-        limit=(50.0, 6000.0), rtol=1e-2
+        rtol=1e-2
         ),
     k = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=0.6, rtol=1e-2
@@ -121,27 +116,20 @@ solvers = (
 
 
 schemes = (
-    U = Schemes(divergence=Upwind, gradient=Gauss, time=time),
-    p = Schemes(divergence=Upwind, gradient=Gauss, time=time),  # Upwind is required at shocks
-    he = Schemes(divergence=Upwind, gradient=Gauss, time=time),
-    k = Schemes(divergence=Upwind, gradient=Gauss, time=time),
-    omega = Schemes(divergence=Upwind, gradient=Gauss, time=time)
+    U = Schemes(divergence=Upwind(), gradient=Gauss()),
+    p = Schemes(divergence=Upwind(), gradient=Gauss()),  # Upwind is required at shocks
+    he = Schemes(divergence=Upwind(), gradient=Gauss()),
+    k = Schemes(divergence=Upwind(), gradient=Gauss()),
+    omega = Schemes(divergence=Upwind(), gradient=Gauss())
 )
 
-dt = time() isa SteadyState ? 1 : 5e-8
-runtime = Runtime(iterations=10000, write_interval=100, time_step=dt)
-hardware = Hardware(backend=backend, workgroup=workgroup)
+dt = time isa SteadyState ? 1 : 5e-8
+runtime = Runtime(iterations=10000)
 
 config = Configuration(;
-    solvers, schemes, runtime, hardware, boundaries)
+    solvers, schemes, boundaries, initial = (U = velocity, p = p_inf, T = T_inf, k = k_inlet, omega = ω_inlet, nut = νt_inlet), time = time)
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, p_inf)
-initialise!(model.energy.T, T_inf)
-initialise!(model.turbulence.k, k_inlet)
-initialise!(model.turbulence.omega, ω_inlet)
-initialise!(model.turbulence.nut, νt_inlet)
 
-residuals = run!(model, config, output=VTK(), inner_loops=2)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = VTK()), workgroup = workgroup))

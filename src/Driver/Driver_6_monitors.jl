@@ -158,7 +158,13 @@ mutable struct Scheduled{M,D<:Due,A,B,F}
 end
 
 _bind_monitors(::Nothing, region) = ()
-_bind_monitors(ms, region) = map(m -> _scheduled(_bind_monitor(m, region), region), Tuple(ms))
+_bind_monitors(m::AbstractMonitor, region) = _bind_monitors((m,), region)
+function _bind_monitors(ms, region)
+    names = map(monitor_name, Tuple(ms))
+    allunique(names) || throw(ArgumentError("two monitors are named " *
+        "$(first(n for n ∈ names if count(==(n), names) > 1)) (their file and stop_when name): give one `name=`"))
+    map(m -> _scheduled(_bind_monitor(m, region), region), Tuple(ms))
+end
 
 function _bind_monitor(m, region)
     m isa AbstractMonitor || throw(ArgumentError("a monitor is an AbstractMonitor, got $(typeof(m))"))
@@ -180,7 +186,12 @@ function _declare!(region, n, spec, m)
     share!(region, n, f)
 end
 _allocate(spec, region, m) = allocate(spec, mesh(region))
-_allocate(::FieldSpec{Like{n}}, region, m) where n = zero(registered(region, n, m))
+_allocate(::FieldSpec{Like{n}}, region, m) where n = zero(cell_field(m, n, registered(region, n, m)))
+
+# the cell values a monitor reads: a constant, face or node field is refused by name
+cell_field(m, n, φ::Union{ScalarField,VectorField}) = φ
+cell_field(m, n, φ) = throw(ArgumentError("$(model_name(m)) reads the cell values of `$n`, a " *
+    "$(nameof(typeof(φ))) here: give a cell scalar or vector field"))
 _resolved(spec, f, region) = spec
 _resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(typeof(f).name.wrapper; s.solved, s.bounds, s.output,
     s.predicted, units=something(s.units, field_units(region, n), Some(nothing)))
@@ -247,7 +258,7 @@ function _write_monitor_outputs(sim, writer)
     isempty(fields) && return
     r = sim.region
     c = r.clock
-    save_postprocessing(c.step, c.time, domain(r), writer, r.numerics.boundaries, ((String(n), f, field_units(r, Symbol(n))) for (n, f) ∈ fields)...)
+    save_postprocessing(c.step, output_time(sim), domain(r), writer, r.numerics.boundaries, ((String(n), f, field_units(r, Symbol(n))) for (n, f) ∈ fields)...)
 end
 
 # NEW SECTION. Stops on monitored values

@@ -13,8 +13,7 @@ mesh = FOAM3D_mesh(mesh_file)
 
 backend = CPU(); workgroup = workgroupsize(mesh)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
-mesh_dev = adapt(hardware.backend, mesh) 
+mesh_dev = adapt(backend, mesh) 
 
 
 
@@ -28,9 +27,8 @@ wall_patches = [:upperWall, :lowerWall]
 function run_les(turb; k_eq)
     model = Physics(
         time = Transient(),
-        fluid = Fluid{Incompressible}(nu = nu),
+        flow = Incompressible(), material = Newtonian(nu = nu),
         turbulence = turb,
-        energy = Energy{Isothermal}(),
         domain = mesh_dev
     )
     bcs = (
@@ -53,8 +51,8 @@ function run_les(turb; k_eq)
             Dirichlet.(wall_patches, Ref(0.0))...
         ]
     )
-    sch = (U = Schemes(time=Euler, divergence=Upwind, gradient=Gauss),
-           p = Schemes(time=Euler, divergence=Upwind, gradient=Gauss))
+    sch = (U = Schemes(divergence=Upwind(), gradient=Gauss()),
+           p = Schemes(divergence=Upwind(), gradient=Gauss()))
     ss(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-7, atol=1e-5, rtol=0.0, relax=1.0)
     sol = (U = ss(Bicgstab()), p = ss(Cg()))
     if k_eq
@@ -64,32 +62,27 @@ function run_les(turb; k_eq)
             Empty(:frontAndBack),
             Dirichlet.(wall_patches, Ref(0.0))...
         ],))
-        sch = merge(sch, (k = Schemes(time=Euler, divergence=Upwind, gradient=Gauss),))
+        sch = merge(sch, (k = Schemes(divergence=Upwind(), gradient=Gauss()),))
         sol = merge(sol, (k = ss(Bicgstab()),))
     end
-    BCs = assign(region=mesh_dev, bcs)
-    runtime = Runtime(iterations=30, time_step=δt, write_interval=30)
+    BCs = bcs
+    runtime = Runtime(iterations=30, dt=δt)
     config = Configuration(
-        solvers=sol, schemes=sch, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=sol, schemes=sch, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = 0.0, nut = 0.0, (k_eq ? (k = k_inlet,) : (;))...), time = Euler(), algorithm = PISO(ncorrectors = 0, inner_loops = 2))
 
-    initialise!(model.momentum.U, [0.0, 0.0, 0.0])
-    initialise!(model.momentum.p, 0.0)
-    k_eq && initialise!(model.turbulence.k, k_inlet)
-    initialise!(model.turbulence.nut, 0.0)
+    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(30), format = OpenFOAM()), workgroup = workgroup, progress = false, overwrite = true))
 
-    run!(model, config, inner_loops=2, ncorrectors=0, output=OpenFOAM(), progress=false)
-
-    inlet = boundary_average(:inlet, model.momentum.U, BCs.U, config)
-    outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+    inlet = surface_average(sim, :U, :inlet)
+    outlet = surface_average(sim, :U, :outlet)
     @test inlet[1] ≈ 10
     @test outlet[1] ≈ 7.60 atol=0.1
-    @test all(>=(0), model.turbulence.nut.values)
-    k_eq && @test all(>=(0), model.turbulence.k.values)
+    @test all(>=(0), sim[:nut].values)
+    k_eq && @test all(>=(0), sim[:k].values)
 end
 
 @testset "KEquation" begin
-    run_les(LES{KEquation}(); k_eq=true)
+    run_les(KEquation(); k_eq=true)
 end
 @testset "Smagorinsky" begin
-    run_les(LES{Smagorinsky}(); k_eq=false)
+    run_les(Smagorinsky(); k_eq=false)
 end

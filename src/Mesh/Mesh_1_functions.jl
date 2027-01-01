@@ -435,3 +435,7 @@ function norm_static(arr, p = 2)
     end
     return sum^(1/p)
 end
+
+# the factor a mesh reader scales the coordinates by: `scale`, or the length of `unit` in metres (XCALibreUnitfulExt)
+length_scale(::Nothing, scale) = scale
+length_scale(unit, scale) = throw(ArgumentError("`unit=$unit` needs `using Unitful`; give `scale` otherwise"))

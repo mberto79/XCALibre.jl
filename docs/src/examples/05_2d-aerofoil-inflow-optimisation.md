@@ -39,10 +39,9 @@ In order to calculate the lift-to-drag ratio, the pressure and viscous forces ov
 
 ```julia
 # Lift to drag ratio calculation
-lift_to_drag(patch::Symbol, model, config, α) = begin
-    Fp = pressure_force(patch, model, config)
-    Fv = viscous_force(patch, model, config)
-    Ft = Fp + Fv
+lift_to_drag(sim, patch::Symbol, α) = begin
+    (; pressure, viscous) = forces(sim, patch)
+    Ft = pressure + viscous
     Ft = [cos(-α*π/180) -sin(-α*π/180) 0; sin(-α*π/180) cos(-α*π/180) 0; 0 0 1]*Ft # Rotation matrix to account for rotated inflow
     aero_eff = Ft[2]/Ft[1]
     print("Aerofoil L/D: ",round(aero_eff,sigdigits = 4))
@@ -50,12 +49,10 @@ lift_to_drag(patch::Symbol, model, config, α) = begin
 end 
 
 # Aerodynamic coefficient calculation
-aero_coeffs(patch::Symbol, chord, velocity, model, config, α) = begin
-    Fp = pressure_force(patch, model, config)
-    Fv = viscous_force(patch, model, config)
-    Ft = Fp + Fv
+aero_coeffs(sim, patch::Symbol, chord, velocity, ρ, α) = begin
+    (; pressure, viscous) = forces(sim, patch)
+    Ft = pressure + viscous
     Ft = [cos(-α*π/180) -sin(-α*π/180) 0; sin(-α*π/180) cos(-α*π/180) 0; 0 0 1]*Ft # Rotation matrix to account for rotated inflow
-    ρ = model.fluid.rho.values
     C_l = 2Ft[2]/(ρ*(velocity[1]^2)*chord*0.001)
     C_d = 2Ft[1]/(ρ*(velocity[1]^2)*chord*0.001)
     print("Lift Coefficient: ",round(C_l,sigdigits = 4))
@@ -102,15 +99,12 @@ function foil_optim(α::Vector{Float64})
 
     model = Physics(
         time = Steady(),
-        fluid = Fluid{Incompressible}(nu = nu, rho = ρ),
-        turbulence = RANS{KOmega}(),
-        energy = Energy{Isothermal}(),
+        flow = Incompressible(), material = Newtonian(nu = nu, rho = ρ),
+        turbulence = KOmega(),
         domain = mesh_dev
         )
 
-    BCs = assign(
-        region=mesh_dev,
-        (
+    BCs = (
             U = [
                 XCALibre.Dirichlet(:inlet, velocity),
                 XCALibre.Dirichlet(:bottom, velocity),
@@ -147,18 +141,16 @@ function foil_optim(α::Vector{Float64})
                 XCALibre.Dirichlet(:foil, 0.0)
             ]
         )
-    )
 
     schemes = (
-        U = Schemes(divergence=Upwind, gradient=Midpoint),
-        p = Schemes(divergence=Upwind),
-        k = Schemes(divergence=Upwind, gradient=Midpoint),
-        omega = Schemes(divergence=Upwind, gradient=Midpoint)
+        U = Schemes(divergence=Upwind(), gradient=Midpoint()),
+        p = Schemes(divergence=Upwind()),
+        k = Schemes(divergence=Upwind(), gradient=Midpoint()),
+        omega = Schemes(divergence=Upwind(), gradient=Midpoint())
     )
 
     solvers = (
         U = SolverSetup(
-            region = mesh_dev,
             solver = Bicgstab(), # Bicgstab(), Gmres()
             preconditioner = Jacobi(), # Jacobi
             convergence = 1e-7,
@@ -166,7 +158,6 @@ function foil_optim(α::Vector{Float64})
             rtol = 1e-1,
         ),
         p = SolverSetup(
-            region = mesh_dev,
             solver = Gmres(), # change to Bicgstab() for GPU runs
             preconditioner = Jacobi(), # change to Jacobi() for GPU runs
             convergence = 1e-7,
@@ -174,7 +165,6 @@ function foil_optim(α::Vector{Float64})
             rtol = 1e-2,
         ),
         k = SolverSetup(
-            region = mesh_dev,
             solver = Bicgstab(),
             preconditioner = Jacobi(),
             convergence = 1e-7,
@@ -182,7 +172,6 @@ function foil_optim(α::Vector{Float64})
             rtol = 1e-1,
         ),
         omega = SolverSetup(
-            region = mesh_dev,
             solver      = Bicgstab(),
             preconditioner = Jacobi(), 
             convergence = 1e-7,
@@ -191,34 +180,30 @@ function foil_optim(α::Vector{Float64})
         )
     )
 
-    runtime = Runtime(iterations=500, write_interval=500, time_step=1)
-    runtime = Runtime(iterations=20, write_interval=-1, time_step=1) # hide
+    runtime = Runtime(iterations=500)
+    runtime = Runtime(iterations=20) # hide
 
-    hardware = Hardware(backend=CPU(), workgroup=1024)
-    # hardware = Hardware(backend=CUDABackend(), workgroup=32) # uncomment to run on GPU
+    # backend = CUDABackend(); workgroup = 32 # uncomment to run on GPU
 
-    config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
     GC.gc()
 
-    initialise!(model.momentum.U, velocity)
-    initialise!(model.momentum.p, 0.0)
-    initialise!(model.turbulence.k, k_inlet)
-    initialise!(model.turbulence.omega, ω_inlet)
-    initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
-    residuals = run!(model, config)
+    output = Output(every = Iterations(500))
+    output = nothing # hide
+    sim = run!(Simulation(model, config; runtime, output, overwrite = true))
 
     # Residuals Graph
     let
-        iterations = 1:length(residuals.Ux)
+        iterations = 1:length(sim.log.Ux.initial_residual)
         plot(; xlims=(0,runtime.iterations), ylims=(1e-10,0))
-        plot!(iterations, residuals.Ux, yscale=:log10, label="Ux")
-        plot!(iterations, residuals.Uy, yscale=:log10, label="Uy")
-        plot!(iterations, residuals.p, yscale=:log10, label="p")
+        plot!(iterations, sim.log.Ux.initial_residual, yscale=:log10, label="Ux")
+        plot!(iterations, sim.log.Uy.initial_residual, yscale=:log10, label="Uy")
+        plot!(iterations, sim.log.p.initial_residual, yscale=:log10, label="p")
     end
 
-    aero_eff = lift_to_drag(:foil, model, config, α[1]) # Calculates lift-to-drag ratio
+    aero_eff = lift_to_drag(sim, :foil, α[1]) # Calculates lift-to-drag ratio
 
     # relocate XCALibre.jl vtk output files
     aero_eff_out = round(aero_eff,digits=3)

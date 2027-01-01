@@ -2,6 +2,8 @@
 # cylinder, laminar or KOmegaSST with Dirichlet walls (no wall functions) so the serial and
 # distributed runs match to round-off.
 
+using XCALibre.Testing: bound
+
 cylinder_mesh() = UNV2D_mesh(
     joinpath(pkgdir(XCALibre, "examples/0_GRIDS"), "cylinder_d10mm_5mm.unv"), scale=0.001)
 
@@ -13,97 +15,76 @@ const g_U = 1.2 * sqrt(g_gamma * g_cp * (1.0 - 1.0/g_gamma) * g_T)
 const g_k = 1.5 * (0.01 * g_U)^2
 const g_w = 1e5
 
-function godunov_bcs(mesh, sst)
+function godunov_bcs(sst)
     U = [Dirichlet(:inlet, [g_U, 0.0, 0.0]), Zerogradient(:outlet),
          Wall(:cylinder, [0.0, 0.0, 0.0]), Slip(:top), Slip(:bottom)]
     p = [Dirichlet(:inlet, g_p), Zerogradient(:outlet), Zerogradient(:cylinder),
          Zerogradient(:top), Zerogradient(:bottom)]
     T = [Dirichlet(:inlet, g_T), Zerogradient(:outlet), Zerogradient(:cylinder),
          Zerogradient(:top), Zerogradient(:bottom)]
-    sst || return assign(region=mesh, (; U, p, T))
+    sst || return (; U, p, T)
     k = [Dirichlet(:inlet, g_k), Zerogradient(:outlet), Dirichlet(:cylinder, 0.0),
          Zerogradient(:top), Zerogradient(:bottom)]
     omega = [Dirichlet(:inlet, g_w), Zerogradient(:outlet), Dirichlet(:cylinder, 1e6),
          Zerogradient(:top), Zerogradient(:bottom)]
     nut = [Dirichlet(:inlet, g_k/g_w), Zerogradient(:outlet), Dirichlet(:cylinder, 0.0),
          Zerogradient(:top), Zerogradient(:bottom)]
-    assign(region=mesh, (; U, p, T, k, omega, nut))
+    (; U, p, T, k, omega, nut)
 end
 
+gas() = IdealGas(nu=1e-5, cp=g_cp, gamma=g_gamma, kappa=PrandtlNumber(0.7))
+tight() = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-15, relax=1.0, rtol=1e-13, atol=1e-16,
+    itmax=2000)
+initial(sst) = (U=[g_U, 0.0, 0.0], p=g_p, T=g_T, (sst ? (k=g_k, omega=g_w, nut=g_k/g_w) : (;))...)
+
+# (model, config, keywords of Simulation); the force on the cylinder every 5 iterations
 function godunov_case(mesh; sst=false, iterations=30, flux=HLLC(), reconstruction=MUSCL{VanLeer}(),
-        time_stepping=RK2(), time_step=1e-7, gradient=Gauss, backend=CPU())
-    model = Physics(
-        time = Transient(),
-        fluid = Fluid{SupersonicFlow}(nu=1e-5, cp=g_cp, gamma=g_gamma, Pr=0.7),
-        turbulence = sst ? RANS{KOmegaSST}(walls=(:cylinder,)) : RANS{Laminar}(),
-        energy = Energy{SensibleEnthalpy}(Tref=0.0),
-        domain = mesh)
-    tight() = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
-        convergence=1e-15, relax=1.0, rtol=1e-13, atol=1e-16, itmax=2000)
+        time_stepping=RK2(), dt=1e-7, gradient=Gauss())
+    model = Physics(time=Transient(), flow=Compressible(), material=gas(), turbulence=sst ? KOmegaSST() : nothing,
+        energy=TotalEnergy(), domain=mesh)
     solvers = sst ? (rho=(convergence=1e-15,), k=tight(), omega=tight()) : (rho=(convergence=1e-15,),)
-    schemes = (U=Schemes(gradient=gradient), p=Schemes(gradient=gradient),
-        T=Schemes(gradient=gradient), k=Schemes(), omega=Schemes(),
-        flux=flux, reconstruction=reconstruction, time_stepping=time_stepping)
-    runtime = Runtime(iterations=iterations, write_interval=-1, time_step=time_step)
-    config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime,
-        hardware=Hardware(backend=backend, workgroup=64), boundaries=godunov_bcs(mesh, sst))
-    initialise!(model.momentum.U, [g_U, 0.0, 0.0])
-    initialise!(model.momentum.p, g_p)
-    initialise!(model.energy.T, g_T)
-    if sst
-        initialise!(model.turbulence.k, g_k)
-        initialise!(model.turbulence.omega, g_w)
-        initialise!(model.turbulence.nut, g_k/g_w)
-    end
-    model, config
+    schemes = (U=Schemes(; gradient), p=Schemes(; gradient), T=Schemes(; gradient), k=Schemes(), omega=Schemes())
+    config = Configuration(; algorithm=Godunov(; flux, reconstruction, time_stepping), solvers, schemes,
+        boundaries=godunov_bcs(sst), initial=initial(sst))
+    model, config, (; runtime=Runtime(; iterations, dt), output=nothing, workgroup=64, progress=false,
+        monitors=(Forces(:cylinder; every=Iterations(5)),))
 end
 
 # cell fields compared between the serial and distributed runs
-godunov_fields(model) = begin
-    f = [model.momentum.U.x, model.momentum.U.y, model.momentum.p, model.energy.T, model.fluid.rho]
-    model.turbulence isa KOmegaSST &&
-        append!(f, [model.turbulence.k, model.turbulence.omega, model.turbulence.nut])
-    f
+godunov_fields(sim) = [sim[:U].x, sim[:U].y, sim[:p], sim[:T], sim[:rho],
+    (haskey(sim.region.fields, :k) ? [sim[:k], sim[:omega], sim[:nut]] : [])...]
+# residual histories
+godunov_residuals(sim) = map(k -> sim.log.series[k].initial_residual, (rho=:rho, rhoU=:rhoU, rhoE=:rhoE))
+# the force series a run wrote in `dir` (rank 0): times and pressure force
+function force_series(dir)
+    lines = readlines(joinpath(dir, "postProcessing", "forces_cylinder.csv"))
+    head = split(lines[1], ',')
+    rows = [parse.(Float64, split(l, ',')) for l ∈ lines[2:end]]
+    col(n) = [r[findfirst(==(n), head)] for r ∈ rows]
+    (; time=col("time"), pressure=[[a, b, c] for (a, b, c) ∈ zip(col("Fpx"), col("Fpy"), col("Fpz"))])
 end
 
 # 3D: Mach 1.2 stream through a box, no-slip floor (wall distance, SST), slip elsewhere
 box_mesh() = UNV3D_mesh(joinpath(pkgdir(XCALibre, "examples/0_GRIDS"), "3d_box_1000x1000x1000mm_5.unv"), scale=0.001)
 
-function box_bcs(mesh)
+function box_bcs()
     slip = (:y_max, :z_min, :z_max)
     zg(names...) = [Zerogradient(s) for s ∈ names]
-    assign(region=mesh, (
-        U = [Dirichlet(:x_min, [g_U, 0.0, 0.0]), Zerogradient(:x_max),
-             Wall(:y_min, [0.0, 0.0, 0.0]), [Slip(s) for s ∈ slip]...],
+    (U = [Dirichlet(:x_min, [g_U, 0.0, 0.0]), Zerogradient(:x_max), Wall(:y_min, [0.0, 0.0, 0.0]), [Slip(s) for s ∈ slip]...],
         p = [Dirichlet(:x_min, g_p), zg(:x_max, :y_min, slip...)...],
         T = [Dirichlet(:x_min, g_T), zg(:x_max, :y_min, slip...)...],
         k = [Dirichlet(:x_min, g_k), Zerogradient(:x_max), Dirichlet(:y_min, 0.0), zg(slip...)...],
         omega = [Dirichlet(:x_min, g_w), Zerogradient(:x_max), Dirichlet(:y_min, 1e6), zg(slip...)...],
-        nut = [Dirichlet(:x_min, g_k/g_w), Zerogradient(:x_max), Dirichlet(:y_min, 0.0), zg(slip...)...]))
+        nut = [Dirichlet(:x_min, g_k/g_w), Zerogradient(:x_max), Dirichlet(:y_min, 0.0), zg(slip...)...])
 end
 
-function box_case(mesh; iterations=10, write_interval=-1)
-    model = Physics(
-        time = Transient(),
-        fluid = Fluid{SupersonicFlow}(nu=1e-5, cp=g_cp, gamma=g_gamma, Pr=0.7),
-        turbulence = RANS{KOmegaSST}(walls=(:y_min,)),
-        energy = Energy{SensibleEnthalpy}(Tref=0.0),
-        domain = mesh)
-    tight() = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
-        convergence=1e-15, relax=1.0, rtol=1e-13, atol=1e-16, itmax=2000)
-    schemes = (U=Schemes(), p=Schemes(), T=Schemes(), k=Schemes(), omega=Schemes(),
-        flux=Rusanov(), reconstruction=MUSCL{MinMod}(), time_stepping=RK2())
-    runtime = Runtime(iterations=iterations, write_interval=write_interval, time_step=LocalTimeStepping(maxCo=0.5))
-    config = Configuration(solvers=(rho=(convergence=1e-15,), k=tight(), omega=tight()),
-        schemes=schemes, runtime=runtime, hardware=Hardware(backend=CPU(), workgroup=64),
-        boundaries=box_bcs(mesh))
-    initialise!(model.momentum.U, [g_U, 0.0, 0.0])
-    initialise!(model.momentum.p, g_p)
-    initialise!(model.energy.T, g_T)
-    initialise!(model.turbulence.k, g_k)
-    initialise!(model.turbulence.omega, g_w)
-    initialise!(model.turbulence.nut, g_k/g_w)
-    model, config
+function box_case(mesh; iterations=10, output=nothing)
+    model = Physics(time=Transient(), flow=Compressible(), material=gas(), turbulence=KOmegaSST(), energy=TotalEnergy(),
+        domain=mesh)
+    config = Configuration(algorithm=Godunov(flux=Rusanov(), reconstruction=MUSCL{MinMod}(), time_stepping=RK2()),
+        solvers=(rho=(convergence=1e-15,), k=tight(), omega=tight()),
+        schemes=(U=Schemes(), p=Schemes(), T=Schemes(), k=Schemes(), omega=Schemes()), boundaries=box_bcs(), initial=initial(true))
+    model, config, (; runtime=Runtime(; iterations, dt=LocalTimeStepping(maxCo=0.5)), output, workgroup=64, progress=false)
 end
 
 # difference relative to the largest value of the whole serial field (or history)
@@ -111,29 +92,28 @@ relerr(a, b, ref=b) = maximum(abs.(a .- b); init=0.0) / max(maximum(abs, ref; in
 
 # run `godunov_case(; kw...)` serially on rank 0 (global mesh `gmesh`) and on the distributed
 # mesh `dm`, and test owned/ghost fields, residual and force histories against each other
-function compare_godunov(name, kw, gmesh, dm, comm; tol=get(kw, :sst, false) ? 1e-7 : 1e-9)
+function compare_godunov(name, kw, gmesh, dm, comm; tol=get(kw, :sst, false) ? 1e-7 : 1e-9, device=identity)
     rank = MPI.Comm_rank(comm)
-    forces = (patches=[:cylinder], interval=5)
     n = dm.partition.n_owned
     nloc = n + dm.partition.n_ghost
     orig = dm.orig_cells
     ref = if rank == 0
-        ms, cs = godunov_case(gmesh; kw...)
-        rs = run!(ms, cs; progress=false, forces)
-        (map(f -> collect(f.values), godunov_fields(ms)), rs)
+        cd(mktempdir()) do
+            sim = run!(bound(godunov_case(gmesh; kw...)))
+            (map(f -> collect(f.values), godunov_fields(sim)), godunov_residuals(sim), force_series(pwd()))
+        end
     else
         nothing
     end
-    fields_s, res_s = MPI.bcast(ref, comm; root=0)
+    fields_s, res_s, F_s = MPI.bcast(ref, comm; root=0)
 
-    model, config = godunov_case(dm; kw...)
-    res = run!(model, config; progress=false, forces)
-    fields_d = map(f -> Array(f.values), godunov_fields(model))
+    dir = MPI.bcast(rank == 0 ? mktempdir() : nothing, comm; root=0)
+    sim = cd(() -> run!(bound(godunov_case(device(dm); kw...))), dir)
+    fields_d, res = map(f -> Array(f.values), godunov_fields(sim)), godunov_residuals(sim)
+    F_d = MPI.bcast(rank == 0 ? force_series(dir) : nothing, comm; root=0)
 
     owned = [relerr(fd[1:n], fs[orig[1:n]], fs) for (fd, fs) ∈ zip(fields_d, fields_s)]
     ghost = [relerr(fd[n+1:nloc], fs[orig[n+1:nloc]], fs) for (fd, fs) ∈ zip(fields_d, fields_s)]
-    F_s = res_s.forces.cylinder
-    F_d = res.forces.cylinder
     dF = maximum(relerr(F_d.pressure[i], F_s.pressure[i]) for i ∈ eachindex(F_s.pressure))
 
     @testset "$name (rank $rank)" begin
@@ -143,9 +123,10 @@ function compare_godunov(name, kw, gmesh, dm, comm; tol=get(kw, :sst, false) ? 1
         @test relerr(res.rho, res_s.rho) < tol
         @test relerr(res.rhoU, res_s.rhoU) < tol
         @test relerr(res.rhoE, res_s.rhoE) < tol
-        @test F_d.iteration == F_s.iteration
+        @test length(F_d.time) == length(F_s.time) && relerr(F_d.time, F_s.time) < tol
         @test dF < tol
     end
     rank == 0 && println("godunov $name n=$(MPI.Comm_size(comm)): owned=$(maximum(owned)) ",
         "ghost=$(maximum(ghost)) rho_res=$(relerr(res.rho, res_s.rho)) force=$dF")
+    sim
 end

@@ -1,13 +1,13 @@
-export SolverSetup, Runtime, Schemes
+export SolverSetup, Runtime, Schemes, Adaptive
 export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
 export wrap_eqn
 export is_distributed_mesh
 export is_report_rank
-export global_any, global_sum, global_min, n_owned_cells, global_cell_index
-export AdaptiveTimeStepping, LocalTimeStepping
+export global_any, global_sum, global_min, global_max, n_owned_cells, owned_cells, global_cell_index
+export LocalTimeStepping
 
-# time-stepping modes passed as `Runtime(time_step=...)`; a number is a fixed time step.
+# time-stepping modes passed as `Runtime(dt=...)`; a number is a fixed time step.
 # A mode gives its first time step with initial_time_step(mode) (default: field `dt`).
 abstract type AbstractTimeStepping end
 
@@ -117,52 +117,22 @@ set_preconditioner(setup::SolverSetup, eqn, args...) = _set_preconditioner(setup
 _set_preconditioner(::FullPrecision, setup, eqn, args...) = set_preconditioner(setup.preconditioner, eqn, args...)
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn) = _inert_preconditioner()
 
-struct AdaptiveTimeStepping{F<:Real} <: AbstractTimeStepping
-    dt::F
+struct AdaptiveTimeStepping{T,F<:Real} <: AbstractTimeStepping
+    dt::T
     maxCo::F
     maxAlphaCo::F
     minShrink::F
     maxGrow::F
 end
 
-"""
-    AdaptiveTimeStepping(; 
-        # keyword arguments
-
-        dt,
-        maxCo=0.75,
-        maxAlphaCo=0.5,
-        minShrink=0.1,
-        maxGrow=1.2
-    )
-
-Constructs an `AdaptiveTimeStepping` object used to control automatic time-step adjustment
-based on the Courant number.
-
-Pass it to `Runtime` as `time_step` to enable adaptive time stepping in transient simulations.
-A number passed as `time_step` instead gives a fixed time step.
-
-# Input arguments
-
-- `dt::AbstractFloat`: initial time step (required). On restart, the time step saved with the
-  restart data is used instead.
-- `maxCo::AbstractFloat`: target maximum Courant number. The time step will be adjusted
-  such that the computed Courant number approaches this value.
-- `maxAlphaCo::AbstractFloat`: target maximum Alpha Courant number. The time step will be adjusted
-  such that the computed Courant number approaches this value.
-- `minShrink::AbstractFloat`: lower bound on the multiplicative factor applied to the
-  current time step. Prevents excessively large reductions in a single update. Not applied
-  by the explicit density-based solver (`Fluid{SupersonicFlow}`), whose step never exceeds the CFL limit.
-- `maxGrow::AbstractFloat`: upper bound on the multiplicative factor applied to the
-  current time step. Prevents excessive time-step growth.
-"""
+# the mode `Adaptive(...)` makes; `minShrink` is not applied by Godunov, whose step never exceeds the CFL limit
 AdaptiveTimeStepping(;
     dt,
     maxCo=0.75,
     maxAlphaCo=0.5,
     minShrink=0.1,
     maxGrow=1.2
-) = AdaptiveTimeStepping(promote(float(dt), maxCo, maxAlphaCo, minShrink, maxGrow)...)
+) = AdaptiveTimeStepping(float(dt), promote(maxCo, maxAlphaCo, minShrink, maxGrow)...)
 
 # The reduction rule is a singleton type, not a `Symbol`, so that `LocalTimeStepping` is `isbits`
 # and can be passed to GPU kernels.
@@ -174,7 +144,7 @@ struct MaxDt end
     LocalTimeStepping(; maxCo=1.0, startCo=maxCo, ramp=0, turbulence_dt=:min)
 
 Local (per-cell) pseudo-time stepping for the explicit density-based solver
-(`Fluid{SupersonicFlow}`, `godunov!`). Pass it to `Runtime` as `time_step` to converge
+(`Godunov()`). Pass it to `Runtime` as `dt` to converge
 steady problems faster: every cell advances with its own time step
 `dt_i = CFL / (0.5 Σ_f (|U_i·n_f| + a_i) A_f / V_i + ν_eff Σ_f A_f² / V_i²)`, so the result of a
 converged run does not depend on `dt` and the iterations are not a time history. It combines with
@@ -204,9 +174,9 @@ function LocalTimeStepping(; maxCo=1.0, startCo=maxCo, ramp=0, turbulence_dt=:mi
 end
 
 # pseudo-time: every iteration sets dt from the cell steps before it is used
-initial_time_step(::LocalTimeStepping) = 1.0
+initial_time_step(::LocalTimeStepping) = InSI(1.0)
 
-struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping},C<:Union{Nothing,RunControl}}
+struct Runtime{I<:Integer,F,V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping},C<:Union{Nothing,RunControl}}
     iterations::I
     dt::V
     write_interval::I
@@ -215,27 +185,22 @@ struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, Abstr
 end
 
 """
-    Runtime(; iterations::Integer, write_interval::Integer, time_step)
+    Runtime(; iterations, dt=nothing, end_time=nothing, outer_loops=1, stop_at=nothing, stop_when=:default,
+        report=Iterations(10))
 
-This is a convenience function to set the top-level runtime information. The inputs are all keyword arguments and provide basic information to flow solvers just before running a simulation.
+How long and how a simulation runs, given to `Simulation(model, config; runtime=...)`.
 
-# Input arguments
-
-- `iterations::Integer`: specifies the number of iterations in a simulation run.
-- `write_interval::Integer`: defines how often simulation results are written to file (on the current working directory). The interval is currently based on number of iterations. Set to `-1` to run without writing results to file.
-- `time_step`: how the simulation advances in time:
-  - an `Integer` for steady simulations, where it is simply an iteration counter (use `1`);
-  - a number for a fixed time step in transient simulations;
-  - `AdaptiveTimeStepping(dt=..., maxCo=...)` to adjust the time step from the Courant number in transient simulations;
-  - `LocalTimeStepping(...)` for local pseudo-time stepping with the density-based solver (`Fluid{SupersonicFlow}`).
-- `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged (default `1`).
-- `end_time`: transient runs stop at this time, or after `iterations` steps if that comes first.
+- `iterations`: the number of iterations (steady) or time steps (transient).
+- `dt`: the time step of a transient run: a number, `Adaptive(initial=..., max_courant=...)` to follow the
+  Courant number, or `LocalTimeStepping(...)` for the density-based solver. A steady run takes none.
+- `end_time`: transient runs stop at this time, or after `iterations` steps (if given) if that comes first.
+- `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged.
 - `stop_at`: `WallTime(hours=...)` ends the run cleanly before a job limit.
 - `stop_when`: `Converged()` (the default of steady runs), `Converged(monitor, column; window, rtol)` and
   `Below(monitor, column; tol)` on the series of a monitor, `Diverged(growth=1e3, window=50)` (opt-in), a
   tuple of them (stops when every `Converged` and `Below` is met, or any `Diverged`), or `nothing`.
   Transient runs do not stop on residuals unless asked.
-- `report`: how often a progress line is written to `log.txt` (and printed without a progress bar), `Iterations(n)` or `TimeInterval(t)`.
+- `report`: how often a progress line is written to `log.txt`, `Iterations(n)` or `TimeInterval(t)`.
 
 A file named `STOP` in the working directory ends a run cleanly; a file named `WRITE` writes the fields
 and continues. Ctrl-C ends the run at the end of the current iteration.
@@ -243,46 +208,64 @@ and continues. Ctrl-C ends the run at the end of the current iteration.
 # Examples
 
 ```julia
-runtime = Runtime(iterations=2000, time_step=1, write_interval=2000)       # steady
-runtime = Runtime(iterations=1000, time_step=1e-3, write_interval=100)     # fixed time step
-runtime = Runtime(iterations=1000, write_interval=100,
-    time_step=AdaptiveTimeStepping(dt=1e-4, maxCo=0.75))                   # adaptive time step
+runtime = Runtime(iterations=2000)                                          # steady
+runtime = Runtime(iterations=1000, dt=1e-3)                                 # fixed time step
+runtime = Runtime(iterations=1000, dt=Adaptive(initial=1e-4, max_courant=0.75), end_time=0.5)
 ```
 """
-function Runtime(; iterations::I, write_interval::I, time_step, adaptive=nothing,
-    outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10)) where I<:Integer
+function Runtime(; iterations::Union{Integer,Nothing}=nothing, dt=nothing, write_interval=nothing, time_step=nothing, adaptive=nothing,
+    outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10))
     isnothing(adaptive) || throw(ArgumentError(
-        "`Runtime(adaptive=...)` was removed: pass the mode as `time_step`, e.g. `time_step=AdaptiveTimeStepping(dt=1e-3, maxCo=0.5)`"))
+        "`Runtime(adaptive=...)` was removed: give `dt=Adaptive(initial=..., max_courant=...)`"))
+    time_step === nothing || throw(ArgumentError("`Runtime(time_step=...)` was removed: give `dt` (none for a steady run)"))
+    write_interval === nothing || throw(ArgumentError("`Runtime(write_interval=n)` was removed: give " *
+        "`Simulation(model, config; output=Output(every=Iterations(n)))`, or `output=nothing`"))
     outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
+    iterations === nothing && end_time === nothing && throw(ArgumentError("give `iterations`, or `end_time` for a transient run"))
+    iterations = something(iterations, typemax(Int))
     control = RunControl(Int(outer_loops), end_time, stop_at, _stop_when(stop_when), report)
-    Runtime(iterations, [_first_dt(time_step)], write_interval, _mode(time_step), control)
+    step = something(dt, InSI(1.0)) # a steady run counts iterations
+    Runtime(iterations, [_first_dt(step)], typeof(iterations)(-1), _mode(step), control)
 end
+
+"""
+    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2)
+
+A time step that follows the Courant number, from `initial`: each step aims at `max_courant` (and
+`max_alpha_courant` across a multiphase interface), changing by a factor between `min_shrink` and `max_grow`.
+"""
+Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2) =
+    AdaptiveTimeStepping(; dt=initial, maxCo=max_courant, maxAlphaCo=max_alpha_courant, minShrink=min_shrink,
+        maxGrow=max_grow)
+
+units(::Type{<:Runtime}) = (dt=SI.time,)
+units(::Type{<:RunControl}) = (end_time=SI.time,)
+units(::Type{<:AdaptiveTimeStepping}) = (dt=SI.time,)
 
 _stop_when(s::Union{Symbol,Nothing,Converged,Below,Diverged}) = s
 _stop_when(s::Tuple) = (foreach(_stop_when, s); s)
 _stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Converged(monitor, column; ...), Below(...), " *
     "Diverged(...) or a tuple of them, got $s"))
 
-_first_dt(dt::Real) = float(dt)
-_first_dt(mode::AbstractTimeStepping) = float(initial_time_step(mode))
-_mode(::Real) = nothing
+_first_dt(dt::Number) = float(dt)
+_first_dt(dt::InSI) = dt
+_first_dt(mode::AbstractTimeStepping) = _first_dt(initial_time_step(mode))
+_mode(::Union{Number,InSI}) = nothing
 _mode(mode::AbstractTimeStepping) = mode
 
 """
-    Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
+    Schemes(; time=SteadyState(), divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
 
 The discretisation schemes of one field, given per field name in `Configuration(schemes=(U=Schemes(...), ...))`.
 
 # Inputs
 
-- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson(ψ)`, `BDF2()`)
+- `time`: time scheme of an equation bound alone (`SteadyState()`, `Euler()`, `CrankNicolson()`, `BDF2()`); a case
+  sets it for every field with `Configuration(time=...)`
 - `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
 - `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
-
-Scheme types (`divergence=Upwind`, `time=CrankNicolson`), `limiter=nothing` and `laplacian=Linear`
-are still accepted and turned into the instances above.
 """
 struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
     time::T
@@ -291,16 +274,13 @@ struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:G
     gradient::G
     limiter::Lim
 end
-Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) =
-    Schemes(_time_scheme(time), _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
+Schemes(; time=SteadyState(), divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) =
+    Schemes(_scheme(time), _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
 
-# old spellings: scheme types, `nothing` for no limiter, `Linear` as the Laplacian scheme
 _scheme(s::AbstractScheme) = s
-_scheme(::Type{S}) where S<:AbstractScheme = S()
-_scheme(::Nothing) = NoLimiter()
-_time_scheme(::Type{CrankNicolson}) = CrankNicolson()
-_time_scheme(t) = t
-_laplacian_scheme(::Type{Linear}) = Corrected()
+_scheme(::Type{S}) where S<:AbstractScheme = throw(Removed08("the scheme type $(nameof(S)) in Schemes", "give the instance, $(nameof(S))()"))
+_scheme(::Nothing) = throw(Removed08("Schemes(limiter=nothing)", "give `limiter=NoLimiter()`, the default"))
+_laplacian_scheme(::Union{Linear,Type{Linear}}) = throw(Removed08("Schemes(laplacian=Linear)", "give `laplacian=Corrected()` (the default) or `Orthogonal()`"))
 _laplacian_scheme(s) = _scheme(s)
 
 
@@ -604,11 +584,14 @@ global_any(flag::Bool, mesh) = flag
 # sum over ranks of a number or array (e.g. a patch integral): serial identity, Distribute reduces
 global_sum(v, mesh) = v
 
-# minimum over ranks (e.g. a global time step): serial identity, Distribute reduces
+# minimum and maximum over ranks (e.g. a global time step): serial identity, Distribute reduces
 global_min(v, mesh) = v
+global_max(v, mesh) = v
 
 # cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
 n_owned_cells(mesh) = length(mesh.cells)
+# the owned entries of a per-cell array (ghost entries come from partial face lists)
+owned_cells(v, mesh) = view(v, 1:n_owned_cells(mesh))
 
 # mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
 global_cell_index(mesh, i) = i

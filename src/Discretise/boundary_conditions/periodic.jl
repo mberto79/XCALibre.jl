@@ -1,5 +1,5 @@
 export Periodic, PeriodicParent, PeriodicConnectivity
-export construct_periodic
+export PeriodicPair, periodic_pair
 export LinearTransform
 import XCALibre.ModelFramework: _extend_matrix, couples_cells
 
@@ -7,21 +7,26 @@ abstract type AbstractPeriodic <: AbstractPhysicalConstraint end
 
 
 """
-    struct Periodic{P,V} <: AbstractPhysicalConstraint
-        patch::P
-        value::V
-    end
+    Periodic(patch1, patch2; tol=1e-7)
 
-Implicit implementation of `Periodic` boundary condition. Note that to apply this condition two periodic patch pairs need to be constructed using the function `construct_periodic`. The implementation currently requires conformant patch pairs.
-
-### Fields
-- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
-- `value` tuple containing information needed to apply this boundary
+Couples two conformal patches, given in the conditions of every field,
+`boundaries = (U = [Periodic(:top, :bottom), ...], ...)`: the faces of `patch1` translated onto those of
+`patch2` (matched to `tol`) take the values of the cells across the pair.
 """
 struct Periodic{P,V} <: AbstractPeriodic
     patch::P
     value::V
 end
+Periodic(patch1::Symbol, patch2::Symbol; tol=1e-7) = PeriodicPair(patch1, patch2, tol)
+
+# a pair as given; bind replaces it with the two coupled patch conditions (`periodic_pair`)
+struct PeriodicPair{T}
+    patch1::Symbol
+    patch2::Symbol
+    tol::T
+end
+# matched on the host, the pair then moved to the mesh backend
+periodic_pair(p::PeriodicPair, mesh) = construct_periodic(_host_mesh(mesh), _get_backend(mesh), p.patch1, p.patch2; p.tol)
 
 struct PeriodicParent{P,V} <: AbstractPeriodic
     patch::P
@@ -60,33 +65,7 @@ struct PeriodicConnectivity{I}
 end
 Adapt.@adapt_structure PeriodicConnectivity
 
-"""
-    construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1e-8)
-
-Function for construction of periodic boundary conditions.
-
-### Input
-- `mesh` -- Mesh.
-- `backend`  -- Backend configuraton.
-- `patch1`  -- Primary periodic patch ID.
-- `patch2`   -- Neighbour periodic patch ID.
-- `tol` -- keyword argument providing the tolerance used to find matching face pairs
-
-### Output
-- periodic::Tuple - tuple containing boundary definitions for `patch1` and `patch2` i.e. (periodic1, periodic2). The fields of `periodic1` and `periodic2` are 
-
-    - `patch` -- the patch name
-    - `value` represents a `PeriodicValue` struct with the following fields:
-        - patchID -- boundary/patch ID
-        - transform -- stores information to apply the patch pair matching e.g. LinearTransform.
-        - face_map -- vector providing indices to faces of match patch
-        - ismaster -- flat to identify one of the patch pairs as the main patch
-
-### Example
-    - `periodic = construct_periodic(mesh, CPU(), :top, :bottom)` - Example using CPU 
-    backend with periodic boundaries named `top` and `bottom`.
-
-"""
+# the (parent, child) conditions of a periodic patch pair, faces matched within `tol`
 function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1e-7)
 
     (; faces, boundaries) = mesh
@@ -317,17 +296,7 @@ end
 
 @define_boundary Union{PeriodicParent,Periodic} Laplacian{Linear} begin
     fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
-    (; transform) = bc.value
-    area, normal, e = faces.area[fP], faces.normal[fP], faces.e[fP]
-
-    # for improved accuracy this needs to include the discretisation used for noncorrection
-    d = (cells.centre[cC] - transform.distance) - cells.centre[cP]
-    Δ = norm(d)
-    Sf = area*normal # no need to flip normal direction - outwards by mesh contract
-
-    # Use form below to ensure correctness, could be simplified for performance
-    Ef = ((Sf⋅Sf)/(Sf⋅e))*e
-    Ef_mag = norm(Ef)
+    Ef_mag, Δ = connection_distance(faces, cells, fP, cP, cC, bc.value.transform)
     gamma = -term.sign*(term.flux[fP]*Ef_mag)/Δ
 
     _periodic_row!(bc, nzval, rowptr, colval, cellID, fP, cP, cC, gamma, -gamma)
@@ -356,6 +325,15 @@ end
     fP = bc isa PeriodicParent ? fID : pfID
     μT = _stress_product(p.cell, t.flux, fP, cID, pcID, w, dev2(p.grad[cID]'), dev2(p.grad[pcID]'))
     (μT*faces.normal[fID])*faces.area[fID]
+end
+
+# the pair's flux of a Laplacian term into cellID, as the periodic matrix row and explicit parts give it
+@inline function face_flux(term::Operator{F,P,I,<:Laplacian}, bc::Union{PeriodicParent,Periodic}, cells, faces, cID, fID, i) where {F,P,I}
+    fP, cP, cC = _periodic_pair(bc, faces, cID, fID, i)
+    Ef_mag, Δ = connection_distance(faces, cells, fP, cP, cC, bc.value.transform)
+    across = bc isa PeriodicParent ? cC : cP
+    _add_flux(term.flux[fP]*(Ef_mag/Δ)*(term.phi[across] - term.phi[cID]),
+        _explicit_sum(term.grad, term, bc, cells, faces, cID, fID, i))
 end
 
 @define_boundary Union{PeriodicParent,Periodic} Divergence{Linear} begin

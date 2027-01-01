@@ -31,8 +31,7 @@ model = Physics(
         gamma = ConstantScalar(gamma),
         Pr = ConstantScalar(Pr)
         ),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=288.15),
+    energy = SensibleEnthalpy(Tref=288.15),
     domain = mesh
     )
 
@@ -54,7 +53,7 @@ model = Physics(
 )
 
 @assign! model energy he (
-    FixedTemperature(:inlet, T=300.0, Enthalpy(cp=cp, Tref=288.15)),
+    FixedTemperature(:inlet, 300.0),
     Neumann(:outlet, 0.0),
     Neumann(:cylinder, 0.0),
     # FixedTemperature(:cylinder, T=330.0, Enthalpy(cp=cp, Tref=288.15)),
@@ -93,29 +92,25 @@ solvers = (
 )
 
 schemes = (
-    U = Schemes(divergence=Upwind),#, gradient=Midpoint),
-    p = Schemes(divergence=Linear, gradient=Midpoint),
-    he = Schemes(divergence=Upwind)#, gradient=Midpoint)
+    U = Schemes(divergence=Upwind()),#, gradient=Midpoint),
+    p = Schemes(divergence=Linear(), gradient=Midpoint()),
+    he = Schemes(divergence=Upwind())#, gradient=Midpoint)
 )
 
-runtime = Runtime(iterations=1000, write_interval=100, time_step=1)
+runtime = Runtime(iterations=1000)
 
-hardware = Hardware(backend=CPU(), workgroup=4)
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=ROCBackend(), workgroup=32)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp))
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, pressure)
-initialise!(model.energy.T, temp)
 
 println("Maxh ", maximum(model.energy.T.values), " minh ", minimum(model.energy.T.values))
 
-residuals = run!(model, config); #, pref=0.0)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = 4)); #, pref=0.0)
 
 plot(; xlims=(0,runtime.iterations), ylims=(1e-8,0))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")

@@ -142,27 +142,15 @@ Second, the struct above is used as a functor, defined following the requirement
 end
 ```
 
-The third step is to define a new method for the `update_user_boundary!` function from the `Discretise` module. This function offers a mechanism to update the internals of the previously defined structure by calling the user-provided neural network model. In this particular example, this is not required since the boundary values are not changing in time (it would have been sufficient to do a single inference round and to simply store the values inside the `Inflow` struct). However, this function is implemented here to illustrate the interface, and provide an example of a user-defined kernel. Notice that, in this particular example, the only purpose of this function is to scale the velocity field inferred by the neural network (since it was defined with values between 0 and 1).
+The third step is to define a method of `prepare!` from the `Discretise` module for this boundary condition. XCALibre.jl calls it at start-up and on every outer pass, outside kernels, with the faces of the patch (`patch.centres`, `patch.normals`, `patch.areas`); here it updates the previously defined structure by calling the user-provided neural network model. In this particular example, this is not required since the boundary values are not changing in time (it would have been sufficient to do a single inference round and to simply store the values inside the `Inflow` struct). However, this function is implemented here to illustrate the interface. Notice that, in this particular example, its purpose is to scale the face coordinates given to the network and the velocity it infers (since it was defined with values between 0 and 1).
 
 ```@example flux
-
-XCALibre.Discretise.update_user_boundary!(
-    BC::DirichletFunction{I,V,R}, faces, cells, facesID_range, time, config
-    ) where {I,V<:Inflow,R} = begin
-
-    launch!(_update_user_boundary!, length(facesID_range), BC.value, faces, facesID_range)
-
-    (; output, input, U, network, xdir) = BC.value
-    output .= U.*network(input).*xdir # convert to vector
+function XCALibre.Discretise.prepare!(bc::DirichletFunction{P,<:Inflow}, patch, data, clock) where P
+    (; output, input, H, U, network, xdir) = bc.value
+    input[1, :] .= getindex.(Array(patch.centres), 2) ./ H # scaled y of the face centres
+    output .= U.*network(input).*xdir
+    nothing
 end
-
-@kernel function _update_user_boundary!(inflow, faces, facesID_range)
-    i = @index(Global)
-    fID = i + facesID_range[1] - 1
-    coords = faces[fID].centre
-    inflow.input[i] = coords[2]/inflow.H # scale coordinates
-end
-
 ```
 
 ### Create an instance of  `Inflow` 
@@ -213,15 +201,11 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh
     )
 
-BCs = assign(
-    region=mesh,
-    (
+BCs = (
         U = [
             DirichletFunction(:inlet, inlet_profile), # Pass functor
             Extrapolated(:outlet),
@@ -235,10 +219,9 @@ BCs = assign(
             Wall(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence = Linear),
+    U = Schemes(divergence = Linear()),
     p = Schemes()
 )
 
@@ -260,20 +243,19 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=500, time_step=1, write_interval=500)
-runtime = Runtime(iterations=1, time_step=1, write_interval=-1) # hide
+runtime = Runtime(iterations=500)
+runtime = Runtime(iterations=1) # hide
 
-hardware = Hardware(backend=CPU(), workgroup=1024)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+output = Output(every = Iterations(500))
+output = nothing # hide
+sim = run!(Simulation(model, config; runtime, output))
 
 nothing # hide
 ```

@@ -1,5 +1,6 @@
 # Helpers shared by the theme files: TB is the backend of this run (test/gate/run.jl).
 using XCALibre, XCALibre.Testing, Test, StaticArrays, LinearAlgebra, Serialization
+using XCALibre.Discretise: bind_patches
 
 const SERIAL = TestBackend(:cpu)
 
@@ -42,3 +43,4 @@ on_device(rows, keep) = TB.name === :cpu ? rows : [rows[i] for i ∈ keep]
 
 # one boundary condition per patch of the host mesh, made by bc(patch name)
 patch_bcs(mesh, bc) = [bc(b.name) for b ∈ mesh.boundaries]
+

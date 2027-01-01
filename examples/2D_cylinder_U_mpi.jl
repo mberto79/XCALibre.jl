@@ -1,6 +1,6 @@
 # Distributed (MPI) version of 2D_cylinder_U.jl; needs XCALibre, PETSc and MPI (PETSc_jll/MPI.jl binaries suffice).
 # Install the launcher once: julia --project=<env> -e 'using MPI; MPI.install_mpiexecjl()'
-# Run: mpiexecjl -n 4 julia --project=<env> examples/2D_cylinder_U_mpi.jl; writes only probe_wake.csv (write_interval=-1)
+# Run: mpiexecjl -n 4 julia --project=<env> examples/2D_cylinder_U_mpi.jl; writes only probe_wake.csv (output=nothing)
 using XCALibre, PETSc, MPI
 
 # every rank makes this identical call: rank 0 reads and partitions, the others receive
@@ -10,7 +10,6 @@ mesh_dist = distribute() do
 end
 
 backend = CPU(); workgroup = 64
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 # Inlet conditions
 velocity = [0.5, 0.0, 0.0]
@@ -20,15 +19,11 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dist
     )
 
-BCs = assign(
-    region=mesh_dist,
-    (
+BCs = (
         U = [
                 Dirichlet(:inlet, velocity),
                 Zerogradient(:outlet),
@@ -44,7 +39,6 @@ BCs = assign(
                 Extrapolated(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -66,29 +60,26 @@ solvers = (
     )
 )
 
-timeScheme = CrankNicolson # or Euler
+timeScheme = CrankNicolson() # or Euler
 schemes = (
-    U = Schemes(time=timeScheme, divergence=LUST, gradient=Gauss),
-    p = Schemes(time=timeScheme, gradient=Gauss)
+    U = Schemes(divergence=LUST(), gradient=Gauss()),
+    p = Schemes(gradient=Gauss())
 )
 
-runtime = Runtime(iterations=1000, write_interval=-1, time_step=0.0025)
+runtime = Runtime(iterations=1000, dt=0.0025)
 
 # runtime post-processing runs on every rank: the averages cover each rank's own cells and the
 # probe is sampled by the rank owning the nearest cell; rank 0 writes probe_wake.csv
-postprocess = [FieldAverage(model.momentum.U; name="U_mean", start=1.0),
-    Probe(model.momentum.U, mesh_dist; location=[0.5, 0.0, 0.0], name="probe_wake")]
+monitors = (FieldAverage(:U; name="U_mean", start=AtTime(1.0)),
+    Probe(:U, (0.5, 0.0, 0.0); name="probe_wake"))
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs,
-    postprocess=postprocess)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme)
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, monitors = monitors, workgroup = workgroup))
 
-is_root() && println("done: final residuals Ux=", residuals.Ux[end],
-    " Uy=", residuals.Uy[end], " p=", residuals.p[end])
+is_root() && println("done: final residuals Ux=", sim.log.Ux.initial_residual[end],
+    " Uy=", sim.log.Uy.initial_residual[end], " p=", sim.log.p.initial_residual[end])

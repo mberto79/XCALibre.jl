@@ -2,7 +2,7 @@ using XCALibre
 
 # Transient conduction (laplace!): decay of T = 1 + cos(πx) on a 1-D strip with zero-gradient ends.
 # cos(πxᵢ) is an eigenvector of the discrete Laplacian (eigenvalue λₕ), so the error against
-# 1 + cos(πx)exp(λₕt) is purely temporal; also runs the off-centred CrankNicolson(0.9) and BDF2.
+# 1 + cos(πx)exp(λₕt) is purely temporal; also runs BDF2.
 
 nx = 20  # Mesh: 20 × 1 cells
 L = 1.0
@@ -15,7 +15,6 @@ mesh = generate!(MeshBuilder2D(points, edges, patches, blocks))
 mesh = XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64)
 
 backend = CPU(); workgroup = 1024
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 # Exact semi-discrete solution
 xc = [cell.centre[1] for cell ∈ mesh.cells]
@@ -27,14 +26,12 @@ T_exact = 1 .+ cos.(pi .* xc) .* exp(λh*tend)
 function run_case(timeScheme, dt)
     model = Physics(
         time = Transient(),
-        solid = Solid{Uniform}(k=1.0, rho=1.0, cp=1.0),
-        energy = Energy{Conduction}(),
+        material = ConductingSolid(kappa =1.0, rho=1.0, cp=1.0),
+        energy = Conduction(),
         domain = mesh
         )
 
-    BCs = assign(
-        region = mesh,
-        (
+    BCs = (
             T = [
                 Zerogradient(:left),
                 Zerogradient(:right),
@@ -42,36 +39,33 @@ function run_case(timeScheme, dt)
                 Zerogradient(:top)
             ],
         )
-    )
 
-    schemes = Schemes(time=timeScheme, laplacian=Linear)
+    schemes = (T = Schemes(laplacian=Corrected()),)
 
     # tight tolerances: the solver error must stay below the temporal error
-    solvers = SolverSetup(
+    solvers = (T = SolverSetup(
         solver = Cg(),
         preconditioner = Jacobi(),
         convergence = 1e-12,
         relax = 1.0,
         rtol = 1e-12,
         atol = 1e-15
-    )
+    ),)
 
-    runtime = Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt)
+    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt)
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (T = x -> 1 + cos(pi*x[1]),), time = timeScheme())
 
-    initialise!(model.energy.T, (x, y, z) -> 1 + cos(pi*x))
 
-    run!(model, config; progress=false)
+    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
-    return copy(model.energy.T.values)
+    return copy(sim[:T].values)
 end
 
 # Scheme comparison: max error at t = tend against the exact solution, observed order
 dts = [0.005, 0.0025, 0.00125, 0.000625]
-time_schemes = ["Euler" => Euler, "CrankNicolson(0.9)" => CrankNicolson(0.9),
-    "CrankNicolson" => CrankNicolson, "BDF2" => BDF2]
+time_schemes = ["Euler" => Euler, "CrankNicolson" => CrankNicolson, "BDF2" => BDF2]
 errors = Dict{String,Vector{Float64}}()
 orders = Dict{String,Vector{Float64}}()
 for (name, timeScheme) ∈ time_schemes

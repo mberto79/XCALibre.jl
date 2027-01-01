@@ -1,16 +1,15 @@
 # Distributed: partitioning and partition files on the CPU; on 2-rank MPI halo exchange, decompositions, migration,
-# refusals, one SIMPLE run (rank-invariant residuals, ghosts, halo/all-reduce rounds, allocations, inference), Float32
+# one SIMPLE run (rank-invariant residuals, ghosts, halo/all-reduce rounds, allocations, inference), Float32
 # and failures on some ranks erroring on all. Release-tier MPI files (GPU ranks, scaling, 3 ranks): test/distributed.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, update_time_step!
-import XCALibre.Solvers: correct_mass_flux!, VOFPISO, FilmPISO, Godunov
+import XCALibre.Solvers: correct_mass_flux!
 
 rank() = D.MPI.Comm_rank(TB.comm)
 nranks() = D.MPI.Comm_size(TB.comm)
 barrier() = D.MPI.Barrier(TB.comm)
-shared_dir() = D.MPI.bcast(rank() == 0 ? mktempdir() : "", TB.comm; root=0)
 fields_eq(a, b) = all(getfield(a, k) == getfield(b, k) for k ∈ fieldnames(typeof(a)))
 same_part(a, b) = fields_eq(getfield(a, :partition), getfield(b, :partition)) && a.orig_cells == b.orig_cells &&
     a.orig_faces == b.orig_faces && length(a.procs) == length(b.procs) && all(fields_eq.(a.procs, b.procs)) &&
@@ -22,6 +21,11 @@ const P3 = test_mesh_3d(6, 4, 4; jitter=0.1)
 
 # NEW SECTION: partitioning on the host
 if TB.name === :cpu
+    @testset "a mesh with fewer cells, or groups of joined cells, than parts stays whole" begin
+        mesh = test_mesh_2d(4, 1)
+        @test all(pairs -> partition_cells(mesh, 5 - length(pairs); cell_pairs=pairs) == ones(4), (Tuple{Int,Int}[], [(1, 4), (2, 3)]))
+    end
+
     @testset "partition_cells and extract_subdomain: $nparts parts" for nparts ∈ (1, 3)
         mesh = P3
         ncells, nb = length(mesh.cells), length(mesh.boundary_cellsID)
@@ -177,7 +181,7 @@ if TB.name === :mpi
     @testset "offline, reader and keyed decompositions equal online" begin
         comm, M, M2 = TB.comm, channel_mesh(), test_mesh_2d(8, 8)
         on = backend_mesh(TB, M)
-        dir, dir2, dir3 = shared_dir(), shared_dir(), shared_dir()
+        dir, dir2, dir3 = shared_dir(TB), shared_dir(TB), shared_dir(TB)
         rank() == 0 && (partition_mesh(M, nranks(); dir); partition_mesh(M, nranks() + 1; dir=dir2))
         barrier()
         off = distribute(dir; comm)
@@ -205,31 +209,6 @@ if TB.name === :mpi
         end
         barrier()
         @test occursin("different meshes", errmsg(() -> distribute(dir3; comm)))
-    end
-
-    # NEW SECTION: support checks
-    @testset "unsupported distributed combinations error; serial meshes are not refused" begin
-        M = channel_mesh()
-        dm = backend_mesh(TB, M)
-        phys(flow, material; domain=dm, time=Transient(), kw...) = declare(Physics(; time, flow, material, domain, kw...))
-        inc = phys(Incompressible(), Newtonian(nu=1e-3); time=Steady())
-        les = phys(Incompressible(), Newtonian(nu=1e-3); turbulence=Smagorinsky())
-        gas(nu) = IdealGas(nu=nu, cp=1005.0, gamma=1.4, kappa=PrandtlNumber(0.7))
-        wc = phys(WeaklyCompressible(), gas(1e-3); energy=SensibleEnthalpy(Tref=288.15), time=Steady())
-        gd(turbulence; domain=dm) = phys(Compressible(), gas(1e-5); turbulence, energy=TotalEnergy(), domain)
-        # the check of Simulation(region, algorithm), before setup
-        check(A, m) = XCALibre.Driver._check_support(A, XCALibre.Driver.Region(:main, m.domain, Clock(), (;), nothing, m), false)
-        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(CSIMPLE, wc), check(CPISO, wc),
-            check(Godunov, gd(nothing)), check(Godunov, gd(KOmegaSST()))))
-        @testset "$A refused" for (A, m) ∈ ((VOFPISO, inc), (FilmPISO, inc), (PISO, les), (Godunov, gd(Smagorinsky())),
-                (Godunov, gd(WALE())), (CSIMPLE, gd(nothing)))
-            @test_throws ArgumentError check(A, m)
-        end
-        # the message names what is missing
-        @test all(s -> occursin(s, errmsg(() -> check(VOFPISO, les))), ("VOFPISO", "Smagorinsky"))
-        @test occursin("TotalEnergy", errmsg(() -> check(CSIMPLE, gd(nothing))))
-        serial = phys(Incompressible(), Newtonian(nu=1e-3); domain=M, time=Steady())
-        @test check(CSIMPLE, serial) === nothing && check(Godunov, serial) === nothing
     end
 
     # NEW SECTION: SIMPLE on the ranks against the serial run
@@ -286,10 +265,8 @@ if TB.name === :mpi
         (; ∇p, U_eqn, p_eqn, mdotf) = sim.algorithm
         U, p = sim[:U], sim[:p]
         @test all(f -> check_ghosts(m, f) == 0, (U, p, ∇p.result))
-        # ∇U (one width-9 message), Ux and Uy after their solves (each final residual reads its ghosts), rD with Hv,
-        # ∇p of the Corrected() pass (the equation's own, the caller may not have primed it), p after its solve, p after
-        # relaxation, ∇p; all-reduces: U's residuals, p's and the driver's stop flags. A new round is a regression.
-        @test rounds == (8, 3)
+        # exchanges ∇U, U, rD with Hv, ∇p of the corrected pass, p, ∇p; all-reduces U's and p's residuals and the stop flags
+        @test rounds == (6, 3)
         # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, flux 1.6k, Courant 272 bytes);
         # halo and solve terms scale per neighbour
         np = max(1, length(m.procs))
@@ -332,14 +309,14 @@ if TB.name === :mpi
 
     @testset "a failure on some ranks errors on every rank" begin
         comm, last = TB.comm, nranks() - 1
-        dir = shared_dir()
+        dir = shared_dir(TB)
         @test fails_everywhere(() -> distribute(() -> error("reader failed"); comm))
         @test fails_everywhere(() -> distribute(() -> error("reader failed"); dir=joinpath(dir, "p"), comm))
         @test fails_everywhere(() -> distribute(rank() == 0 ? :not_a_mesh : nothing; comm))
         rank() == 0 && (partition_mesh(channel_mesh(), nranks(); dir); rm(joinpath(dir, "rank_$last.xdm")))
         barrier()
         @test fails_everywhere(() -> distribute(dir; comm))
-        cd(shared_dir()) do
+        cd(shared_dir(TB)) do
             case = channel_3d(TB; iterations=2)
             run!(bound(case; output=Output(format=OpenFOAM(), every=Iterations(2))))
             barrier()

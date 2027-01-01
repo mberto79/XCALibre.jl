@@ -1,6 +1,6 @@
 using XCALibre
 
-# Transient conduction (laplace!): decay of T = 1 + cos(πx) on a 1-D strip with zero-gradient ends.
+# Transient conduction: decay of T = 1 + cos(πx) on a 1-D strip with zero-gradient ends.
 # cos(πxᵢ) is an eigenvector of the discrete Laplacian (eigenvalue λₕ), so the error against
 # 1 + cos(πx)exp(λₕt) is purely temporal; also runs BDF2.
 

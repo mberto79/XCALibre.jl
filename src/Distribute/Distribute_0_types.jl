@@ -59,14 +59,20 @@ const _DM_FIELDS = (:mesh, :partition, :procs, :orig_cells, :orig_faces, :halos,
 _with_comm(dm::DistributedMesh, comm) = DistributedMesh(getfield(dm, :mesh), getfield(dm, :partition),
     getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), comm)
 
+# each rank matches the pairs it holds: the partition keeps both cells of a pair on one rank
+Mesh.connect(dm::DistributedMesh, pairs; kw...) = DistributedMesh(Mesh.connect(getfield(dm, :mesh), pairs; kw...),
+    getfield(dm, :partition), getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), getfield(dm, :comm))
+
+Mesh._with_values(dm::DistributedMesh, ::Type{T}) where T = DistributedMesh(with_value_type(getfield(dm, :mesh), T),
+    getfield(dm, :partition), getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), getfield(dm, :comm))
+
 Base.getproperty(dm::DistributedMesh, s::Symbol) =
     s in _DM_FIELDS ? getfield(dm, s) : getproperty(getfield(dm, :mesh), s)
 Base.propertynames(dm::DistributedMesh) =
     (_DM_FIELDS..., propertynames(getfield(dm, :mesh))...)
 
-# cell groups are named on the serial mesh, which the partitioner carries to ghost cells
-Mesh._add_group!(::DistributedMesh, name, members) = throw(ArgumentError("add cell group :$name to the serial " *
-    "mesh before distributing it: the partitioner gives ghost cells their group"))
+Mesh._on_serial_mesh(::DistributedMesh, what) = throw(ArgumentError("add $what to the serial mesh before distributing it: " *
+    "the partitioner gives every rank its part"))
 
 # NEW SECTION: GPU adaptation
 

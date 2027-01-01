@@ -5,12 +5,13 @@
 using Serialization, Printf
 import XCALibre.Distribute as D
 
+include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 
 _host(v::AbstractArray) = Array(v)
 _host(v) = v # a constant
-_arrays(f::AbstractScalarField) = (_host(f.values),)
-_arrays(f::AbstractVectorField) = (_host(f.x.values), _host(f.y.values), _host(f.z.values))
+_arrays(f::Union{AbstractScalarField,AbstractVectorField}) = map(_host, XCALibre.Fields.arrays(f))
+_arrays(f::ConstantScalar) = (f.values,)
 _arrays(f) = ()
 
 function fingerprint(sim)
@@ -20,6 +21,18 @@ function fingerprint(sim)
     solves = Dict{String,Any}(string(k) => s.iterations for (k, s) ∈ sim.log.series)
     Dict{String,Any}("fields" => fields, "residuals" => residuals, "solves" => solves,
         "clock" => (sim.clock.step, sim.clock.time))
+end
+
+# cell fields in the serial cell order; off the CPU each equals the cpu run's within rtol of its size (2 ranks: 5e-9 at most,
+# the compressible cells at the linear-solver tolerance)
+cell_fields(sim) = Dict(string(k) => host_cells(TB, sim.region.domain, f) for (k, f) ∈ pairs(sim.region.fields)
+    if f isa Union{ScalarField,VectorField})
+function matches_serial(sim; rtol)
+    r, path = cell_fields(sim), serial_path()
+    TB.name === :cpu && (isempty(path) || serialize(path, r); return String[])
+    isfile(path) || return String[] # no cpu run in this gate: the fingerprint references still apply
+    s = deserialize(path)
+    [@sprintf("%s %.1e", k, maxdiff(r[k], v)/scale(v)) for (k, v) ∈ s if maxdiff(r[k], v) > rtol*scale(v)]
 end
 
 devsync() = (KernelAbstractions.synchronize(TB.backend); is_distributed(TB) && D.MPI.Barrier(TB.comm))
@@ -75,10 +88,11 @@ const REF_DIR = get(ENV, "XCAL_FINGERPRINTS", "")
 const MAKE = get(ENV, "XCAL_FINGERPRINT_MAKE", "0") == "1"
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # cell names, for a partial run
 const REPORT = Dict{Symbol,Any}[]
+const SERIAL_RTOL = 1e-7
 # off the CPU one cell per kernel family (algorithm, model, energy form, mesh kind): the device and halo paths
 const DEVICE_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_lke_variant",
     "simple_periodic", "simple_hex", "piso_komega", "piso_cn", "les_smagorinsky_nc0", "les_wale", "les_kequation_variant",
-    "csimple_he_variant", "csimple_internal_nc0_pref", "cpiso_he", "mrf", "godunov_sst", "film", "vof", "mixture")
+    "csimple_he_variant", "csimple_internal_nc0_pref", "cpiso_he", "mrf", "godunov_sst", "film", "vof", "mixture", "vof_melting")
 
 # NEW SECTION: written files
 # XCAL_FILES=<dir>: each cell reruns writing every WRITE_EVERY steps in each format of this backend; every file but
@@ -89,17 +103,16 @@ const WRITE_EVERY = 3
 const CL = Base.CoreLogging
 
 # PP_CELLS run in the file check only
-const PP_CELLS = ["pp_piso" => (cell(incompressible, 6, (transient=true,); distributed=false), pp_2d),
+const PP_CELLS = ["pp_piso" => (cell(incompressible, 6, (transient=true,)), pp_2d),
     "pp_simple_hex" => (cell(channel_3d, 6), pp_3d)]
 
 _is3d(m) = m isa Mesh3 || (m isa D.DistributedMesh && m.mesh isa Mesh3)
 # VTK has no decomposed writer; OpenFOAM on the 3D cells (2D files: io_postprocess)
 file_formats(model) = ((is_distributed(TB) ? () : (VTK(),))..., (_is3d(model.domain) ? (OpenFOAM(),) : ())...)
-shared_dir() = is_distributed(TB) ? D.MPI.bcast(_rank() == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
 
 function written_files(case, n, kw, format, pp)
     model, config, simkw = case(TB; iterations=n, kw...)
-    dir = shared_dir()
+    dir = shared_dir(TB)
     CL.with_logger(CL.NullLogger()) do
         cd(() -> run!(Simulation(model, config; simkw..., output=Output(; format, every=Iterations(WRITE_EVERY)),
             monitors=something(pp, ()))), dir)
@@ -112,9 +125,8 @@ end
 listed(f) = f ∉ ("log.txt", "case.json") && !startswith(f, "results.")
 files_in(dir) = Dict(relpath(joinpath(r, f), dir) => read(joinpath(r, f)) for (r, _, fs) ∈ walkdir(dir) for f ∈ fs if listed(f))
 
-function check_files(name, (; case, n, kw, distributed); pp=nothing)
+function check_files(name, (; case, n, kw); pp=nothing)
     isempty(FILES_DIR) && return
-    is_distributed(TB) && !distributed && return
     for format ∈ file_formats(case(TB; iterations=n, kw...)[1])
         dir = written_files(case, n, kw, format, pp)
         _rank() == 0 || continue
@@ -137,14 +149,10 @@ function check_files(name, (; case, n, kw, distributed); pp=nothing)
 end
 
 @testset "fingerprints" begin
-    for (name, (; case, n, kw, distributed)) ∈ CELLS
+    for (name, (; case, n, kw)) ∈ CELLS
         isempty(ONLY) || String(name) ∈ ONLY || continue
         TB.name === :cpu || name ∈ DEVICE_CELLS || continue
         @testset "$name" begin
-            if is_distributed(TB) && !distributed
-                @test_throws "Not supported on a distributed mesh" cd(() -> run_cell(case, n, kw), mktempdir())
-                continue
-            end
             t0 = time()
             dir = mktempdir()
             sim, counts, _ = cd(() -> run_cell(case, n, kw), dir) # compiles
@@ -162,10 +170,13 @@ end
             @test continued
             @test ran
             @test finite
+            off = matches_serial(sim; rtol=SERIAL_RTOL)
+            _rank() == 0 && foreach(x -> println("SERIAL $name $x"), off)
+            @test isempty(off)
             kernels = count_kernels(() -> cd(() -> run_cell(case, n, kw), mktempdir()))
             c = Dict{String,Any}("halo" => counts2.halo, "allreduce" => counts2.allreduce, "kernels" => kernels)
             push!(REPORT, Dict(:name => name, :first => t_first, :s => st.time/n, :bytes => st.bytes/n, :ref_s => NaN, :c => c))
-            check_files(name, (; case, n, kw, distributed))
+            check_files(name, (; case, n, kw))
             isempty(REF_DIR) && continue
             path = _ref_path(name)
             if MAKE

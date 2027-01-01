@@ -8,10 +8,10 @@ export grad!, source!
 The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
 computes and limits it. A raw gradient has `limiter=NoLimiter()`; a limited gradient bound over the
 raw gradient `raw` of the same field limits a copy of it, so the field's gradient is computed once. `buffer` is the
-face field the boundary values are written to (a new one if not given); with `bcs=Prefilled()` the
-caller fills it and `grad!` uses it as it is. With `region=` (inside a simulation) the gradient takes
-the region's mesh and clock, whose time the time-dependent boundary values read, and its mesh-derived
-data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
+face field the boundary values are written to (if not given, the region's face work array, whose values
+last only until `grad!` returns); with `bcs=Prefilled()` the caller fills it and `grad!` uses it as it is.
+With `region=` (inside a simulation) the gradient takes the region's mesh and clock, whose time the
+time-dependent boundary values read, and its mesh-derived data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
 gradient.
 """
 struct Grad{S<:AbstractScheme,F,R,I,M,L,FB,W,C,G} <: AbstractField
@@ -46,28 +46,26 @@ struct Prefilled end
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
 _grad_correctors(::Type{S}, mesh, region) where S = one(_get_int(mesh))
-function _grad_correctors(::Type{LeastSquares}, mesh, region)
-    g = _lsq_geometry(mesh)
-    on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh))
-    g
-end
+# G⁻¹ is of the mesh only: one per region, refreshed with its geometry
+_grad_correctors(::Type{LeastSquares}, mesh, region::Region) =
+    LSQGeometry(get!(() -> _lsq_geometry(mesh, region).Ginv, region.bound, (LSQGeometry,)))
+_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing) = _lsq_geometry(mesh, nothing)
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)
-_grad_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
-_grad_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 
 function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientScheme=Gauss(),
-        limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, mesh),
+        limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, region, mesh),
         clock=region_clock(region, mesh))
     S = typeof(scheme)
     correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
-    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer, limiter_work(limiter, mesh), clock, raw)
+    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer,
+        pooled(() -> limiter_work(limiter, mesh), region, (limiter_work, typeof(limiter))), clock, raw)
 end
 Grad{S}(args...) where S = Grad{S,map(typeof, args[[1:5; 7:10]])...}(args...)
 
-_raw_buffer(::Nothing, φ, mesh) = _grad_buffer(φ, mesh)
-_raw_buffer(raw, φ, mesh) = raw.buffer
+_raw_buffer(::Nothing, φ, region, mesh) = face_work(region, φ, mesh)
+_raw_buffer(raw, φ, region, mesh) = raw.buffer
 
 # the gradient scheme and limiter of a field's `Schemes`, until gradients bind by field name
 Grad(φ, schemes::Schemes; bcs, kw...) =
@@ -80,8 +78,9 @@ Computes the bound gradient `∇φ` from its field, boundary conditions and cloc
 limited gradient bound over a raw one copies the raw one and limits the copy, without computing the
 raw one: the caller refreshes the raw gradient first. The gradient is exchanged in parallel runs.
 """
-function grad!(∇φ::Grad)
-    _compute!(∇φ, ∇φ.raw, ∇φ.bcs)
+grad!(∇φ::Grad) = grad!(∇φ, ∇φ.bcs)
+function grad!(∇φ::Grad, bcs)
+    _compute!(∇φ, ∇φ.raw, bcs)
     limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
     nothing
 end
@@ -156,133 +155,22 @@ end
 
 ## Mid-point gradient calculation
 
-# Scalar field calculation definition
-
-function interpolate_midpoint!(mesh, phif::FaceScalarField, phi::ScalarField)
-    (; faces) = mesh
-    launch!(interpolate_midpoint_scalar!, length(faces), faces, phif, phi)
-end
-
-# Interpolate kernel for scalar field definition
-
-@kernel function interpolate_midpoint_scalar!(
-    faces, phif::FaceScalarField, phi::ScalarField)
-    i = @index(Global)
-
-    @inbounds begin
-        # Extract required fields from work item face and define ownerCell variables
-        ownerCells = faces.ownerCells[i]
-        c1 = ownerCells[1]
-        c2 = ownerCells[2]
-
-        # Interpolate calculation
-        phi1 = phi[c1]
-        half = typeof(phi1)(0.5)
-        phif[i] = half*(phi1 + phi[c2])
-    end
-end
-
-# Scalar field calculation definition
-
-function interpolate_midpoint!(mesh, phif::FaceVectorField, phi::VectorField)
-    (; faces) = mesh
-    launch!(interpolate_midpoint_vector!, length(faces), faces, phif, phi)
-end
-
-@kernel function interpolate_midpoint_vector!(
-    faces, psif::FaceVectorField, psi::VectorField)
-    fID = @index(Global)
-
-    @uniform begin
-        # Extract individual value vectors from vector field
-        (; x, y, z) = psif
-    end
-
-    @inbounds begin
-        # Retrieve face, weight and ownerCells for loop iteration
-        ownerCells = faces.ownerCells[fID]
-        c1 = ownerCells[1]; c2 = ownerCells[2]
-        
-        # Set values to interpolate between
-        psi1 = psi[c1]
-        psi2 = psi[c2]
-        weight = typeof(psi1[1])(0.5)
-        midpoint = weight*(psi1 + psi2)
-
-        # Interpolate calculation
-        x[fID] = midpoint[1]
-        y[fID] = midpoint[2]
-        z[fID] = midpoint[3]
-    end
-end
-
-# Correct interpolation function definition
-
-function correct_interpolation!(grad, phif, phi)
-    (; mesh) = grad
-    (; faces, cells) = mesh
-    nbfaces = length(mesh.boundary_cellsID)
-
-    # Set initial weight using the field storage type.
-    weight = value_type(phif)(0.5)
-
-    launch!(_corrected_face_values!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
-end
-
-# Correct interpolation kernel definition
-
-@kernel inbounds=true function _corrected_face_values!(faces, cells, nbfaces, phi, weight, grad, phif::Field) where {Field}
-    i = @index(Global)
-    i += nbfaces # Set i such that it does not index boundary faces
-
-    # Retrieve fields from work item face
-    ownerCells, centre = faces.ownerCells[i], faces.centre[i]
-    centre_face = centre
-    owner1 = ownerCells[1]
-    owner2 = ownerCells[2]
-
-    # Retrieve centre from work item cells and redefine variable name 
-    centre = cells.centre[owner1]
-    centre_cell1 = centre
-    centre = cells.centre[owner2]
-    centre_cell2 = centre
-
-    # Retrieve values between which to correct interpolation
-    phi1 = phi[owner1]
-    phi2 = phi[owner2]
-
-    ∇phi1 = grad[owner1]
-    ∇phi2 = grad[owner2]
-
-    # Define variables as per interpolation mathematics convention
-    rf = centre_face
-    rP = centre_cell1 
-    rN = centre_cell2
-
-    # Interpolate calculation
-    phifᵖ = weight*(phi1 + phi2)
-    ∇phi = weight*(∇phi1 + ∇phi2)
-    Ri = rf - weight*(rP + rN)
-
-    if Field <: AbstractScalarField
-        phif[i] = phifᵖ + ∇phi⋅Ri   # vector/vector => returns scalar
-    else
-        phif[i] = phifᵖ + ∇phi*Ri  # tensor/vector => returns vector
-    end
-      
-end
-
-function _grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time) where {F,R,I,M}
-    interpolate_midpoint!(grad.mesh, phif, phi)
-    correct_boundaries!(grad.mesh, phif, phi, BCs, time)
+# ½(φ_P + φ_N), then twice corrected to the face centre with the mean of the two cell gradients
+function _grad!(grad::Grad{Midpoint}, phif, phi, BCs, time)
+    (; mesh, result) = grad
+    half = value_type(phif)(0.5)
+    interpolate!(mesh, phif, phi)
+    correct_boundaries!(mesh, phif, phi, BCs, time)
+    interior_face_values!((face, f, P, N) -> half*(phi[P] + phi[N]), mesh, phif)
     green_gauss!(grad, phif)
-
-    # Loop to run correction and green-gauss required number of times over all dimensions
-    for i ∈ 1:2
-        correct_interpolation!(grad, phif, phi)
+    for _ ∈ 1:2
+        exchange!(mesh, result)
+        interior_face_values!(mesh, phif) do face, f, P, N
+            half*(phi[P] + phi[N]) + reconstruct(half*(result[P] + result[N]), half*(face.dP + face.dN))
+        end
         green_gauss!(grad, phif)
     end
-    exchange!(grad.mesh, grad.result)
+    exchange!(mesh, result)
 end
 
 # This is a gradient method that does not take BCs as arguments (implicitly assuming the the gradient at boundaries is 0)

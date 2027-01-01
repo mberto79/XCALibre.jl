@@ -26,13 +26,16 @@ const DistributedField = Union{DistributedScalarField,DistributedVectorField}
 exchange!(df::DistributedField) = (halo_exchange!(df.field, df.halo); nothing)
 
 # one halo schedule per mesh and message width, built at its first exchange and shared by every field
-_width(::AbstractScalarField) = 1
-_width(::AbstractVectorField) = 3
-_width(::Tuple{AbstractScalarField,AbstractVectorField}) = 4
-_width(::TensorField) = 9
+_width(x) = length(arrays(x))
 _halo(dm::DistributedMesh, width) = get!(() -> HaloExchange(dm, width), getfield(dm, :halos), width)
 
-exchange!(dm::DistributedMesh, x) = (halo_exchange!(x, _halo(dm, _width(x))); nothing)
+exchange!(dm::DistributedMesh, x) = (_width(x) == 0 || halo_exchange!(x, _halo(dm, _width(x))); nothing)
+# at most 16 arrays a message: a longer tuple loses its element types in the pack kernels
+exchange!(dm::DistributedMesh, t::Tuple) = _width(t) <= 16 || length(t) == 1 ?
+    (_width(t) == 0 || halo_exchange!(t, _halo(dm, _width(t))); nothing) :
+    (exchange!(dm, t[1:end÷2]); exchange!(dm, t[end÷2+1:end]))
+
+exchange!(dm::DistributedMesh, W::StateField) = exchange!(dm, values(W.fields))
 
 # ghost centres are verbatim copies, so delegation alone leaves ghosts consistent
 initialise!(df::DistributedField, value) = initialise!(df.field, value)
@@ -85,13 +88,51 @@ end
 
 # NEW SECTION: nodes several ranks hold
 
-# every node a rank shares lies on one of its processor faces; ranks match nodes by their coordinates, copied
-# unchanged from the undecomposed mesh
+# what each rank gives, on every rank
+_allgather(x, comm) = MPI.bcast(MPI.gather(x, comm; root=0), comm; root=0)
+
+# every node a rank shares lies on one of its processor faces, or on a connection whose far side another rank may
+# hold; ranks match nodes by their coordinates, copied unchanged from the undecomposed mesh
 function Calculate.shared_nodes(dm::DistributedMesh)
     ranges, face_nodes, coords = Array(dm.face_nodes_range), Array(dm.face_nodes), Array(dm.node_coords)
-    ids = sort!(unique(n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]))
+    pairs = connected_nodes(dm)
+    ids = sort!(unique!(append!(Int[n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]], Iterators.flatten(pairs))))
     comm = getfield(dm, :comm)
-    list = sort!(unique(reduce(vcat, MPI.bcast(MPI.gather(coords[ids], comm; root=0), comm; root=0))))
-    slot = Dict(k => i for (i, k) ∈ enumerate(list))
-    (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=[slot[coords[i]] for i ∈ ids], n=length(list))
+    everywhere(x) = reduce(vcat, _allgather(x, comm))
+    # ranks hold the same node where they hold the same face at it: coordinates alone would join the sides of a baffle
+    owners, gid = Array(dm.face_ownerCells), Array(dm.partition.local_to_global)
+    Key = Tuple{GlobalInt,GlobalInt,eltype(coords)}
+    keys_of = Dict(n => Key[] for n ∈ ids)
+    for p ∈ dm.procs, f ∈ p.faces, n ∈ face_nodes[ranges[f]]
+        push!(keys_of[n], (minmax(gid[owners[f]]...)..., coords[n]))
+    end
+    foreach(((n, ks),) -> isempty(ks) && push!(ks, (-1 - MPI.Comm_rank(comm), n, coords[n])), keys_of)
+    links = Tuple{Key,Key}[(first(keys_of[n]), k) for n ∈ ids for k ∈ Iterators.drop(keys_of[n], 1)]
+    append!(links, ((first(keys_of[a]), first(keys_of[b])) for (a, b) ∈ pairs))
+    list = sort!(unique(everywhere(reduce(vcat, (keys_of[n] for n ∈ ids); init=Key[]))))
+    place = Dict(k => i for (i, k) ∈ enumerate(list))
+    slot = joined(length(list), [(place[a], place[b]) for (a, b) ∈ everywhere(links)])
+    nodes = Dict(r => i for (i, r) ∈ enumerate(sort!(unique(slot))))
+    (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=Int[nodes[slot[place[first(keys_of[i])]]] for i ∈ ids], n=length(nodes))
+end
+
+# NEW SECTION: lists of every rank
+
+# the facets of all ranks in rank order, the cells of the others 0
+function Calculate.gather!(dm::DistributedMesh, facets::InterfaceFacets)
+    comm = getfield(dm, :comm)
+    (; centre, normal, area, cell) = facets
+    counts = MPI.Allgather(length(cell), comm)
+    mine = Array(cell)
+    foreach(list -> _gather_list!(list, counts, comm), (centre, normal, area))
+    all = zeros(eltype(mine), sum(counts))
+    first = sum(view(counts, 1:MPI.Comm_rank(comm)); init=0)
+    copyto!(all, first + 1, mine, 1, length(mine))
+    copyto!(resize!(cell, length(all)), all)
+    facets
+end
+function _gather_list!(list, counts, comm)
+    all = Vector{eltype(list)}(undef, sum(counts))
+    MPI.Allgatherv!(Array(list), MPI.VBuffer(all, counts), comm)
+    copyto!(resize!(list, length(all)), all)
 end

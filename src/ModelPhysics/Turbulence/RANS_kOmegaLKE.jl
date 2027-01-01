@@ -76,9 +76,10 @@ function setup(model::KOmegaLKE, state)
     νω_f = (ν, g, k, ω) -> ν + sigma_omega*g*max(k, 0)/max(ω, ϵ)
     νk_f = (ν, g, k, ω) -> ν + sigma_k*g*max(k, 0)/max(ω, ϵ)
     γb = BoundaryCell(γ, m)
-    νkL = bind!(region, face(Pointwise(νkL_f, nu, kl, y); bcs=Pointwise(νkL_f, nuf, klf, BoundaryCell(y, m))))
-    νω = bind!(region, face(Pointwise(νω_f, nu, γ, k, omega); bcs=Pointwise(νω_f, nuf, γb, kf, omegaf)))
-    νk = bind!(region, face(Pointwise(νk_f, nu, γ, k, omega); bcs=Pointwise(νk_f, nuf, γb, kf, omegaf)))
+    νf = FaceScalarField(m) # each diffusivity is interpolated just before its equation is solved
+    νkL = bind!(region, face(Pointwise(νkL_f, nu, kl, y); bcs=Pointwise(νkL_f, nuf, klf, BoundaryCell(y, m)), buffer=νf))
+    νω = bind!(region, face(Pointwise(νω_f, nu, γ, k, omega); bcs=Pointwise(νω_f, nuf, γb, kf, omegaf), buffer=νf))
+    νk = bind!(region, face(Pointwise(νk_f, nu, γ, k, omega); bcs=Pointwise(νk_f, nuf, γb, kf, omegaf), buffer=νf))
     kl_eqn = Equation(Time(kl) + Divergence(mdotf, kl) - Laplacian(νkL.result, kl) + Si(DkL, kl) == Source(PkL);
         region, relaxation=Implicit())
     k_eqn = Equation(Time(k) + Divergence(mdotf, k) - Laplacian(νk.result, k) + Si(Dk, k) == Production(Pk);

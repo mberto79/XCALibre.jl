@@ -3,11 +3,11 @@ export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, Gradi
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export patch_index, patch_faces
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD
+export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
-export SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2
+export SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, MultistageScheme, TRBDF2, ESDIRK3, ESDIRK4
 export Gauss, Midpoint, LeastSquares
 
 # SUPPORTED DISCRETISATION SCHEMES 
@@ -106,8 +106,7 @@ struct LinearUpwind <: ConvectionScheme end
 @doc raw"""
     FluxLimiter
 
-A limiter function ``\psi(r)`` of the ratio ``r`` of consecutive differences, used by `TVD` and
-`MUSCL`. A limiter is a singleton `struct MyLimiter <: FluxLimiter end` with
+A limiter function ``\psi(r)`` of the ratio ``r`` of consecutive differences, used by `TVD`. A limiter is a singleton `struct MyLimiter <: FluxLimiter end` with
 `limiter_value(::MyLimiter, r)`; it is TVD when ``0 \le \psi(r) \le \min(2r, 2)``.
 """
 abstract type FluxLimiter end
@@ -130,11 +129,14 @@ cells ``U`` and ``D`` and ``\Delta = \phi_D - \phi_U``, the face value is
 ``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta - 1``, the ratio of `Limited`.
 It lies between ``\phi_U`` and ``\phi_D`` and is second order on smooth fields away from extrema.
 The matrix holds the upwind coefficients and the limited part is added explicitly, so the cell
-gradient is required.
+gradient is required. `MUSCL(limiter)` is the same scheme, the usual name where it gives the states either side of a
+face to a Riemann solver (`Godunov(reconstruction=MUSCL(VanLeer()))`).
 """
 struct TVD{L<:FluxLimiter} <: ConvectionScheme
     limiter::L
 end
+TVD{L}() where L = TVD(L())
+const MUSCL = TVD
 
 @doc raw"""
     Limited(scheme::ConvectionScheme)
@@ -232,7 +234,7 @@ Crank-Nicolson time scheme in midpoint form, second order and undamped: every un
 solved at tⁿ⁺¹ᐟ² (boundary values and sources too), and the step ends by advancing each field to
 xⁿ⁺¹ = 2xⁿ⁺¹ᐟ² - xⁿ. For a linear problem this is the trapezoidal rule. It is `GeneralizedAlpha(1)` without the
 rate; the first time step of a run is a backward-Euler step. `GeneralizedAlpha(ρ∞ < 1)` and `BDF2()` damp the
-stiff modes it leaves undamped.
+stiff modes it leaves undamped. With `PISO` keep the Courant number below 2 or take 3 outer passes.
 """
 struct CrankNicolson <: TimeScheme end
 
@@ -260,6 +262,39 @@ two old levels and no rate; the first time step of a run is a backward-Euler ste
 """
 struct BDF2 <: TimeScheme end
 
+"""
+    MultistageScheme
+
+A time scheme of several implicit stages per step (ESDIRK): the driver repeats the outer passes at the time of each
+stage, so every equation, condition and model takes its stage values, and the last stage is the solution at tⁿ⁺¹.
+`TRBDF2()`, `ESDIRK3()`, `ESDIRK4()`; one of your own is a subtype with `tableau(scheme)`, `starting_tableau(scheme)`
+and `stage_diagonal(scheme)`.
+"""
+abstract type MultistageScheme <: TimeScheme end
+
+"""
+    TRBDF2()
+
+The trapezoidal rule to tⁿ + (2 - √2)Δt, then BDF2 to tⁿ⁺¹ (Bank et al.; Hosea and Shampine): two implicit stages with
+one diagonal, second order, L-stable. Its third-order companion estimates the error of the step, which
+`Adaptive(tolerance=...)` keeps within a tolerance.
+"""
+struct TRBDF2 <: MultistageScheme end
+
+"""
+    ESDIRK3()
+    ESDIRK4()
+
+The implicit schemes ARK3(2)4L[2]SA and ARK4(3)6L[2]SA of Kennedy and Carpenter: three and five implicit stages with one
+diagonal, third and fourth order, L-stable, each with an estimate of the error of the step (`Adaptive(tolerance=...)`).
+Coefficients an equation lags converge by one order per outer pass: `Runtime(outer_loops=2)` for third order in a
+nonlinear flow, 3 for fourth. The pressure of an incompressible flow falls to second order where a boundary velocity varies
+in time.
+"""
+struct ESDIRK3 <: MultistageScheme end
+@doc (@doc ESDIRK3)
+struct ESDIRK4 <: MultistageScheme end
+
 # a₀ρ(φ - φ⁰)/Δt about a level φ⁰ of the step: the implicit part of a quantity linearised in φ
 struct Increment{S<:TimeScheme} <: TimeScheme
     scheme::S
@@ -272,7 +307,9 @@ struct LinearExtrapolation end
 
 # what the driver keeps for a time scheme: the predictor of explicitly read fields and the number of old levels
 predictor(scheme) = nothing
-predictor(::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = LinearExtrapolation()
+# the schemes above first order: the explicitly read fields are predicted
+const PredictedScheme = Union{CrankNicolson,GeneralizedAlpha,BDF2,MultistageScheme}
+predictor(::PredictedScheme) = LinearExtrapolation()
 previous_levels(scheme) = 1
 previous_levels(::SteadyState) = 0
 previous_levels(::BDF2) = 2
@@ -309,13 +346,11 @@ patch_index(bc::AbstractBoundary) = _bound(bc, bc.patch).index
 patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
 # the conditions of several fields on one patch
 patch_faces(c::NamedTuple) = patch_faces(first(c))
+patch_index(c::NamedTuple) = patch_index(first(c))
 # the data the law and hooks of a bound BC read; `nothing` for a BC without dependencies or storage
 patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
 @doc (@doc patch_index) patch_faces
 
-# a connection pairs the faces of two patches (periodic.jl); stage 12 moves the pairs to the mesh
-connection(bc) = nothing # (faces, partner faces, transform) on the patch that owns the pairs
-is_connection(bc) = false # true on both patches of a pair
 
 y_plus_laminar(E, kappa) = begin
     yL = 11.0; for i ∈ 1:10; yL = log(max(yL*E, 1.0))/kappa; end

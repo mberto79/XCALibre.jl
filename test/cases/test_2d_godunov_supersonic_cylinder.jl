@@ -106,12 +106,12 @@ end
         ("Rusanov+Upwind",          Rusanov(), Upwind(),          FEuler(), 1e-7,    Gauss()),
         ("HLLC+Upwind",             HLLC(),    Upwind(),          FEuler(), 1e-7,    Gauss()),
         ("HLLC+default recon",      HLLC(),    nothing,           FEuler(), 1e-7,    Gauss()),
-        ("HLLC+MUSCL{VanLeer}",     HLLC(),    MUSCL{VanLeer}(),  FEuler(), 1e-7,    Gauss()),
-        ("HLLC+MUSCL{MinMod}",      HLLC(),    MUSCL{MinMod}(),   FEuler(), 1e-7,    Gauss()),
-        ("HLLC+MUSCL{Superbee}",    HLLC(),    MUSCL{Superbee}(), FEuler(), 1e-7,    Gauss()),
-        ("HLLC+MUSCL+LeastSquares", HLLC(),    MUSCL{VanLeer}(),  FEuler(), 1e-7,    LeastSquares()),
-        ("HLLC+MUSCL+RK2",          HLLC(),    MUSCL{VanLeer}(),  RK2(),    1e-7,    Gauss()),
-        ("HLLC+MUSCL+adaptive",     HLLC(),    MUSCL{VanLeer}(),  FEuler(), Adaptive(initial=1e-7, max_courant=0.3), Gauss()),
+        ("HLLC+MUSCL{VanLeer}",     HLLC(),    MUSCL(VanLeer()),  FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL{MinMod}",      HLLC(),    MUSCL(MinMod()),   FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL{Superbee}",    HLLC(),    MUSCL(Superbee()), FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL+LeastSquares", HLLC(),    MUSCL(VanLeer()),  FEuler(), 1e-7,    LeastSquares()),
+        ("HLLC+MUSCL+RK2",          HLLC(),    MUSCL(VanLeer()),  RK2(),    1e-7,    Gauss()),
+        ("HLLC+MUSCL+adaptive",     HLLC(),    MUSCL(VanLeer()),  FEuler(), Adaptive(initial=1e-7, max_courant=0.3), Gauss()),
     ]
     for (label, flux, recon, ts, time_step, gradient) in cases
         @testset "$label" begin
@@ -127,14 +127,14 @@ end
         @testset "LTS + $label" begin
             run_godunov_test(
                 HLLC(), Upwind(), ts,
-                LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=20)
+                LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=20)
             )
         end
     end
 
     @testset "turbulence_dt option" begin
         for rule in (:min, :mean, :max)
-            lts = LocalTimeStepping(maxCo=0.5, turbulence_dt=rule)
+            lts = LocalTimeStepping(max_courant=0.5, turbulence_dt=rule)
             @test isbitstype(typeof(lts))   # needed to pass it to GPU kernels
             run_godunov_test(HLLC(), Upwind(), FEuler(), lts)
         end
@@ -144,7 +144,7 @@ end
     @testset "residuals and force history" begin
         config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=RK3()), solvers,
             schemes=fields_schemes(Gauss()), boundaries=make_bcs(mesh_dev), initial)
-        sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=40, dt=LocalTimeStepping(maxCo=0.5)),
+        sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=40, dt=LocalTimeStepping(max_courant=0.5)),
             output = nothing, workgroup = workgroup, overwrite = true, progress = false,
             monitors = (Forces(:cylinder; every=Iterations(10)),)))
         for k in (:rho, :rhoU, :rhoE)
@@ -155,19 +155,6 @@ end
         F = series("forces_cylinder")
         @test length(F) == 4 && all(f -> all(isfinite, (f.Fpx, f.Fpy, f.Fpz)), F)
     end
-end
-
-# ── Robin BCs are rejected ──────────────────────────────────────────────────
-@testset "Robin BC unsupported" begin
-    BCs = (
-            U = [Dirichlet(:inlet, velocity), Zerogradient(:outlet), Dirichlet(:cylinder, noflow), Slip(:top), Slip(:bottom)],
-            p = [Dirichlet(:inlet, p_inf), Robin(:outlet, a=0.0, b=1.0), Zerogradient(:cylinder), Zerogradient(:top), Zerogradient(:bottom)],
-            T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Zerogradient(:cylinder), Zerogradient(:top), Zerogradient(:bottom)],
-            nut = [Extrapolated(:inlet), Extrapolated(:outlet), Zerogradient(:cylinder), Symmetry(:top), Symmetry(:bottom)]
-        )
-    config = Configuration(; algorithm=Godunov(), solvers, schemes=fields_schemes(Gauss()), boundaries=BCs, initial)
-    @test_throws "Robin boundary conditions on `p`" run!(Simulation(make_model(mesh_dev), config;
-        runtime = Runtime(iterations=1, dt=1e-7), output = nothing, workgroup = workgroup, overwrite = true))
 end
 
 # ── Characteristic far field (U, p, T all Dirichlet), subsonic free stream ──
@@ -184,7 +171,7 @@ end
                Extrapolated(:top), Extrapolated(:bottom)])
     config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=RK2()), solvers,
         schemes=fields_schemes(Gauss()), boundaries=BCs, initial=(U = vel, p = p_inf, T = T_inf))
-    runtime = Runtime(iterations=150, dt=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=50))
+    runtime = Runtime(iterations=150, dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=50))
     sim = run!(Simulation(make_model(mesh_dev), config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
     @test all(isfinite, sim.log.rho.initial_residual)
     @test sim.log.rho.initial_residual[end] < sim.log.rho.initial_residual[1]

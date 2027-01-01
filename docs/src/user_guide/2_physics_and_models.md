@@ -69,7 +69,8 @@ Flows:
 
 Materials:
 
-- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity.
+- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity. As a phase of a two-phase flow with an
+  energy equation it also takes `cp`, `kappa` and `melting` ([Heat, melting and evaporation in two-phase flows](@ref)).
 - `IdealGas(; cp, gamma or R, nu or mu, kappa=PrandtlNumber(Pr))`: `nu` or `mu` a number or a law of `T`
   (`Sutherland(; mu_ref, T_ref, S)`, `Polynomial`, ...). A law of `cp` makes a thermally perfect gas: give `R`, and
   `γ = cₚ/(cₚ - R)` follows per cell; the energy is `∫cₚ dT` from `Tref`, inverted by Newton for `T`.
@@ -188,7 +189,8 @@ XCALibre.components().physics.energy
 
 - `Isothermal()`: no energy equation (the default).
 - `SensibleEnthalpy(; Tref, T_limits=nothing)`: solves the sensible enthalpy `he` and derives the temperature
-  `T`; for `WeaklyCompressible` and `Compressible` flows with `SIMPLE`-family algorithms.
+  `T`; for `WeaklyCompressible` and `Compressible` flows with the pressure-based algorithms. In a two-phase flow it solves
+  the temperature of the mixture ([Heat, melting and evaporation in two-phase flows](@ref)).
 - `InternalEnergy(; Tref, T_limits=nothing)`: the same with the internal energy.
 - `TotalEnergy()`: the total energy of the density-based `Godunov` algorithm.
 - `Conduction()`: heat conduction in a `ConductingSolid`, solving `T`.
@@ -233,7 +235,8 @@ Physics(
 A source with a field `group` acts in that cell group only ([Cell groups](@ref)); by convention its constructor
 takes the group's name first. Besides the solved fields, the key `continuity` gives a mass source of the continuity
 equation (kg/(m³ s), or 1/s in incompressible flow), and `alpha` one of the volume fraction of a two-phase flow,
-which MULES takes as `Su + Sp α`. Writing a new source is described in the contributor guide
+which MULES takes as `Su + Sp α`; `interface_pressure` is a pressure (Pa) on the first phase of a `VOF` flow at its
+surface, balanced with the surface tension. Writing a new source is described in the contributor guide
 ([Implementing new sources](@ref)).
 
 ### Rotating zones
@@ -258,6 +261,44 @@ Physics(
 
 ```@docs; canonical=false
 RotatingZone
+```
+
+## Heat, melting and evaporation in two-phase flows
+---
+
+`energy = SensibleEnthalpy(Tref=...)` gives a `VOF` or `DriftFlux` flow an energy equation. Each phase then needs `cp` and
+`kappa`, numbers or laws of `T`; with `VOF`, `mu` may be a law too. The equation is solved for the temperature, so the
+schemes, solver, boundary conditions and sources go under `T`; it conserves the enthalpy the phases carry, latent heat
+included, and a uniform temperature stays uniform while phases of unequal `cp` move. A few `outer_loops` couple it to the
+flow. `T` takes no `Bounded` scheme.
+
+A phase melts with `melting=Melting(T_solidus=..., T_liquidus=..., L=...)`. `f_l` is its liquid fraction and
+`alpha_solid` the fraction of each cell its solid fills. The source `MushyZoneDarcy(C=...)` of `U` holds the solid still.
+`Evaporation(phase; ...)`, given in the `models` of a `VOF` flow, takes mass and latent heat from the surface of a phase and pushes on it with
+the recoil of the vapour; the gas expands, so the domain needs an opening.
+
+```julia
+steel = Newtonian(rho=7000.0, mu=6e-3, cp=Polynomial(:T, (500.0, 0.15)), kappa=30.0,
+    melting=Melting(T_solidus=1650.0, T_liquidus=1700.0, L=2.7e5))
+argon = Newtonian(rho=1.6, mu=2.2e-5, cp=520.0, kappa=0.018)
+Physics(
+    time = Transient(),
+    flow = VOF(gravity=(0.0, -9.81, 0.0)),
+    material = TwoPhaseMixture(; sigma=1.8, steel, argon),
+    energy = SensibleEnthalpy(Tref=300.0),
+    sources = (U=MushyZoneDarcy(C=1e8),),
+    models = (Evaporation(:steel; T_boiling=3100.0, L=6.1e6, molar_mass=0.056),),
+    domain = mesh_dev
+)
+```
+
+`examples/2D_laser_melting.jl` adds a laser traced ray by ray over the surface
+(`examples/laser_ray_tracer.jl`), a model written as in the contributor guide.
+
+```@docs; canonical=false
+Melting
+MushyZoneDarcy
+Evaporation
 ```
 
 ## Learned models and training data
@@ -315,6 +356,85 @@ Physics(
     flow = Incompressible(), material = Newtonian(nu=1e-5),
     domain = adapt(CUDABackend(), mesh) # for Nvidia GPUs
 )
+```
+
+## Regions and interfaces
+---
+
+A simulation can hold several regions, each a `(Physics, Configuration)` pair with its own mesh, fields, schemes and solvers. `interfaces` join a patch of one region to a patch of another:
+
+```julia
+sim = Simulation(
+    regions = (fluid = (fluid, fluid_numerics), solid = (solid, solid_numerics)),
+    interfaces = (heated = Interface(:fluid => :wall, :solid => :outer; law=ConjugateHeat()),),
+    coupling = Partitioned(iterations=5),
+    runtime = Runtime(iterations=1000, dt=1e-3)
+)
+```
+
+- **Regions** are solved in the order given. They are all steady or all transient, share one clock, one time scheme and one float type, and take the smallest time step any of them allows.
+- **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) of compressible flows (`SensibleEnthalpy`, `InternalEnergy`) and of two-phase flows (`SensibleEnthalpy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities. The axes of an `Orthotropic` conductivity must be aligned with the normal of the patch.
+- **The two patches** have the same faces, in the same place. On a distributed run the regions are distributed separately and matching faces may be on different ranks.
+- **The coupling.** `Partitioned(iterations=n)` solves the regions up to `n` times in each time step (or iteration of a steady run), and stops earlier once the imbalance of every interface is within its `rtol`. One pass is enough for a steady run, which converges both together. In a transient run the imbalance left at the end of a step is an error in the energy exchanged: give enough iterations for `rtol` to be met, and follow it with `InterfaceBalance(:heated)` or `sim.log.heated.imbalance`.
+
+A name that several regions share is given with its region: `sim[:solid => :T]`, `sim.log.solid.T`, `monitors = [:fluid => Forces(:wall)]`. Each region writes to a folder of its name. The VTK output has one `.vtm` file per time with all regions, and the OpenFOAM output has the layout of a multi-region case (`<time>/<region>/T`).
+
+A condition of your own reads a field of the other region with [`other_side`](@ref) among its `dependencies`, and a law of your own is an `AbstractInterfaceLaw`, checked with `XCALibre.Testing.test_interface`. See the example *Conjugate heat transfer: air over a heated plate*.
+
+```@docs; canonical=false
+Interface
+ConjugateHeat
+Partitioned
+InterfaceBalance
+other_side
+```
+
+## Components with ports
+---
+
+A part of a system that is not meshed (an engine cycle, a pump, a battery pack) is a *component*: a small model of your own that reads averages at patches of the regions and gives them conditions. It is given in `components`, and an `Interface` joins each of its *ports* to a patch:
+
+```julia
+sim = Simulation(
+    regions = (air = (air, numerics),),
+    components = (core = EngineCore(),), # ports :inlet and :nozzle
+    interfaces = (
+        intake = Interface(:air => :compressor_face, :core => :inlet; law=FlowPort(), map=Averaged(weight=MassFlux())),
+        exhaust = Interface(:core => :nozzle, :air => :nozzle; law=FlowPort(), map=Averaged())
+    ),
+    runtime = Runtime(iterations=1000)
+)
+```
+
+- **The law** says what crosses the port. `FlowPort()` joins a flow: the component reads `p`, `p0`, `T`, `T0`, the turbulence fields, the mass flow `mdot` and the flow of total enthalpy `H`, and sets a pressure (or with `control=:mass_flow` the mass flow) and the total temperature. `ConjugateHeat()` joins a wall: the component sets a temperature `T` and a conductance `h` and reads the heat flow `Q`. Neither patch takes a condition of its own for the fields the law couples.
+- **The map** `Averaged(; weight)` averages over the patch, by area or by mass flux. What a component sets is a number, or a function of the position for a profile.
+- **The order** of the interface is that of the flow: every flux is positive from its first side to its second. An outflow of the region is `:air => :face, :core => :inlet`, an inflow `:core => :nozzle, :air => :nozzle`.
+- **The coupling.** The components are updated at the start of each coupling pass, then the regions are solved. A steady run is converged once the regions, the residuals of the components and the imbalance of every interface are. `Interface(...; relax=0.5)` damps a coupling that oscillates.
+
+The named values of a component are read as fields are, `sim[:core => :mdot]`; they and its residuals are written to `postProcessing/core/values.csv`, and a restart takes them up. How to write a component is described in the contributor guide ([Components](@ref)); `examples/3D_nacelle_engine_core.jl` has a nacelle with a rotating fan around an engine core.
+
+```@docs; canonical=false
+Averaged
+FlowPort
+```
+
+## Radiation and outer walls
+---
+
+`ExternalWall` is the condition of a wall that loses heat to surroundings the case does not solve, by convection and radiation. `SurfaceRadiation` is a component that exchanges radiation between surfaces of one region or several across a transparent gap. The heat it gives each face, `:q_rad`, is added by the condition of the surface: `ConjugateHeat(extra_flux=:q_rad)` where the surface is an interface, `ExternalWall(...; extra_flux=:q_rad)` elsewhere:
+
+```julia
+sim = Simulation(
+    regions = (gas = (gas, gas_numerics), liner = (liner, liner_numerics)),
+    components = (radiation = SurfaceRadiation(patches=(:gas => :hot_wall, :gas => :liner), emissivity=(0.9, 0.7), T_environment=300.0),),
+    interfaces = (wall = Interface(:gas => :liner, :liner => :inner; law=ConjugateHeat(extra_flux=:q_rad)),),
+    runtime = Runtime(iterations=1000)
+)
+```
+
+```@docs; canonical=false
+SurfaceRadiation
+ExternalWall
 ```
 
 ## Boundary conditions
@@ -485,6 +605,8 @@ U = [Periodic(:top, :bottom), Dirichlet(:inlet, velocity), ...]
 
 - `:top` and `:bottom` are the names of the two patches of the pair
 
+The mesh holds the matched faces as connections, and every operator treats a pair as one interior face, on CPU, GPU and distributed meshes. Gravity may act along the shift of the pair (`VOF`, `DriftFlux`). Operators used outside a simulation need the connected mesh, `mesh = connect(mesh, [(:top, :bottom)])`; a distributed one is connected by `distribute(...; periodic_patches=[(:top, :bottom)])`.
+
 ### `AbstractWallFunction` conditions
 
 `KWallFunction` provides a turbulent kinetic energy boundary condition for high-Reynolds models.
@@ -510,7 +632,7 @@ NutWallFunction(name)
 Every patch of the mesh needs a condition for every field the case solves. For example, a laminar incompressible
 case solves `U` and `p`:
 
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case1
 using XCALibre
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
@@ -548,9 +670,7 @@ BCs = (
             Wall(:top)   # scalar wall - set up as zero gradient
         ]
     )
-
-# output
-
+HTML("") # hide
 ```
 !!! hint
 

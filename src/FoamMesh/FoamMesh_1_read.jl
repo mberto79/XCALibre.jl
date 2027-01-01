@@ -225,15 +225,7 @@ function _foam_binary(file_path, kind)
     out = Vector{T}[]
     pos, len = hend + 1, length(b)
     while true
-        while pos <= len
-            if b[pos] == UInt8('/') && pos < len && b[pos+1] == UInt8('/')
-                pos = something(findnext(==(UInt8('\n')), b, pos), len) + 1
-            elseif isspace(Char(b[pos]))
-                pos += 1
-            else
-                break
-            end
-        end
+        pos = _next_byte(b, pos)
         (pos > len || !isdigit(Char(b[pos]))) && break
         q = pos
         while isdigit(Char(b[q])); q += 1; end
@@ -364,39 +356,85 @@ function read_points(file_path, scale, TI, TF)
     return points
 end
 
-# the cell zones of `cellZones`, ascii or binary, as name => 1-based cells; none without the file
-function read_cellzones(file_path)
-    zones = Pair{Symbol,Vector{Int}}[]
-    isfile(file_path) || return zones
-    b = read(file_path)
-    hend = something(findfirst(==(UInt8('}')), b), 0)
-    binary, lb, _ = _foam_format(String(b[1:hend]))
-    nonspace(q) = (while q <= length(b) && isspace(Char(b[q])); q += 1; end; q)
-    for r ∈ findall(codeunits("cellLabels"), b)
-        first(r) > hend || continue
-        brace = findprev(==(UInt8('{')), b, first(r))
-        # the zone's name, the last word before its dictionary: text only back to the list or the previous zone
-        opening = findprev(c -> c == UInt8('}') || c == UInt8('('), b, brace - 1)
-        text = replace(String(b[opening+1:brace-1]), r"(?s)/\*.*?\*/" => " ", r"//[^\n]*" => " ")
-        name = Symbol(_foam_name(split(text)[end]))
-        q = nonspace(last(r) + 1)
-        startswith(String(b[q:min(q + 10, end)]), "List<label>") && (q = nonspace(q + 11))
-        p = q
-        while isdigit(Char(b[q])); q += 1; end
-        n = parse(Int, String(b[p:q-1]))
-        q = nonspace(q)
-        b[q] == UInt8('(') || n == 0 || throw(ArgumentError("cell zone $name of $file_path: a uniform list is not supported"))
-        cells = if n == 0 || b[q] != UInt8('(')
-            Int[]
-        elseif binary
-            v = Vector{lb == 64 ? Int64 : Int32}(undef, n)
-            copyto!(reinterpret(UInt8, v), 1, b, q + 1, n * sizeof(eltype(v)))
-            Int.(v)
+# the position of the next byte that is neither blank nor in a comment
+function _next_byte(b, q)
+    while q <= length(b)
+        if isspace(Char(b[q]))
+            q += 1
+        elseif b[q] == UInt8('/') && get(b, q + 1, 0x00) ∈ (UInt8('/'), UInt8('*'))
+            stop = b[q+1] == UInt8('/') ? codeunits("\n") : codeunits("*/")
+            q = last(something(findnext(stop, b, q + 2), length(b):length(b))) + 1
         else
-            parse.(Int, split(String(b[q+1:findnext(==(UInt8(')')), b, q)-1])))
+            break
         end
-        length(cells) == n || throw(ArgumentError("cell zone $name of $file_path lists $(length(cells)) cells, expected $n"))
-        push!(zones, name => cells .+ 1)
+    end
+    q
+end
+# the word at q (up to a blank or a delimiter) and the position after it
+function _next_word(b, q)
+    q = _next_byte(b, q)
+    stop = something(findnext(c -> isspace(Char(c)) || c ∈ codeunits("(){};"), b, q), length(b) + 1)
+    String(b[q:stop-1]), stop
+end
+
+# the zones of `cellZones` or `faceZones`, ascii or binary, as name => labels from 1, listed under `key`; none without the file
+function read_zones(file, key)
+    zones = Pair{Symbol,Vector{Int}}[]
+    isfile(file) || return zones
+    b = read(file)
+    q = something(findfirst(==(UInt8('}')), b), 0) + 1
+    binary, label_bits, _ = _foam_format(String(b[1:q-1]))
+    broken() = throw(ArgumentError("$file is cut short or is not a list of zones"))
+    after(q, c) = (q = _next_byte(b, q); q <= length(b) && b[q] == UInt8(c) ? q + 1 : broken())
+    at(q, c) = (q = _next_byte(b, q); q <= length(b) ? b[q] == UInt8(c) : broken())
+    count, q = _next_word(b, q)
+    count == "0" && !at(q, '(') && return zones
+    q = after(q, '(')
+    while !at(q, ')')
+        name, q = _next_word(b, q)
+        q, labels = after(q, '{'), nothing
+        while !at(q, '}')
+            entry, q = _next_word(b, q)
+            list, q = _zone_entry(b, q, binary, label_bits, broken)
+            entry == key && (labels = something(list, Int[]))
+            q = after(q, ';')
+        end
+        q = after(q, '}')
+        isnothing(labels) && throw(ArgumentError("zone $name of $file has no $key"))
+        push!(zones, Symbol(_foam_name(name)) => labels .+ 1)
     end
     zones
+end
+
+# the value of an entry of a zone: a list `List<type> N(...)` or `N{value}` as integers, `nothing` for a word; and the
+# position after it. A binary list has raw labels, or one byte per bool
+function _zone_entry(b, q, binary, label_bits, broken)
+    word, q = _next_word(b, q)
+    typed = startswith(word, "List<")
+    T = word == "List<bool>" ? Int8 : label_bits == 64 ? Int64 : Int32
+    typed && ((word, q) = _next_word(b, q))
+    n = tryparse(Int, word)
+    q = _next_byte(b, q)
+    q <= length(b) || broken()
+    b[q] ∈ (UInt8('('), UInt8('{')) || return (typed ? Int[] : nothing), q
+    if binary && b[q] == UInt8('(') && !isnothing(n)
+        stop = q + 1 + n*sizeof(T)
+        get(b, stop, 0x00) == UInt8(')') || broken()
+        return Int.(reinterpret(T, b[q+1:stop-1])), stop + 1
+    end
+    stop = something(findnext(==(b[q] == UInt8('(') ? UInt8(')') : UInt8('}')), b, q), 0)
+    stop == 0 && broken()
+    values = [something(tryparse(Int, w), 0) for w ∈ split(String(b[q+1:stop-1]))]
+    b[q] == UInt8('{') && (values = fill(only(values), n))
+    isnothing(n) || length(values) == n || broken()
+    values, stop + 1
+end
+
+# the face zones of a polyMesh as name => faces of its mesh, which numbers the boundary faces first
+function read_facezones(dir, mesh)
+    nb, nf = length(mesh.boundary_cellsID), length(mesh.faces)
+    map(read_zones(joinpath(dir, "faceZones"), "faceLabels")) do (name, faces)
+        all(∈(1:nf), faces) || throw(ArgumentError("zone $name of $dir/faceZones lists faces the mesh does not have"))
+        name => mod1.(faces .+ nb, nf)
+    end
 end

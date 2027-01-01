@@ -344,6 +344,9 @@ if TB.name === :cpu
         @test_throws r"distribute\(mesh\)" SV._check_serial(mksetup(Cg(), BoomerAMG()))
         @test all(mksetup(s, pc).itmax == 1000 for (s, pc) ∈ ((Cg(), AMG()), (Cg(), BoomerAMG()), (Cg(), Jacobi())))
         @test mksetup(Cg(), Jacobi()).precision isa FullPrecision
+        # equations share a workspace only where it keeps nothing between solves (no AMG hierarchy, no mixed precision)
+        @test map(SV.shares_workspace, (mksetup(Cg(), Jacobi()), mksetup(Bicgstab(), DILU()), mksetup(Cg(), AMG()),
+            mksetup(Cg(), Jacobi(), MixedF32()), mksetup(Richardson(), AMG()))) == (true, true, false, false, false)
     end
 
     @testset "AMG settings: defaults, checks, storage" begin
@@ -690,6 +693,11 @@ if TB.name === :cpu
         @test Pj.storage.diag_nz == [XCALibre.spindex(Aj.rowptr, Aj.colval, i, i) for i ∈ 1:3]
         SV.update_preconditioner!(Pj, nothing)
         @test Pj.storage.dinv ≈ [1/4, 1/5, 1/3]
+        # rebuilt before each solve, the vector of every diagonal preconditioner of one size can be one
+        pool, A3 = IdDict(), SparseXCSR(Aj)
+        work(make, key) = get!(make, pool, key)
+        Ps = (SV.Preconditioner{Jacobi}(A3; work), SV.Preconditioner{NormDiagonal}(A3; work), SV.Preconditioner{DILU}(A3; work))
+        @test Ps[1].storage.dinv === Ps[2].storage === Ps[3].storage.D && length(pool) == 1
     end
 
     @testset "JacobiSmoother" begin
@@ -701,6 +709,19 @@ if TB.name === :cpu
         x = zeros(5)
         SV.apply_smoother!(JacobiSmoother(50, 1, zeros(5)), x, parent(A), b, SV.diagonal_nz(parent(A)))
         @test x ≈ dense(A) \ b atol=1e-1
+    end
+
+    @testset "flexible GCR: the true residual across restarts, a direction that depends on the last ones ends it" for T ∈ (Float64, Float32)
+        K = T[i == j ? 4 : exp(-abs(i - j))*(1 + (i > j)/2) for i ∈ 1:40, j ∈ 1:40]
+        b, tol = ones(T, 40), T(1e-4)
+        gcr(direction, memory) = (ws = SV.FlexibleGCR(b, 40, memory); ws.r .= b;
+            (ws.x, SV.flexible_solve!((z, q, r, ρ) -> mul!(q, K, z .= direction(r)), ws, LS_HOST; rtol=tol, itmax=60)...))
+        x, _, reduction = gcr(r -> r ./ 4, 3)
+        @test reduction ≤ tol
+        @test norm(b - K*x)/norm(b) ≈ reduction rtol=1e-2
+        x, iterations, _ = gcr(r -> b, 5) # the same direction again
+        @test iterations == 1 && norm(b - K*x) ≤ norm(b)
+        @test_throws ArgumentError SV.FlexibleGCR(b, 40, 0)
     end
 
     # serial Jacobi BiCGStab uses the shadow c = M⁻¹(b - Ax₀), as PETSc bcgs, not Krylov.jl's default c = b
@@ -790,20 +811,18 @@ if TB.name === :cpu
         hits = Int[]
         MT.with(() -> foreach_cell(i -> push!(hits, i), Int[]), LAUNCH => LaunchSettings(cpu=0))
         @test isempty(hits)
-        # first touch changes where pages live, never values; the backend given builds the fields
-        try
-            activate_multithread(CPU(static=true))
-            @test first_touch(a) == a && first_touch(a) !== a
-            B = SparseXCSR(sparsecsr([1:n; 1:n-1], [1:n; 2:n], rand(2n - 1), n, n))
-            Bt = first_touch(B)
-            @test typeof(Bt) == typeof(B) && Bt*a == B*a
-            m3 = test_mesh_3d(4, 4, 4)
-            m = first_touch(m3)
-            @test typeof(m) == typeof(m3) && all(getfield(m, f) == getfield(m3, f) for f ∈ fieldnames(typeof(m3)))
+        # first touch changes where pages live, never values; a run's static backend builds the fields
+        @test first_touch(a) == a && first_touch(a) !== a
+        B = SparseXCSR(sparsecsr([1:n; 1:n-1], [1:n; 2:n], rand(2n - 1), n, n))
+        Bt = first_touch(B)
+        @test typeof(Bt) == typeof(B) && Bt*a == B*a
+        m3 = test_mesh_3d(4, 4, 4)
+        m = first_touch(m3)
+        @test typeof(m) == typeof(m3) && all(getfield(m, f) == getfield(m3, f) for f ∈ fieldnames(typeof(m3)))
+        with_launch(CPU(static=true), AutoTune()) do
             @test XCALibre._get_backend(m3) === CPU(static=true) && ScalarField(m3).values == zeros(length(m3.cells))
-        finally
-            activate_multithread(CPU())
         end
+        @test XCALibre._get_backend(m3) === CPU()
         # foreach_cell on CPU(static=true): the result of CPU(), every chunk on one thread
         each(f, y, backend) = with_launch(() -> foreach_cell(f, y), backend, AutoTune())
         n = 300_001
@@ -877,6 +896,19 @@ if TB.name === :mpi
         R0 = LS_R0[:scaled]
         _, x, w = ls_solve(setup(Gmres(), Jacobi(); rtol=1e-3); petsc_options="-ksp_type fgmres")
         @test 1e-6R0 ≤ jacobi_res(:scaled, x) ≤ 1e-3R0 && isempty(w)
+    end
+
+    @testset "a new matrix reaches a used preconditioner: $o" for o ∈ ("-pc_type jacobi", "-pc_type sor", "-pc_type bjacobi -sub_pc_type ilu")
+        few = setup(Bicgstab(), Jacobi(); rtol=0.0, itmax=3)
+        x = with_logger(NullLogger()) do
+            e = ls_system(LS_MESH, few; kind=:plain, petsc_options=o)
+            linsolve!(e)
+            edit!(e.eqn, orig_ids(LS_MESH), :scaled)
+            copyto!(e.unknown.values, WARM[orig_ids(LS_MESH)])
+            linsolve!(e)
+            gather_cells(TB, LS_MESH, e.unknown.values)
+        end
+        @test isequal(x, ls_solve(few; petsc_options=o)[2])
     end
 
     @testset "transpose solve of the symmetric system" begin

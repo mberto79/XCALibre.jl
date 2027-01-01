@@ -61,8 +61,8 @@ solvers = (
     )
 )
 
-gradScheme = Gauss
-divScheme = Upwind
+gradScheme = Gauss()
+divScheme = Upwind()
 schemes = (
     U = Schemes(divergence=divScheme, gradient=gradScheme),
     p = Schemes(gradient=gradScheme)

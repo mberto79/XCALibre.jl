@@ -20,13 +20,13 @@ and cell sizes well below 1 m it is negligible unless `K` is large. `K = 0` limi
 """
 struct Venkatakrishnan{T<:Real} <: GradientLimiter
     K::T
-    function Venkatakrishnan(K::Real)
-        (K ≥ 0) || error("Venkatakrishnan limiter: `K` must be non-negative, got $K")
-        return new{typeof(float(K))}(float(K))
-    end
+    Venkatakrishnan{T}(K) where T = new{T}(K)
 end
-Adapt.@adapt_structure Venkatakrishnan
-Venkatakrishnan() = Venkatakrishnan(5.0)
+function Venkatakrishnan(K::Real=5.0)
+    K ≥ 0 || error("Venkatakrishnan limiter: `K` must be non-negative, got $K")
+    Venkatakrishnan{typeof(float(K))}(K)
+end
+Adapt.adapt_structure(to, l::Venkatakrishnan) = (K = adapt(to, l.K); Venkatakrishnan{typeof(K)}(K))
 
 @inline function limiter_ratio(l::Venkatakrishnan, Δmax, Δmin, Δface, cell)
     Δ = ifelse(Δface > zero(Δface), Δmax, Δmin)

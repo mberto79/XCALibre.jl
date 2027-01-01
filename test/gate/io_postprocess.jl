@@ -10,8 +10,6 @@ const CL = Base.CoreLogging
 quietly(f) = CL.with_logger(f, CL.NullLogger())
 rank() = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
 barrier() = is_distributed(TB) && D.MPI.Barrier(TB.comm)
-shared_dir(tb) = is_distributed(tb) ? D.MPI.bcast(D.MPI.Comm_rank(tb.comm) == 0 ? mktempdir() : "", tb.comm; root=0) :
-    mktempdir()
 close_to(a, b; rtol) = maxdiff(a, b) <= rtol*scale(b)
 mean_of(xs) = sum(xs)/length(xs)
 const SIDES = (:left, :right, :bottom, :top)
@@ -512,7 +510,8 @@ if TB.name === :cpu
         @test_throws "cell scalar or vector" bind(FieldAverage(:nu), r)
         @test_throws "cell values of `Q`" bind(Probe(:Q, (0.5, 0.5, 0.0)), r)
         # two monitors of one name would share a file
-        @test_throws "two monitors are named probe_p" XCALibre.Driver._bind_monitors((Probe(:p, PROBE_AT), Probe(:p, 2PROBE_AT)), r)
+        model, config, kw = cavity_case()
+        @test_throws "two monitors are named probe_p" Simulation(model, config; kw..., monitors=(Probe(:p, PROBE_AT), Probe(:p, 2PROBE_AT)))
         # transient files by time in the time's own precision, even a time equal to the iteration; steady by iteration
         @test XCALibre.IOFormats._vtk_name(4, 4*2f-4) == "time_0.0008" && XCALibre.IOFormats._vtk_name(3, 0.1 + 0.2) == "time_0.3"
         @test startswith(XCALibre.IOFormats._vtk_name(1, 1.0), "time_") && XCALibre.IOFormats._vtk_name(1, nothing) == "iteration_1"
@@ -754,9 +753,8 @@ end
 u_seam(x, y, z) = SVector(cospi(2x)*y, sinpi(2x) + y^2, 0.0)
 
 TB.name === :cpu && @testset "Qcriterion across a periodic seam: cells and nodes as on the doubled domain, every gradient scheme" begin
-    P, W = test_mesh_2d(6, 4), test_mesh_2d(12, 4; lengths=(2.0, 1.0))
-    pb = bind_patches((U=[XCALibre.Discretise.periodic_pair(Periodic(:left, :right), P)..., Zerogradient(:bottom),
-        Zerogradient(:top)],), P).U
+    P, W = connect(test_mesh_2d(6, 4), [(:left, :right)]), test_mesh_2d(12, 4; lengths=(2.0, 1.0))
+    pb = bind_patches((U=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), P).U
     wb = bind_patches((U=[Zerogradient(s) for s ∈ SIDES],), W).U
     near(pts, x) = argmin(i -> norm(pts[i] - x), eachindex(pts))
     shift(x) = x[1] < 0.5 ? x + SVector(1.0, 0.0, 0.0) : x # the seam is the middle of the doubled domain

@@ -2,7 +2,7 @@ export DistributedEqn
 
 # serial ModelEquation on the rank-local mesh plus its distributed solver, mesh and Partition; the
 # reference cell's local id is cached at construction, 0 when another rank owns it
-struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:DistributedMesh,P<:Partition,T}
+struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:DistributedMesh,P<:Partition,T,D}
     eqn::E
     solver::S
     mesh::M
@@ -10,9 +10,14 @@ struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:Distribut
     ref_cell::Int
     ref_lid::Int
     red::Vector{T}            # local (num, den) of the initial and final residual per component, all-reduced in one call
+    diagonals::D              # a vector's owned diagonal per component (Stash), for its final residual after the last solve
 end
-DistributedEqn(eqn, solver, dmesh::DistributedMesh) = DistributedEqn(eqn, solver, dmesh, getfield(dmesh, :partition), 1,
-    _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 4 * _n_components(eqn, dmesh)))
+function DistributedEqn(eqn, solver, dmesh::DistributedMesh)
+    p, nzval, n = getfield(dmesh, :partition), _nzval(_A(eqn)), _n_components(eqn, dmesh)
+    at = eqn.equation.diag_nz[1:p.n_owned]
+    diagonals = n == 1 ? nothing : ntuple(_ -> Stash(at; like=nzval), n)
+    DistributedEqn(eqn, solver, dmesh, p, 1, _ref_local(dmesh, 1), zeros(eltype(nzval), 4n), diagonals)
+end
 
 _n_components(::ModelEquation{<:VectorModel}, dmesh) = _mesh_dim(dmesh) # solved components
 _n_components(_, dmesh) = 1
@@ -36,38 +41,67 @@ end
 
 # bound-equation seams: PETSc preconditions and keeps its workspace; each solve returns its local residual
 # sums, reduced after the last component with one all-reduce
-Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown) = eqn
+Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown, region) = eqn
 
 Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(deqn, φ, dir)
-Equations._finish_components(deqn::DistributedEqn, e, results) = _reduce_residuals!(deqn, results)
+Equations._finish_components(deqn::DistributedEqn, e, results) =
+    _finish!(deqn, e.unknown, ntuple(k -> (XDir(), YDir(), ZDir())[k], length(results)), results)
 
-Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component) =
-    only(_reduce_residuals!(deqn, (_solve_local!(deqn, result, component),)))
+Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component; fresh=true) =
+    only(_finish!(deqn, result, (component,), (_solve_local!(deqn, result, component; fresh),)))
 
-# the initial residual is taken on x₀, whose ghosts are current (fields are kept synced between solves);
-# the final one needs the solution's ghosts, and this component's matrix, which the next one overwrites
-function _solve_local!(deqn, φ, component)
+_slot(::Nothing) = 1
+_slot(dir) = dir.value
+
+# the initial residual on x₀, whose ghosts are current; the components differ in their diagonal only, kept for later
+function _solve_local!(deqn, φ, component; fresh=true)
     r0 = _local_residual!(deqn, component)
-    iterations, converged = _solve_owned!(deqn, φ, component)
-    exchange!(deqn.mesh, φ)
-    r0, _local_residual!(deqn, component), iterations, converged
+    iterations, converged = _solve_owned!(deqn, φ, component; fresh)
+    _keep_diagonal!(deqn, _slot(component))
+    r0, iterations, converged
 end
 
-function _reduce_residuals!(deqn, results)
+# one exchange, each final residual with its component's diagonal, one all-reduce; the last diagonal stays
+function _finish!(deqn, φ, components, results)
+    exchange!(deqn.mesh, φ)
     red = deqn.red # scratch of this call
-    for k ∈ eachindex(results)
-        (red[4k - 3], red[4k - 2]), (red[4k - 1], red[4k]) = results[k][1], results[k][2]
+    for (k, c) ∈ enumerate(components)
+        _restore_diagonal!(deqn, _slot(c))
+        (red[4k - 3], red[4k - 2]), (red[4k - 1], red[4k]) = results[k][1], _local_residual!(deqn, c)
     end
     _allreduce!(deqn)
-    ntuple(k -> (Solve._scaled_residual(red[4k - 3], red[4k - 2]), Solve._scaled_residual(red[4k - 1], red[4k]), results[k][3], results[k][4]),
-        length(results))
+    ntuple(k -> (Solve._scaled_residual(red[4k - 3], red[4k - 2]), Solve._scaled_residual(red[4k - 1], red[4k]),
+        results[k][2], results[k][3]), length(results))
+end
+
+# one component's matrix is the others' but for the diagonal
+_keep_diagonal!(deqn, k) = isnothing(deqn.diagonals) || stash!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
+_restore_diagonal!(deqn, k) = isnothing(deqn.diagonals) || unstash!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
+
+function Solve.solve_from_zero!(mesh, deqn::DistributedEqn, setup, φ, component; fresh=true)
+    fill!(φ.values, 0)
+    result = _solve_owned!(deqn, φ, component; fresh)
+    exchange!(mesh, φ)
+    result
 end
 
 # (iterations, converged) of the solve
-_solve_owned!(deqn, result, component) = begin
-    passemble!(deqn.solver, deqn.eqn, deqn.partition; component)
+_solve_owned!(deqn, result, component; fresh=true) = begin
+    fresh ? passemble!(deqn.solver, deqn.eqn, deqn.partition; component) : prhs!(deqn.solver, _b(deqn.eqn, component))
     psolve!(deqn.solver, result.values)
     piterations(deqn.solver), pconverged(deqn.solver)
+end
+
+# PETSc's transposed solve; no residuals, whose ghost columns would need the adjoint exchange
+function Equations.solve_transpose!(mesh, deqn::DistributedEqn, setup, λ, g)
+    setup.precision isa Solve.FullPrecision || throw(ArgumentError(
+        "the transposed solve on a distributed mesh is in full precision: give `precision=FullPrecision()`"))
+    GC.@preserve g begin # PETSc borrows it
+        passemble!(deqn.solver, _nzval(_A(deqn.eqn)), g)
+        psolve_transpose!(deqn.solver, λ.values)
+    end
+    exchange!(mesh, λ)
+    NaN, NaN, piterations(deqn.solver), pconverged(deqn.solver)
 end
 
 # all-reduces issued by the solver seams since load; budgeted per iteration in test/gate/distributed.jl
@@ -104,19 +138,49 @@ function Solve.setReference!(deqn::DistributedEqn, pRef, cellID)
     nothing
 end
 
+Solve.cell_value(dm::DistributedMesh, v, cellID) =
+    (i = _ref_local(dm, cellID); global_sum(i == 0 ? zero(eltype(v)) : sum(view(v, i:i)), dm))
+
+# NEW SECTION: block systems
+
+# a block matrix through PETSc: `A` holds its entries row by row, the unknowns of a cell in consecutive rows
+struct PETScBlockSolver{S,M,V} <: AbstractDistributedSolver
+    petsc::S
+    A::M
+    R::V
+    n_owned::Int
+end
+function Solve.block_solver(dmesh::DistributedMesh, B::BlockMatrix, setup; petsc_options="", label="")
+    Solve.check_block_setup(dmesh, setup)
+    A = Solve.expanded(B)
+    PETScBlockSolver(PETScSolver(A, dmesh, setup; petsc_options, label, block=Solve.block_size(B)), A, block_vector(B),
+        getfield(dmesh, :partition).n_owned)
+end
+Solve.residual_sums!(s::PETScBlockSolver, B, b, x) = Solve.block_residual!(s.R, B, b, x, s.n_owned)
+function Solve.solve_block!(s::PETScBlockSolver, B, b, x, setup)
+    Solve.expand!(_nzval(s.A), B)
+    passemble!(s.petsc, _nzval(s.A), b)
+    psolve!(s.petsc, x)
+    piterations(s.petsc), pconverged(s.petsc)
+end
+
 # NEW SECTION: reduction + mesh seams (extend the serial identities from Solvers)
 
-Solve.is_distributed_mesh(::DistributedMesh) = true
 Solve.is_report_rank(dm::DistributedMesh) = MPI.Comm_rank(getfield(dm, :comm)) == 0
 Solve.global_any(flag::Bool, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(Int(flag), max, getfield(dm, :comm)) > 0)
 
 Solve.global_sum(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, +, getfield(dm, :comm)))
+Solve.global_sum!(v, dm::DistributedMesh) = copyto!(v, Solve.global_sum(Array(v), dm))
 
 Solve.global_min(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, min, getfield(dm, :comm)))
 Simulate.allreduce(dm::DistributedMesh, op, x) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(x, op, getfield(dm, :comm)))
+function Simulate.allgather(dm::DistributedMesh, xs)
+    parts, rank = _allgather(xs, getfield(dm, :comm)), MPI.Comm_rank(getfield(dm, :comm))
+    reduce(vcat, parts), sum(length, view(parts, 1:rank); init=0) .+ eachindex(xs)
+end
 Simulate.rank_broadcast(dm::DistributedMesh, x, root) = MPI.bcast(x, getfield(dm, :comm); root=root - 1)
 Solve.n_owned_cells(dm::DistributedMesh) = getfield(dm, :partition).n_owned
 
@@ -164,7 +228,7 @@ end
 # it), so each rank sends its wall faces that touch a processor-face node, packed as
 # [n_nodes, centre, node coordinates...], to all ranks.
 function Calculate.remote_wall_faces(dm::DistributedMesh, wall_faces)
-    TF = value_type(dm)
+    TF = float_type(dm)
     comm = getfield(dm, :comm)
     face_centre = Array(dm.face_centre)
     face_nodes_range = Array(dm.face_nodes_range)

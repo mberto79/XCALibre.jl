@@ -1,4 +1,4 @@
-export orient_faces!, compute_geometry!, radial_direction, tangential, edge_normal, cell_normals!, extent_along
+export orient_faces!, compute_geometry!, radial_direction, circumferential_direction, tangential, edge_normal, cell_normals!, extent_along
 
 # NEW SECTION. Face orientation
 
@@ -69,14 +69,14 @@ end
 
 # area-weighted normals and centres of the faces in their stored node order
 function _provisional_faces(mesh::Mesh3)
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     geometry = [_face_geometry(mesh.nodes, @view(mesh.face_nodes[f.nodes_range]), TF) for f ∈ mesh.faces]
     [a*n for (n, a, _) ∈ geometry], [c for (_, _, c) ∈ geometry]
 end
 
 function _provisional_faces(mesh::Mesh2)
     (; nodes, face_nodes) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     ends = [(nodes[face_nodes[f.nodes_range[1]]].coords, nodes[face_nodes[f.nodes_range[2]]].coords)
         for f ∈ mesh.faces]
     [edge_normal(a, b) for (a, b) ∈ ends], [(a + b)/2 for (a, b) ∈ ends]
@@ -96,8 +96,7 @@ _vertex_averages(mesh) = [sum(mesh.nodes[n].coords for n ∈ @view mesh.cell_nod
 _outward_signs(mesh::Mesh3, fIDs, normals, centres) = _outward_face_signs(
     [@view(mesh.face_nodes[mesh.faces[f].nodes_range]) for f ∈ fIDs], normals[fIDs], centres[fIDs])
 
-_outward_signs(mesh::Mesh2, fIDs, normals, centres) = _outward_edge_signs(
-    [node.coords for node ∈ mesh.nodes],
+_outward_signs(mesh::Mesh2, fIDs, normals, centres) = _outward_edge_signs(mesh.node_coords,
     [(mesh.face_nodes[mesh.faces[f].nodes_range[1]], mesh.face_nodes[mesh.faces[f].nodes_range[2]]) for f ∈ fIDs])
 
 # NEW SECTION. Geometry
@@ -120,14 +119,12 @@ function compute_geometry!(mesh::Union{Mesh2,Mesh3})
         cells[cID] = Cell(centres[cID], volumes[cID], cell.nodes_range, cell.faces_range)
     end
     for (fID, face) ∈ enumerate(faces)
-        C1 = centres[face.ownerCells[1]]
-        weight, delta, e = if fID <= n_bfaces
-            weight_delta_e(face.centre - C1, face.normal,
-                _boundary_distance(mesh, @view(face_nodes[face.nodes_range]), face.centre, C1))
-        else
-            C2 = centres[face.ownerCells[2]]
-            weight_delta_e(face.centre - C1, face.centre - C2, C2 - C1, face.normal)
+        if fID <= n_bfaces
+            faces[fID] = _boundary_face(mesh, face, @view(face_nodes[face.nodes_range]))
+            continue
         end
+        C1, C2 = centres[face.ownerCells[1]], centres[face.ownerCells[2]]
+        weight, delta, e = weight_delta_e(face.centre - C1, face.centre - C2, C2 - C1, face.normal)
         faces[fID] = _face(face, face.centre, face.normal, e, face.area, delta, weight)
     end
     update_face_gDiff!(mesh)
@@ -137,6 +134,13 @@ _face(f::Face3D, centre, normal, e, area, delta, weight) =
     Face3D(f.nodes_range, f.ownerCells, centre, normal, e, area, delta, weight)
 _face(f::Face2D, centre, normal, e, area, delta, weight) =
     Face2D(f.nodes_range, f.ownerCells, centre, normal, e, area, delta, weight)
+
+# a boundary face with its weight, delta and e, from the centre of its cell
+function _boundary_face(mesh, face, nIDs)
+    C = mesh.cell_centre[face.ownerCells[1]]
+    weight, delta, e = weight_delta_e(face.centre - C, face.normal, _boundary_distance(mesh, nIDs, face.centre, C))
+    _face(face, face.centre, face.normal, e, face.area, delta, weight)
+end
 
 _boundary_distance(mesh::Mesh3, nIDs, centre, p) = boundary_distance(mesh.nodes, nIDs, centre, p)
 _boundary_distance(mesh::Mesh2, nIDs, centre, p) =
@@ -149,7 +153,7 @@ end
 
 function _face_geometry!(mesh::Mesh3)
     (; faces, nodes, face_nodes) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     for (fID, face) ∈ enumerate(faces)
         normal, area, centre = _face_geometry(nodes, @view(face_nodes[face.nodes_range]), TF)
         faces[fID] = _face(face, centre, normal, face.e, area, face.delta, face.weight)
@@ -158,7 +162,7 @@ end
 
 function _face_geometry!(mesh::Mesh2)
     (; faces, nodes, face_nodes) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     for (fID, face) ∈ enumerate(faces)
         a, b = nodes[face_nodes[face.nodes_range[1]]].coords, nodes[face_nodes[face.nodes_range[2]]].coords
         area = norm(b - a)
@@ -171,7 +175,7 @@ end
 # negative volume) gets a small positive estimate, with a warning
 function _cell_centroids(mesh::Mesh3)
     (; faces, boundary_cellsID) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     n_bfaces = length(boundary_cellsID)
     estimates = _centre_estimates(mesh, faces.centre)
     sums = fill(zero(SVector{3,TF}), length(estimates))
@@ -203,7 +207,7 @@ end
 # is its area
 function _cell_centroids(mesh::Mesh2)
     (; faces, nodes, face_nodes, boundary_cellsID) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     n_bfaces = length(boundary_cellsID)
     estimates = _vertex_averages(mesh)
     areas = zeros(TF, length(estimates))
@@ -233,6 +237,8 @@ _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
 @inline tangential(v, n) = v - (v ⋅ n)*n
 # the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis
 @inline radial_direction(r, a) = (ρ = tangential(r, a); iszero(ρ) ? ρ : normalize(ρ))
+# the unit direction of a rotation about the unit axis `a`
+@inline circumferential_direction(r, a) = a × radial_direction(r, a)
 
 """
     cell_normals!(n, mesh)

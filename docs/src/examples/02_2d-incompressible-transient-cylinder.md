@@ -13,7 +13,7 @@ To verify the correct implementation of the laminar flow solver, a simulation of
 
 For those interested in running this case, this simulation can be replicated as follows.
 
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case1
 
 using XCALibre
 # using CUDA # uncomment to run on GPU
@@ -96,7 +96,5 @@ GC.gc(true)
 output = Output(every = Iterations(50))
 output = nothing # hide
 sim = run!(Simulation(model, config; runtime, output))
-
-# output
-
+HTML("") # hide
 ```

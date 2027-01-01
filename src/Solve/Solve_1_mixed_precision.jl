@@ -135,10 +135,7 @@ end
 end
 
 
-_lowprecision_operator(A::SparseXCSR{Bi}, nzval) where Bi = begin
-    Ap = parent(A)
-    SparseXCSR(SparseMatrixCSR{Bi}(Ap.m, Ap.n, Ap.rowptr, Ap.colval, nzval))
-end
+_lowprecision_operator(A::SparseXCSR, nzval) = ModelFramework.with_values(A, nzval)
 # backends whose sparse libraries lack T use a KernelAbstractions SpMV
 _lowprecision_operator(A, nzval) = csr_operator(_rowptr(A), _colval(A), nzval, Int(_m(A)))
 

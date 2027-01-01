@@ -1,23 +1,23 @@
 export FirstTouch, first_touch
 
 # NEW SECTION: NUMA placement by parallel first touch
-# a page lands in the NUMA domain of the thread that first writes it; KernelAbstractions'
-# zeros/copyto! on CPU(static=true) write chunk c from thread c, as the solver's loops read it
-
-const CPU_BACKEND = Ref(CPU())  # backend CPU arrays are built with; set by activate_multithread
+# a page lands in the NUMA domain of the thread that first writes it: CPU(static=true) writes chunk c from thread c, as the loops read it
 _active_backend(backend) = backend
-_active_backend(::CPU) = CPU_BACKEND[]
+_active_backend(::CPU) = CPU(static=LAUNCH[].static)
+
+# zeros of the backend and, by default, the element type of `a`, first-touched in a static run
+zeros_like(a, n=length(a), T=eltype(a)) = KernelAbstractions.zeros(_active_backend(get_backend(a)), T, n)
 
 """
     FirstTouch()
 
-Adapt.jl target that copies every `Array` of a structure with the backend given to
-[`activate_multithread`](@ref); see [`first_touch`](@ref).
+Adapt.jl target that copies every `Array` of a structure in the static chunks of `CPU(static=true)`; see
+[`first_touch`](@ref).
 """
 struct FirstTouch end
 
 Adapt.adapt_storage(::FirstTouch, a::Array) = begin
-    backend = CPU_BACKEND[]
+    backend = CPU(static=true)
     KernelAbstractions.copyto!(backend, KernelAbstractions.allocate(backend, eltype(a), size(a)), a)
 end
 
@@ -30,9 +30,9 @@ end
 """
     first_touch(mesh)
 
-Copy `mesh` (or any structure of `Array`s) in parallel so that, with `CPU(static=true)` passed to
-[`activate_multithread`](@ref) and pinned threads, each thread first writes, and so places in its
-NUMA domain, the chunk of cells, faces or nodes it later works on. The mesh is read on one thread,
+Copy `mesh` (or any structure of `Array`s) in parallel so that, in a run with `backend = CPU(static=true)`
+and pinned threads, each thread first writes, and so places in its NUMA domain, the chunk of cells, faces
+or nodes it later works on. The mesh is read on one thread,
 so call it before building the model: `mesh = first_touch(mesh)`. Pays on multi-socket (NUMA)
 nodes; results are unchanged.
 """

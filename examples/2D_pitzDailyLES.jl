@@ -72,7 +72,7 @@ BCs = (
         ]
     )
 
-divScheme = Linear # Upwind Linear
+divScheme = Linear() # or Upwind()
 schemes = (
     U = Schemes(divergence=divScheme, gradient=Gauss()),
     p = Schemes(divergence=divScheme, gradient=Gauss()),
@@ -86,7 +86,7 @@ solvers = (
         preconditioner = Jacobi(), 
         convergence = 1e-7,
         atol = 1e-5,
-        rtol = 0.0;
+        rtol = 0.0,
         relax       = 1.0,
     ),
     p = SolverSetup(
@@ -94,7 +94,7 @@ solvers = (
         preconditioner = Jacobi(), 
         convergence = 1e-7,
         atol = 1e-5,
-        rtol = 0.0;
+        rtol = 0.0,
         relax       = 0.9,
     ),
     k = SolverSetup(
@@ -102,7 +102,7 @@ solvers = (
         preconditioner = Jacobi(), 
         convergence = 1e-7,
         atol = 1e-5,
-        rtol = 0.0;
+        rtol = 0.0,
         relax       = 1.0,
     ),
 )

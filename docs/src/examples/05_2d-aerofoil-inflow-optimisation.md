@@ -21,16 +21,9 @@ add Plots, Distributions, LinearAlgebra, GaussianProcesses, BayesianOptimization
 This will download and install the required packages. Note that "CUDA" must also be added for GPU acceleration. Once installed, the packages can be loaded as follows:
 
 ```julia
-using Pkg; # hide
-installed = "Flux" ∈ keys(Pkg.project().dependencies) # hide
-installed && Pkg.rm("Flux", io=devnull) #hide
-Pkg.add("BayesianOptimization", io=devnull) # hide
-
 using XCALibre, BayesianOptimization, Plots
 using LinearAlgebra, GaussianProcesses, Distributions
 # using CUDA # uncomment to run on GPU
-"done"
-nothing # hide
 ```
 
 ### Define post processing functions
@@ -181,7 +174,6 @@ function foil_optim(α::Vector{Float64})
     )
 
     runtime = Runtime(iterations=500)
-    runtime = Runtime(iterations=20) # hide
 
     # backend = CUDABackend(); workgroup = 32 # uncomment to run on GPU
 
@@ -191,7 +183,6 @@ function foil_optim(α::Vector{Float64})
 
 
     output = Output(every = Iterations(500))
-    output = nothing # hide
     sim = run!(Simulation(model, config; runtime, output, overwrite = true))
 
     # Residuals Graph
@@ -249,23 +240,7 @@ opt = BOpt(foil_optim, # Function to be optimised - encloses the CFD case
             initializer_iterations = 10, # No. of initial random samples
             verbosity = Progress)
 
-opt = BOpt(foil_optim, # hide
-            model, # hide
-            UpperConfidenceBound(),
-            modeloptimizer, # hide
-            [0.0], [15.0], # hide      
-            repetitions = 1, # hide
-            maxiterations = 5, # hide
-            sense = Max, # hide
-            initializer_iterations = 2, # hide
-            verbosity = Progress) # hide
-
 result = boptimize!(opt) # Runs the optimisation procedure
-
-using Pkg; Pkg.rm("BayesianOptimization", io=devnull) # hide
-
-nothing # hide
-"done"
 ```
 
 # Example Optimisation Results

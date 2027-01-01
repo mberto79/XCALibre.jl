@@ -16,15 +16,15 @@ const OLD_FORMS = ("deprecations.jl",)
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 25, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 63,
-    mesh_read = 66, # from stage 2: no new reads
+    hardware_argument = 61,
+    mesh_read = 63, # from stage 2: no new reads
     hardware_unpack = 0,
     untyped_lookup = 11,
     nested_index = 0,
-    periodic = 2, # stage 12 (connections) removes the rest
+    periodic = 0,
     solver_kernel = 0, # solvers and models as maths (stage 9b)
     mesh_traversal = 0,
-    case_name = 53, # all of src/ from stage 6 step 3; the rest name boundary conditions, mesh readers and the launch layer
+    case_name = 51, # all of src/ from stage 6 step 3; the rest name boundary conditions, mesh readers and the launch layer
     matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
     io_leak = 14,
     geometry_leak = 0,
@@ -72,7 +72,7 @@ CPU_RUN && @testset "coding rules" begin
                 phi.mesh
             end
             m!(x) = x[@index(Global)]
-            p(bc::PeriodicParent) = bc
+            p(bc::Periodic) = bc
             @kernel function q!(x)
                 i = @index(Global)
             end
@@ -164,9 +164,9 @@ end
 
 # NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
 # the learned-model template runs in models.jl, on every backend (test_model on 2 ranks)
-scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template =
+scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template, component_template =
     Module(:scheme_template), Module(:algorithm_template), Module(:monitor_template), Module(:bc_template),
-    Module(:model_template), Module(:pde_template), Module(:source_template)
+    Module(:model_template), Module(:pde_template), Module(:source_template), Module(:component_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end
@@ -183,9 +183,8 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
     U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
     function matrix(s)
-        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
+        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh)
         discretise!(mesh, eqn, (U,))
-        update_equation!(eqn)
         apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
@@ -215,6 +214,9 @@ end
 
 CPU_RUN && @testset "source template runs" begin
     Base.include(source_template, joinpath(TEMPLATES, "source_template.jl"))
+end
+CPU_RUN && @testset "component template runs" begin
+    Base.include(component_template, joinpath(TEMPLATES, "component_template.jl"))
 end
 
 # three solves per pass are logged as one entry per step, with the iterations of all three; the step reports the

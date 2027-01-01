@@ -156,7 +156,7 @@ if !is_distributed(TB)
             sim = run!(Simulation(model, config; kw...))
             [Array(sim[n].values) for n ∈ (:T, :p, :rho)]
         end
-        for (e, ts) ∈ ((SensibleEnthalpy, nothing), (SensibleEnthalpy, CrankNicolson()), (InternalEnergy, nothing))
+        for (e, ts) ∈ on_device(((SensibleEnthalpy, nothing), (SensibleEnthalpy, CrankNicolson()), (InternalEnergy, nothing)), 2)
             @test all(map((a, b) -> isapprox(a, b; rtol=1e-10), fields(gas, e, ts), fields(IdealGas(cp=1005.0, gamma=1.4,
                 nu=1e-4), e, ts)))
         end
@@ -254,16 +254,6 @@ end
 @testset "rotating solid: a linear T convected by the prescribed flux is exact" begin
     T = on_backend(spinning; rtol=1e-10)
     @test T ≈ [spin_exact(c) for c ∈ SPIN.cells.centre] rtol=1e-10
-end
-
-# NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields
-function lke_fields(tb)
-    model, config, kw = incompressible(tb; iterations=4, turbulence=KOmegaLKE(Tu=0.01), variant=true)
-    sim = run!(Simulation(model, config; kw...))
-    [SVector(k, ω, kl, νt) for (k, ω, kl, νt) ∈ zip((gather_cells(tb, model.domain, sim[n].values) for n ∈ (:k, :omega, :kl, :nut))...)]
-end
-@testset "KOmegaLKE matches the serial run" begin
-    on_backend(lke_fields; rtol=1e-8)
 end
 
 # NEW SECTION: the feature layer on every backend
@@ -418,13 +408,15 @@ if TB.name === :cpu
         cellvalues(p) = [p[i] for i ∈ eachindex(γ)]
         @test cellvalues(rans.νω.field) ≈ nu .+ σω .* γ .* kn ./ ωn rtol=1e-12
         @test cellvalues(rans.νk.field) ≈ nu .+ σk .* γ .* kn ./ ωn rtol=1e-12
-        (nueffkL, nueffk, nueffω) = (rans.νkL.result, rans.νk.result, rans.νω.result)
         wall, inlet = patch(LKEM, :bottom), patch(LKEM, :left)
-        @test all(f -> nueffkL.values[f] ≈ nu && nueffk.values[f] ≈ nu && nueffω.values[f] ≈ nu, wall) # k = kl = 0
         c = LKEM.boundary_cellsID[inlet]
-        @test nueffk.values[inlet] ≈ nu .+ σk .* γ[c] .* k ./ ω rtol=1e-12
-        @test nueffω.values[inlet] ≈ nu .+ σω .* γ[c] .* k ./ ω rtol=1e-12
-        @test nueffkL.values[inlet] ≈ nu .+ σkL .* sqrt(kl) .* y[c] rtol=1e-12
+        # the three diffusivities share one face buffer: each is checked right after its interpolation
+        for (ν, boundary) ∈ ((rans.νk, nu .+ σk .* γ[c] .* k ./ ω), (rans.νω, nu .+ σω .* γ[c] .* k ./ ω),
+                (rans.νkL, nu .+ σkL .* sqrt(kl) .* y[c]))
+            interpolate!(ν)
+            @test all(f -> ν.result.values[f] ≈ nu, wall) # k = kl = 0
+            @test ν.result.values[inlet] ≈ boundary rtol=1e-12
+        end
         # the production per unit νt S² = 2 dev(S):dev(S) is the double contraction 2∇U:dev(S), not a matrix product
         Pk = cellvalues(rans.S2)
         Sd(g) = 0.5*(g + g') - tr(g)/3*I
@@ -494,13 +486,13 @@ if TB.name === :cpu
             term = Divergence(S, mdotf, phi)
             @test all(internal) do f
                 o, n = faces[f].ownerCells
-                ac, an = scheme!(term, nothing, cells, faces, nothing, n, 1, 0, 0, f, nothing, nothing)
+                ac, an, _ = XCALibre.Discretise.face_coeffs(term, XCALibre.Discretise.OrientedFace(faces, cells, f, Int8(1)), o, n, mesh.face_gDiff)
                 mdotf.values[f]*phif.values[f] ≈ ac*phi.values[o] + an*phi.values[n]
             end
         end
         phif, phiu = FaceScalarField(mesh), FaceScalarField(mesh)
         MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, Upwind())
-        interpolate!(mesh, phiu, phi, Upwind(), mdotf, ())
+        interpolate!(mesh, phiu, phi, Upwind(), mdotf)
         @test phif.values[internal] == phiu.values[internal]
     end
 
@@ -539,9 +531,8 @@ if TB.name === :cpu
 
     # K crosses a periodic seam as h does: with h + K uniform, ∇h + ∇K = 0 in every cell (K was zero-gradient there)
     @testset "kinetic-energy gradient across a periodic seam" begin
-        mesh = test_mesh_2d(12, 10)
-        lr = D.periodic_pair(Periodic(:left, :right), mesh)
-        bcs = bind_patches((he=[lr..., Zerogradient(:bottom), Zerogradient(:top)],), mesh)
+        mesh = connect(test_mesh_2d(12, 10), [(:left, :right)])
+        bcs = bind_patches((he=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), mesh)
         K = ScalarField(mesh); K.values .= [2 + 100sum(abs2, c - SVector(0.05, 0.6, 0.0)) for c ∈ mesh.cells.centre]
         he = ScalarField(mesh); he.values .= 5 .- K.values
         g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, mesh, nothing, bcs.he)

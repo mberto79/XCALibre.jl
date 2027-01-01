@@ -21,6 +21,12 @@ end
 cf_scalar(x, t, i) = 0.2*x[2] + t
 cf_vector(x, t, i) = SVector(0.3 + x[2], -0.2*x[1], 0.1)
 
+# as a solid region binds it, and the fields it reads there
+const OUTER_WALL = (bc = ExternalWall(:left; h=5.0, T_inf=290.0, emissivity=0.8, T_rad=280.0);
+    ExternalWall(bc.patch, bc.value, bc.extra_flux, XCALibre.ModelPhysics.ConductionSide(nothing)))
+solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kf=(k = FaceScalarField(m); k.values .= 2; k))
+read_by(bc) = bc isa ExternalWall ? solid_fields(CT_MESH) : (;)
+
 # every built-in kind but the periodic pair (its own bodies until stage 12), on the patch test_bc puts it on
 const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), DirichletFunction(:left, cf_vector),
     FixedTemperature(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
@@ -28,7 +34,7 @@ const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), Di
     RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
     Wall(:left, [0.4, 0.0, 0.0]), Wall(:left), KWallFunction(:left), OmegaWallFunction(:left), NutWallFunction(:left),
     NutMixingLengthWallFunction(:left), InletOutlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:left, 2.0),
-    Robin(:left; a=2.0, b=0.5, value=1.5))
+    Robin(:left; a=2.0, b=0.5, value=1.5), OUTER_WALL)
 const VECTOR_KINDS = (DirichletFunction, RotatingWall, Slip, Symmetry)
 _vector_kind(bc) = any(T -> bc isa T, VECTOR_KINDS) && !(bc isa DirichletFunction && bc.value === cf_scalar) ||
     (hasproperty(bc, :value) && bc.value isa AbstractVector)
@@ -40,9 +46,9 @@ TB.name === :cpu && @testset "boundary condition contract" begin
     @test_throws XCALibre.ModelFramework.MissingMethodError bind_patches((p=[NoLawBC(:left, 0.0),
         Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), CT_MESH)
     @test Set(nameof(typeof(bc)) for bc ∈ BC_KINDS) == Set(nameof(T) for T ∈ bc_leaves(AbstractBoundary)
-        if Base.moduleroot(parentmodule(T)) === XCALibre && !(T <: XCALibre.Discretise.AbstractPeriodic))
+        if Base.moduleroot(parentmodule(T)) === XCALibre && T ∉ (Periodic, XCALibre.Simulate.InterfaceCondition)) # the law of an interface: test_interface
     for bc ∈ BC_KINDS
-        test_bc(bc; vector=_vector_kind(bc), float_types=(Float64,))
+        test_bc(bc; vector=_vector_kind(bc), fields=read_by(bc), float_types=(Float64,))
     end
     test_bc(Symmetry(:left); vector=false, float_types=(Float32,))
     test_bc(InletOutlet(:left, [1.0, 0.0, 0.0]); float_types=(Float32,))
@@ -67,10 +73,10 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     bcs = specialise(bind_data(bind_patches((U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
         Symmetry(:bottom), Zerogradient(:top)],), m), (; U, mdotf), m).U, U, m, :U)
     eqn = (Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
-        VectorEquation(m, bcs)
+        VectorEquation(m)
     A = XCALibre.ModelFramework._A(eqn)
-    args = (eqn.model.terms, m.faces, m.cells, m.boundary_cellsID, XCALibre.ModelFramework._colval(A),
-        XCALibre.ModelFramework._rowptr(A), XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz, eqn.equation.bx, XDir(), 0.0)
+    args = (eqn.model.terms, m.faces, m.boundary_cellsID, XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz,
+        eqn.equation.bx, XDir(), 0.0)
     D = XCALibre.Discretise
     shared, io = D.shared(bcs), only(D.dependent(bcs))
     nb = length(m.boundary_cellsID)
@@ -131,7 +137,7 @@ if TB.name === :cpu
         Uf = FaceVectorField(mesh)
         n = original.normal
         for bc ∈ (slip, symmetry)
-            XCALibre.Discretise.boundary_interpolation!(bc, Uf, U, mesh.faces, mesh.cells, mesh.boundary_cellsID, 0.0, fID)
+            XCALibre.Discretise.boundary_interpolation!(bc, Uf, U, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
             @test Uf[fID] ≈ U[cID] - dot(U[cID], n)*n
             @test dot(Uf[fID], n) ≈ 0.0 atol=10eps(Float64)
         end
@@ -139,7 +145,7 @@ if TB.name === :cpu
         phi = ScalarField(mesh)
         initialise!(phi, 7.0)
         phif = FaceScalarField(mesh)
-        XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, mesh.faces, mesh.cells, mesh.boundary_cellsID, 0.0, fID)
+        XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
         @test phif[fID] == phi[cID]
 
         ex_ap, ex_su = coef(extrapolated, bc_args(Laplacian{Linear}(ConstantScalar(2.0), phi), cID, mesh.cells, faces, fID, 1, nothing))
@@ -238,7 +244,7 @@ end
 # -∇·∇φ = 0 assembled with BCs and solved directly
 function nf_laplace(mesh, BCs; time)
     T = ScalarField(mesh)
-    model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, BCs)
+    model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh)
     discretise!(mesh, model, (T,))
     apply_boundary_conditions!(mesh, model, BCs, nothing, time)
     Matrix(model.equation.A.parent) \ copy(model.equation.b)
@@ -339,32 +345,43 @@ end
             end
         end
 
-        # density-based solver: ghosts mirror φ_P + g δ (temperature ghost is the face value), heat flux κ g or the fixed q
-        @testset "ghost states and wall heat flux" begin
-            S = XCALibre.Solvers
+        # the terms of a gas state: every condition gives its ghost state and heat flow by its law
+        @testset "boundary fluxes of a gas state" begin
+            D = XCALibre.Discretise
             mesh = test_mesh_2d(4, 4; integer_type=Int64)
             (; faces, boundary_cellsID) = mesh
             top = mesh_patch_faces(mesh, :top)
-            bs, bv = NeumannFunction(BP(4, top), nf_gs), NeumannFunction(BP(4, top), nf_gv_ghost)
-            b0, b0v = NeumannFunction(BP(4, top), nf_zero), NeumannFunction(BP(4, top), nf_zero3)
-            zg = Zerogradient(BP(4, top), 0)
-            T = ScalarField(mesh); T.values .= 300.0
-            UL, pL, TL, n = SVector(1.0, 2.0, 0.0), 1.0e5, 300.0, SVector(0.0, 1.0, 0.0)
+            U, T, p, rho = VectorField(mesh), ScalarField(mesh), ScalarField(mesh), ScalarField(mesh)
+            initialise!(U, [1.0, 2.0, 0.0]); T.values .= 300.0; p.values .= 1.0e5; rho.values .= 1.2
+            gradU = TensorField(mesh)
+            Uf = FaceVectorField(mesh); initialise!(Uf, [1.0, 2.0, 0.0])
+            κ = fill(0.03, length(faces))
+            g = (; U, T, p, rho, gradU, Uf, gamma=1.4, R=287.0)
+            step = (; time=2.0)
+            W = StateField((; rho, rhoU=U, rhoE=p))
+            inviscid, viscous = InviscidFlux(Rusanov(), Upwind(), W, g), ViscousFlux(zero(κ), κ, W, g)
+            flux(t, face, bcs...) = D.patch_flux(t, NamedTuple{(:U, :p, :T)}(bcs), face, step)
+            P = BP(4, top)
+            zg, wall = Zerogradient(P, 0), Wall(P, SVector(0.0, 0.0, 0.0))
+            bv, bs = NeumannFunction(P, nf_gv_ghost), NeumannFunction(P, nf_gs)
+            γ, UP, pP, TP = 1.4, U[1], 1.0e5, 300.0
             for (i, fID) ∈ enumerate(top)
-                face, δ, c = faces[fID], faces.delta[fID], faces.centre[fID]
-                @test S.ghost_velocity(bv, face, UL, n, 2.0, i) ≈ UL + 2δ*nf_gv_ghost(c, 2.0, i)
-                @test S.ghost_pressure(bs, face, pL, n, 2.0, i) ≈ pL + 2δ*nf_gs(c, 2.0, i)
-                @test S.ghost_temperature(bs, face, TL, 2.0, i) ≈ TL + δ*nf_gs(c, 2.0, i)
-                @test S.ghost_velocity(b0v, face, UL, n, 2.0, i) == S.ghost_velocity(zg, face, UL, n, 2.0, i)
-                @test S.ghost_pressure(b0, face, pL, n, 2.0, i) == S.ghost_pressure(zg, face, pL, n, 2.0, i)
-                @test S.ghost_temperature(b0, face, TL, 2.0, i) == S.ghost_temperature(zg, face, TL, 2.0, i)
-                cID = boundary_cellsID[fID]
-                bf = XCALibre.Discretise.BoundaryFace(faces, fID, cID, i)
-                @test S.wall_heat_flux(bs, 0.03, T, bf, 2.0) ≈ 0.03*nf_gs(c, 2.0, i)
-                @test S.wall_heat_flux(b0, 0.03, T, bf, 2.0) == 0.0
-                @test S.wall_heat_flux(FixedHeatFlux(BP(4, top), 50.0), 0.03, T, bf, 2.0) == 50.0
-                @test S.wall_heat_flux(Empty(BP(4, top), 0), 0.03, T, bf, 2.0) == 0.0
-                @test S.heat_flux(zg, nothing, 0.03, 300.0, bf) == 0.0 # a periodic face: the pair's flux
+                face = D.BoundaryFace(faces, fID, boundary_cellsID[fID], i)
+                (; delta, centre, area, normal) = face
+                gs = nf_gs(centre, 2.0, i)
+                # velocity and pressure mirrored about the face value, the temperature the face value itself
+                pR = pP + 2delta*gs
+                ghost = XCALibre.ModelPhysics.riemann_flux(Rusanov(), UP, UP + 2delta*nf_gv_ghost(centre, 2.0, i), pP, pR, 1.2,
+                    XCALibre.ModelPhysics.gas_density(pR, TP + delta*gs, 287.0), normal, area, γ)
+                @test all(flux(inviscid, face, bv, bs, bs) .≈ ghost)
+                @test flux(inviscid, face, wall, bs, bs) == (0.0, pP*area*normal, 0.0)
+                @test flux(inviscid, face, Slip(P, 0), bs, bs) == (0.0, pP*area*normal, 0.0)
+                @test flux(inviscid, face, Empty(P, 0), Empty(P, 0), Empty(P, 0)) == (0.0, zero(normal), 0.0)
+                @test flux(inviscid, face, zg, Robin(P, (; a=1.0, b=0.0, value=2.0e5)), zg) == flux(inviscid, face, zg, Dirichlet(P, 2.0e5), zg)
+                for (bc, q) ∈ ((bs, 0.03*gs), (NeumannFunction(P, nf_zero), 0.0), (FixedHeatFlux(P, 50.0), 50.0),
+                        (Empty(P, 0), 0.0), (Dirichlet(P, 310.0), 0.03*10/delta), (Robin(P, (; a=1.0, b=0.0, value=310.0)), 0.03*10/delta))
+                    @test last(flux(viscous, face, zg, zg, bc)) ≈ q*area
+                end
             end
         end
     end
@@ -459,7 +476,7 @@ const ROBIN_LIMITS = (
 function robin_equation(mesh, bcs, terms; fields=(;))
     bcs = XCALibre.Discretise.bind_data(bind_patches((T=bcs,), mesh), fields, mesh).T
     T = ScalarField(mesh)
-    eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bcs)
+    eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh)
     discretise!(mesh, eqn, (T,); clock=Clock(Float64; dt=1.0))
     apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0)
     eqn.equation

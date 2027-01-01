@@ -30,6 +30,11 @@ _frame(::VectorField, region) = frame_flux(region)
 _frame(φ, region) = nothing
 _face_buffer(::AbstractScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
+_face_buffer(W::StateField, mesh) = StateField(map(f -> _face_buffer(f, mesh), W.fields))
+
+# cell and face values like φ written and read inside one call (`grad!`, `flux!`): the region's pooled fields of their kind
+cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, field_kind(φ)))
+face_work(region, φ, mesh=region_mesh(region)) = pooled(() -> _face_buffer(φ, mesh), region, (face_work, field_kind(φ)))
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
 Base.broadcastable(v::FaceView) = v.result
 Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
@@ -45,12 +50,14 @@ function interpolate!(v::FaceView)
     nothing
 end
 
-# the boundary faces of φf from a boundary expression, or (nothing) the cell values
-Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) = nothing
+# the boundary faces of φf from a boundary expression, or left as they are (nothing); a pair takes its interior value
+Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) =
+    isempty(mesh.connections) ? nothing : correct_boundaries!(mesh, φf, φ, (), time)
 function Discretise.correct_boundaries!(mesh, φf, φ, b::Pointwise, time)
     foreach_face(mesh.boundary_cellsID) do f
         @inbounds φf[f] = b[f]
     end
+    correct_boundaries!(mesh, φf, φ, nothing, time)
 end
 
 """
@@ -81,37 +88,37 @@ end
 
 """
     interpolate!(mesh, φf, φ)
-    interpolate!(mesh, φf, φ, scheme, flux, bcs; grad=nothing)
+    interpolate!(mesh, φf, φ, scheme, flux; grad=nothing)
     interpolate!(mesh, φf, φ, scheme, flux, bcs, time; grad=nothing)
 
 Fills `φf` on `mesh` with the face values of the scalar or vector field `φ` given by the convection scheme
 `scheme` (`Linear()`, `Upwind()`, `TVD(VanLeer())`, ...) for the face flux `flux` (`nothing` when
 the scheme does not read it). `grad` is the cell gradient of `φ`, needed by a scheme that
-`requires` it. Interior faces and the face pairs of the periodic patches in `bcs` take the
-scheme's value. Boundary faces take the values of `bcs` at `time`; without `time` they take the
-cell value. `interpolate!(mesh, φf, φ)` is linear, with cell values on boundary faces.
+`requires` it. Interior faces and the face pairs of `mesh.connections` take the scheme's value. Boundary
+faces take the values of `bcs` at `time`, or the cell value without them. `interpolate!(mesh, φf, φ)` is linear.
 """
-interpolate!(mesh::AbstractMesh, phif, phi) = interpolate!(mesh, phif, phi, Linear(), nothing, ())
+interpolate!(mesh::AbstractMesh, phif, phi) = interpolate!(mesh, phif, phi, Linear(), nothing)
 # the face value of a constant is the constant, set at bind
 interpolate!(mesh::AbstractMesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
 interpolate_harmonic!(mesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
 
-function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs; grad=nothing)
+function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)
-    connection_loop!(_scheme_pair!, mesh, bcs, phif, phi, scheme, flux, grad)
+    connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad)
 end
 
-# the periodic boundary values are overwritten by the connections' values
+# the pairs take the scheme's value in place of the linear one of `correct_boundaries!`
 function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs, time; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)
     correct_boundaries!(mesh, phif, phi, bcs, time)
-    connection_loop!(_scheme_pair!, mesh, bcs, phif, phi, scheme, flux, grad)
+    connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad)
 end
 
 function _face_values!(mesh, phif, phi, scheme, flux, grad)
     isnothing(grad) && !isempty(requires(scheme)) && throw(ArgumentError(
         "$(typeof(scheme)) requires the cell gradient of the interpolated field: pass `grad`"))
     (; faces, cells) = mesh
+    read_ghosts!(mesh, phi)
     launch!(_interpolate_faces!, length(phif), phif, phi, scheme, flux, grad, faces, cells)
 end
 
@@ -123,21 +130,24 @@ end
 end
 
 @inline function _scheme_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi, scheme, flux, grad)
-    face = ConnectionFace(faces, cells, fID, cID, pcID, transform)
+    face = ConnectionFace(faces, cells, fID, pfID, cID, pcID, transform)
     phif[fID] = phif[pfID] = face_value(scheme, face, _face_flux(flux, fID), CellPair(phi, grad, cID, pcID))
 end
 
 """
     interior_face_values!(f, mesh, φf)
 
-Sets `φf` on each interior face of `mesh` to `f(face, fID, P, N)`: `face` the face oriented from its owner `P` to
-`N`. Boundary faces are left as they are.
+Sets `φf` on each face between two cells of `mesh` to `f(face, fID, P, N)`: `face` the face oriented from its owner `P`
+to `N`, or the pair of a connection, whose two faces take the value. Other boundary faces are left as they are.
 """
 function interior_face_values!(f::F, mesh, φf) where F
     (; faces, cells, boundary_cellsID) = mesh
     nb = length(boundary_cellsID)
     launch!(_interior_face_values!, length(faces) - nb, f, φf, faces, cells, nb)
+    connection_loop!(_pair_face_values!, mesh, φf, f)
 end
+@inline _pair_face_values!(fID, pfID, cID, pcID, transform, faces, cells, φf, f) =
+    (φf[fID] = φf[pfID] = f(ConnectionFace(faces, cells, fID, pfID, cID, pcID, transform), fID, cID, pcID); nothing)
 
 @kernel inbounds=true function _interior_face_values!(f, φf, faces, cells, nb)
     i = @index(Global)
@@ -151,31 +161,9 @@ end
 
 ## HARMONIC SCALAR INTERPOLATION
 
-function interpolate_harmonic!(mesh, phif::FaceScalarField, phi::ScalarField)
-    vals = phi.values
-    fvals = phif.values
-    (; cells, faces) = mesh
-
-    launch!(interpolate_harmonic_Scalar!, length(faces), fvals, vals, cells, faces)
-end
-
-@kernel function interpolate_harmonic_Scalar!(fvals, vals, cells, faces)
-    # Define index for thread
-    i = @index(Global)
-
-    @inbounds begin
-        # Deconstruct faces to use weight and ownerCells in calculations
-        ownerCells = faces.ownerCells[i]
-
-        # Calculate initial values based on index queried from ownerCells
-        owner1 = ownerCells[1]
-        owner2 = ownerCells[2]
-        phi1 = vals[owner1]
-        phi2 = vals[owner2]
-
-        fvals[i] = 2*((phi1*phi2)/(phi1+phi2))
-    end
-end
+interpolate_harmonic!(mesh, phif::FaceScalarField, phi::ScalarField) = face_term!(mesh, phif, _harmonic, phi; partner=identity)
+# in series over the two distances to the face, w that of N over their sum
+@inline _harmonic(face, φ) = (a = φ[face.P]; b = φ[face.N]; w = face.weight; (a*b)/(w*a + (1 - w)*b))
 
 # NEW SECTION: the flux of face values
 

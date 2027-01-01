@@ -39,5 +39,5 @@ end
 
 # the assembled diagonal entries and right-hand sides
 _rows(e) = e.unknown isa AbstractVectorField ?
-    (Array(_nzval(e.eqn.equation.A0)), Array(e.eqn.equation.bx), Array(e.eqn.equation.by), Array(e.eqn.equation.bz)) :
+    (Array(_nzval(e.eqn.equation.A)), Array(e.eqn.equation.bx), Array(e.eqn.equation.by), Array(e.eqn.equation.bz)) :
     (Array(_nzval(e.eqn.equation.A)), Array(e.eqn.equation.b))

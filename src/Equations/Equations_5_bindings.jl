@@ -6,7 +6,8 @@ export grad, face, node, Bindings, bind!
 
 Description of the gradient of the cell field `φ`. `bind!(b, grad(φ))` returns the bound `Grad`
 with the gradient scheme, limiter and boundary conditions of `φ`; `limited=false` binds the raw
-gradient (no limiter). `buffer` is the face field for the boundary values (a new one if not given).
+gradient (no limiter). `buffer` is the face field for the boundary values, given when they are read after
+`grad!` (else the region's face work array); a gradient bound before with another buffer is an error.
 With a field name it is a dependency (`dependencies(::Type{<:MySource}) = (gT = grad(:T),)`): the
 gradient the owner of the field refreshes, else one bound for and refreshed by the reader.
 """
@@ -28,8 +29,7 @@ face(φ::AbstractField; bcs=nothing, buffer=nothing) = FaceDescription(φ, bcs, 
 
 Description of the node values of the cell field `φ` (scalar, vector or tensor; a field of the bindings
 or any other, such as a gradient). `bind!` returns the bound `NodeView`, whose `interpolate!` fills
-it: each node the mean of the cells around it, across the periodic pairs of the bindings' boundary
-conditions and the ranks. `buffer` is the node field written (a new one if not given).
+it: each node the mean of the cells around it, across the connections of the mesh and the ranks. `buffer` is the node field written (a new one if not given).
 """
 node(φ::AbstractField; buffer=nothing) = NodeDescription(φ, buffer)
 
@@ -47,7 +47,12 @@ Base.div(flux::Union{FaceScalarField,FaceVectorField}; result=nothing) = DivDesc
 The bound object of a `grad`, `face`, `node` or `div` description. An identical earlier request returns
 the same object.
 """
-bind!(b::Bindings, d::GradDescription) = get!(() -> bound_grad(b, d), b.bound, _key(b, d))
+function bind!(b::Bindings, d::GradDescription)
+    g = get!(() -> bound_grad(b, d), b.bound, _key(b, d))
+    isnothing(d.buffer) || g.buffer === d.buffer || throw(ArgumentError(
+        "grad($(_name(b, d.field))) is bound with another face buffer; the reader of its face values binds it first"))
+    g
+end
 
 # the gradient of a description with the schemes and conditions of its field, not kept in `b`
 function bound_grad(b::Bindings, d::GradDescription)
@@ -62,7 +67,7 @@ function bind!(b::Bindings, d::FaceDescription)
     get!(() -> FaceView(d.field; b.common..., bcs=_face_bcs(b, d.bcs), _buffer(d.buffer)...), b.bound, _key(b, d))
 end
 bind!(b::Bindings, d::NodeDescription) =
-    get!(() -> NodeView(d.field; b.common..., bcs=b.boundaries, _buffer(d.buffer)...), b.bound, _key(b, d))
+    get!(() -> NodeView(d.field; b.common..., _buffer(d.buffer)...), b.bound, _key(b, d))
 bind!(b::Bindings, d::DivDescription) =
     get!(() -> Div(d.flux; mesh=b.common[:mesh], _result(d.result)...), b.bound, _key(b, d))
 

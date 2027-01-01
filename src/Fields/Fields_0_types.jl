@@ -3,7 +3,7 @@ export ScalarFloat, ConstantScalar, ConstantVector
 export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField, FaceTensor
-export NodeScalarField, NodeVectorField, NodeTensorField
+export NodeScalarField, NodeVectorField, NodeTensorField, StateField
 export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr, cross_matrix
 export initialise!
 
@@ -288,6 +288,12 @@ parts(f::AbstractScalarField) = (f,)
 parts(f::AbstractVectorField) = (f.x, f.y, f.z)
 parts(f::AbstractTensorField) = (f.xx, f.xy, f.xz, f.yx, f.yy, f.yz, f.zx, f.zy, f.zz)
 parts(f::SymmetricTensorField) = (f.xx, f.xy, f.xz, f.yy, f.yz, f.zz)
+# the value arrays of the parts of a field, an array or each of a tuple, in order
+arrays(f::AbstractField) = map(c -> c.values, parts(f))
+arrays(::Union{ConstantScalar,ConstantVector}) = ()
+arrays(a::AbstractArray) = (a,)
+arrays(t::Tuple) = (arrays(first(t))..., arrays(Base.tail(t))...)
+arrays(::Tuple{}) = ()
 # the component names of `parts(f)`
 part_names(f::AbstractVectorField) = ("x", "y", "z")
 part_names(f::AbstractTensorField) = ("xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz")
@@ -458,8 +464,34 @@ export exchange!
     exchange!(mesh, φ)
 
 Fills the ghost cells of `φ` with their owners' values on a distributed `mesh` (or the mesh of a
-region); does nothing on a serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one
+region); does nothing on a serial mesh. `φ` is a field or a tuple of fields, sent as one
 message. Framework operations exchange their results themselves; call it only after a hand-written
 kernel that fills a field on owned cells and is followed by a read of neighbour values.
 """
 @inline exchange!(::Union{Mesh2,Mesh3}, x) = nothing
+
+# NEW SECTION: the state of several equations
+
+"""
+    StateField((; rho, rhoU, rhoE))
+
+Several cell fields advanced together as one unknown, the conserved state of a gas: `W[i]` is the tuple of their
+values in cell `i`, `W.fields` the fields by name.
+"""
+struct StateField{F<:NamedTuple} <: AbstractField
+    fields::F
+end
+Adapt.adapt_structure(to, W::StateField) = StateField(map(f -> adapt(to, f), W.fields))
+
+Base.@propagate_inbounds Base.getindex(W::StateField, i::Integer) = map(f -> f[i], values(W.fields))
+Base.@propagate_inbounds Base.setindex!(W::StateField, w::Tuple, i::Integer) = (map((f, x) -> (f[i] = x; nothing), values(W.fields), w); W)
+Base.zero(W::StateField) = StateField(map(zero, W.fields))
+Base.copyto!(a::StateField, b::StateField) = (foreach(copyto!, values(a.fields), values(b.fields)); a)
+parts(W::StateField) = _flat(map(parts, values(W.fields)))
+_flat(t::Tuple) = (first(t)..., _flat(Base.tail(t))...)
+_flat(::Tuple{}) = ()
+value_type(W::StateField) = value_type(first(W.fields))
+
+# what two fields share when a work array of one serves the other
+field_kind(φ::AbstractField) = (nameof(typeof(φ)), length(parts(φ)))
+field_kind(W::StateField) = map(field_kind, values(W.fields))

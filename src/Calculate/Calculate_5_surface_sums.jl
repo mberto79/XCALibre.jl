@@ -3,26 +3,38 @@ export surface_sum!, reconstruct!
 # NEW SECTION: sums over the faces of each cell
 
 """
-    surface_sum!(g, result, mesh; op=+, init=zero, boundary=g)
+    surface_sum!(g, result, mesh; op=+, init=zero, boundary=g, pair=nothing)
 
 Reduces over the faces `f` of each cell `i`: `result[i] = op(…op(init(result[i]), g(f, s, i, j))…)`, with `s` the
 sign that turns the normal of `f` out of `i` (`1` on a boundary face) and `j` the cell across (`i` on a boundary
 face). A cell's interior faces come first, then its boundary faces, each in face order; `boundary`, when given, takes
 the place of `g` on boundary faces, so the interior kernel holds none of its data (boundary conditions), and
-`boundary=nothing` leaves them out (a face whose cell across is itself adds nothing to a `max`). `result` and
+`boundary=nothing` leaves them out (a face whose cell across is itself adds nothing to a `max`). `pair(side)`, when
+given, takes that of `boundary` on the faces of `mesh.connections` (also with `boundary=nothing`), `side` the pair seen
+from cell `i`. `result` and
 the values of `g` may be tuples, reduced elementwise (`op` too may be a tuple). No halo exchange.
 """
-function surface_sum!(g::G, result, mesh; op::O=+, init::I=zero, boundary::B=g) where {G,O,I,B}
+function surface_sum!(g::G, result, mesh; op::O=+, init::I=zero, boundary::B=g, pair=nothing) where {G,O,I,B}
     # init=zero reads result[i] for its type only: a dead load the compiler drops
     (; cells, cell_faces, cell_nsign, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_sum_cell_faces!, length(cells), result, g, op, init, cells.faces_range, cell_faces, cell_nsign,
         faces.ownerCells)
-    isnothing(boundary) || launch!(_sum_patch_faces!, length(boundary_cells), result, boundary, op, boundary_cells,
+    isnothing(boundary) && (isnothing(pair) || isempty(mesh.connections)) || launch!(_sum_patch_faces!, length(boundary_cells), result, _or_pair(pair, boundary, mesh), op, boundary_cells,
         boundary_cell_faces_range, boundary_cell_faces)
     result
 end
 
-@kernel inbounds=true function _sum_cell_faces!(result, g, op, init, ranges, cell_faces, cell_nsign, ownerCells)
+_or_pair(::Nothing, boundary, mesh) = boundary
+function _or_pair(pair::H, boundary::B, mesh) where {H,B}
+    (; connections, faces, cells, boundary_cellsID) = mesh
+    (f, s, i, j) -> is_paired(connections.pair, f) ? pair(pair_side(connections, faces, cells, boundary_cellsID, f)) :
+        _boundary_term(boundary, f, s, i, j)
+end
+@inline _boundary_term(::Nothing, f, s, i, j) = nothing
+@inline _boundary_term(boundary, f, s, i, j) = boundary(f, s, i, j)
+
+# `op` and `init` are only passed on here: without a type parameter each cell would dispatch on them
+@kernel inbounds=true function _sum_cell_faces!(result, g, op::O, init::I, ranges, cell_faces, cell_nsign, ownerCells) where {O,I}
     i = @index(Global)
     acc = _each(init, _value(result, i))
     for k ∈ ranges[i]
@@ -33,12 +45,13 @@ end
     _store!(result, i, acc)
 end
 
-@kernel inbounds=true function _sum_patch_faces!(result, g, op, boundary_cells, ranges, boundary_cell_faces)
+@kernel inbounds=true function _sum_patch_faces!(result, g, op::O, boundary_cells, ranges, boundary_cell_faces) where O
     b = @index(Global)
     i = boundary_cells[b]
     acc = _value(result, i)
     for k ∈ ranges[b]
-        acc = _each(op, acc, g(boundary_cell_faces[k], one(Int8), i, i))
+        v = g(boundary_cell_faces[k], one(Int8), i, i)
+        v === nothing || (acc = _each(op, acc, v))
     end
     _store!(result, i, acc)
 end
@@ -60,7 +73,8 @@ end
 
 The cell vectors `U` whose face components best fit the face flux `flux` (least squares over every face of a cell):
 `(Σ_f |S_f| n_f n_fᵀ) U = Σ_f flux_f n_f`. On a 2D mesh the in-plane system is solved and U_z = 0; a cell whose
-system is singular gets zero. `moments` holds the two sums and may be shared by several reconstructions.
+system is singular gets zero. `moments` holds the two sums and may be shared by several reconstructions. On a
+distributed mesh the ghost cells take their owners' `U`.
 """
 function reconstruct!(mesh, U, flux, moments=(SymmetricTensorField(mesh), VectorField(mesh)))
     A, n = mesh.faces.area, mesh.faces.normal
@@ -68,6 +82,7 @@ function reconstruct!(mesh, U, flux, moments=(SymmetricTensorField(mesh), Vector
     M, b = moments
     dims = Val(_mesh_dim(mesh))
     foreach_cell(i -> U[i] = _least_squares(M[i], b[i], dims), U)
+    exchange!(mesh, U) # a ghost's face list is partial
     nothing
 end
 

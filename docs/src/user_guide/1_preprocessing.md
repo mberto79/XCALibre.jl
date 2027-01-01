@@ -71,7 +71,8 @@ In this section we summarise the key limitations of the mesh loaders presented a
 * In 3D only hex, tet and prism elements are supported
 
 #### OpenFOAM mesh files
-* Only ASCII files are supported
+* ASCII and binary files are read, uncompressed
+* `cellZones` are read as cell groups and `faceZones` as face groups, also from a decomposed case; `pointZones` are ignored
 * Boundary groups (`inGroups`) are read and ignored, so they do not need to be deleted manually
 * Boundary information is not preserved (walls, symmetry, etc)
 * 2D setups are not currently supported (but will be)
@@ -95,7 +96,8 @@ mesh_dev = adapt(backend, mesh)
 The shapes are `Box`, `Sphere`, `Cylinder` and `Cone` (a frustum) in 3D, `Rectangle` and `Circle` (an annulus with
 `inner`) in 2D, combined with `∪`, `∩` and `setdiff`. `Box` and `Sphere` with `inside=` are also initial values
 (`initial=(T = Box(lo, hi; inside=350.0, outside=300.0),)`). OpenFOAM `cellZones` and UNV volume groups are read as
-cell groups. Groups are written with the results: as `cellZones` by `Output(format=OpenFOAM())`, and as the cell array
+cell groups. Groups are written with the results: as `cellZones` by `Output(format=OpenFOAM())` (a `constant/polyMesh` that is the
+simulation mesh already stays as it is), and as the cell array
 `cellgroup` (the group's position in `cellgroups(mesh)`, 0 for none) in binary VTK files (the default). A distributed mesh carries its
 groups to every rank, ghost cells included.
 
@@ -109,6 +111,48 @@ XCALibre.Mesh.Sphere
 XCALibre.Mesh.Circle
 XCALibre.Mesh.Cylinder
 XCALibre.Mesh.Cone
+```
+
+## Face groups and baffles
+---
+
+A face group names faces inside the mesh, as a cell group names cells. The name is a label: the faces stay ordinary
+interior faces, the flow crosses them and the results are those of the mesh without the name. A face belongs to one
+group at most.
+
+* In a UNV file, a group of faces (3D) or edges (2D) on the outside of the mesh is a patch, which takes a boundary
+  condition for each field; one inside the mesh is a face group. Every outer face must be in a group.
+* In an OpenFOAM mesh, the interior faces of each of the `faceZones` are a face group. Its outer faces are in a patch
+  already, so a zone with outer faces only (as `createBaffles` leaves) makes no group. The `flipMap` is not kept: a face
+  group has no direction.
+* `add_facegroup!` names faces of any mesh by a shape (a face is in when its centre is; use a thin `Box`), a function
+  or a list of face indices.
+
+`add_baffle` turns a face group into a wall of zero thickness: each face becomes two boundary faces, one per side, in
+the patch of the group's name, and one condition holds on both sides.
+
+```julia
+mesh = UNV3D_mesh("tank.unv")
+add_facegroup!(mesh, :plate, Box([0.499, 0, 0], [0.501, 0.5, 1])) # not needed when the file names the faces
+facegroups(mesh)                 # [:plate => (faces = 128, area = 0.5)]
+mesh = add_baffle(mesh, :plate)  # a new mesh, with the patch :plate
+mesh_dev = adapt(backend, mesh)
+```
+
+Then give `:plate` a condition for each field, such as `Wall(:plate, [0, 0, 0])` on `U`. Groups and baffles are made
+before the mesh is adapted to a backend or distributed. A group of the file with outer and interior faces is an error
+when the case is set up: `add_baffle` makes one patch of them all, or take the interior faces out of the group.
+
+A name never splits a mesh into regions. For a case with several regions, such as conjugate heat transfer, export one
+mesh per region: in Salome, build the mesh on the partitioned geometry so that the faces between the solids match, put
+the volumes of each region in a group, make a mesh of each group with *Copy Mesh*, name the shared faces in both, and
+export each to its own UNV file.
+
+```@docs; canonical=false
+add_facegroup!
+facegroups
+facegroup
+add_baffle
 ```
 
 ## Backend selection
@@ -137,16 +181,15 @@ mesh_dev = mesh # dummy reference to emphasise the mesh in on our chosen dev (or
 
 #### Multi-socket CPUs: NUMA placement
 
-On nodes with several NUMA domains (e.g. two-socket servers), memory is fastest when each thread works on data held in its own domain. Linux places a page in the domain of the thread that first writes it, but the mesh and the sparse matrices are built on a single thread, so without further steps all threads read them from one domain. Following the [KernelAbstractions.jl advice](https://juliagpu.github.io/KernelAbstractions.jl/stable/examples/numa_aware/), pin the threads and pass a static backend to [`activate_multithread`](@ref): fields, equations and matrices are then allocated with it, so each thread first writes the chunk it later works on. Pass the mesh through [`first_touch`](@ref) before building the model to place it the same way:
+On nodes with several NUMA domains (e.g. two-socket servers), memory is fastest when each thread works on data held in its own domain. Linux places a page in the domain of the thread that first writes it, but the mesh and the sparse matrices are built on a single thread, so without further steps all threads read them from one domain. Following the [KernelAbstractions.jl advice](https://juliagpu.github.io/KernelAbstractions.jl/stable/examples/numa_aware/), pin the threads and give the simulation a static backend, `Simulation(model, config; runtime, backend=CPU(static=true))`: its fields, equations and matrices are then allocated so that each thread first writes the chunk it later works on. Pass the mesh through [`first_touch`](@ref) before building the model to place it the same way:
 
 ```julia
 using ThreadPinning
 pinthreads(:cores)                              # threads must stay on their cores
 mesh = # call function to load mesh e.g. UNV3_mesh or FOAM3D_mesh
-backend = CPU(static=true)                      # chunk c of every loop runs on thread c
-activate_multithread(backend)                   # fields and equations are built with this backend
 mesh = first_touch(mesh)                        # place the mesh itself
-mesh_dev = mesh
+# ... build the model and configuration on `mesh`, then
+sim = Simulation(model, config; runtime, backend=CPU(static=true)) # chunk c of every loop runs on thread c
 ```
 
 Results are unchanged; only where the memory lives changes. On a two-socket node with 16 NUMA domains this cut a 10M-cell steady RANS run on 96 threads by 31%; on a single-socket machine it makes no difference. Do not combine it with `numactl --interleave`, which overrides first-touch placement.
@@ -170,6 +213,8 @@ mesh = # call function to load mesh e.g. UNV2_mesh, UNV3_mesh or FOAM3D_mesh
 backend = ROCBackend()
 mesh_dev = adapt(backend, mesh) # make mesh object backend compatible and move to GPU
 ```
+
+Long runs on a GPU with many linear-solver iterations leave small objects in the memory of the host, which Julia clears late: it can grow by several GB. On a machine with little memory, or with several ranks, give Julia a limit, e.g. `julia --heap-size-hint=1500M case.jl`.
 
 ## Workgroup size
 ---

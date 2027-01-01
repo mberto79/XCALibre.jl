@@ -117,7 +117,6 @@ end
 end
 
 atomic_min!(a, i, val) = atomic_replace_while!(<, a, i, val)
-atomic_max!(a, i, val) = atomic_replace_while!(>, a, i, val)
 
 function atomic_replace_while!(better, a, i, val)
     old = a[i]

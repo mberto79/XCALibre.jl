@@ -1,8 +1,8 @@
 using XCALibre
 # using CUDA # or AMDGPU, to run on GPU
 
-# Mach 1.2 cylinder with pressure-based CPISO; `p` needs divergence=Upwind (Linear oscillates at shocks).
-# Solver `limit` clamps on p and he bound the startup transient; for strongly supersonic flow see 2D_cylinder_supersonic.jl.
+# Mach 1.2 cylinder with pressure-based CPISO; `p` needs divergence=Upwind() (Linear() oscillates at shocks).
+# The limits on p and T bound the startup transient, in which the steady solver diverges; for strongly supersonic flow see 2D_cylinder_supersonic.jl.
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 mesh_file = joinpath(grids_dir, "cylinder_d10mm_25mm.unv")
@@ -22,7 +22,7 @@ cv = cp - R
 T_inf = 300.0
 p_inf = 101325.0
 Tref = 0.0
-Mach = 1.4
+Mach = 1.2
 U_inf = Mach*sqrt(gamma*R*T_inf)
 velocity = [U_inf, 0.0, 0.0]
 
@@ -34,8 +34,7 @@ k_inlet = 1.5*(Tu*U_inf)^2
 νt_inlet = k_inlet/ω_inlet
 
 model = Physics(
-    # time = Transient(),
-    time = Steady(),
+    time = Transient(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     turbulence = KOmega(),
     energy = SensibleEnthalpy(Tref=Tref, T_limits=(50.0, 6000.0)),
@@ -87,47 +86,24 @@ boundaries = (
             Slip(:bottom)
         ]
     )
-time = SteadyState # Euler
 
-relax_p = time() isa SteadyState ? 0.4 : 1.00
-relax_U = time() isa SteadyState ? 0.6 : 1.00
-convergence = 1e-8
+setup(; kw...) = SolverSetup(; solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-2, kw...)
 solvers = (
-    U = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=relax_U, rtol=1e-1
-        ),
-    p = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=relax_p, 
-        limit=(0.02*p_inf, 50*p_inf), rtol=1e-1
-        ),
-    he = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=relax_p,
-        rtol=1e-1
-        ),
-    k = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=0.6, rtol=1e-1
-        ),
-    omega = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=0.6, rtol=1e-1
-        )
+    U = setup(),
+    p = setup(limit=(0.02*p_inf, 50*p_inf)),
+    he = setup(),
+    k = setup(),
+    omega = setup()
 )
 
+upwind = Schemes(divergence=Upwind(), gradient=Gauss())
+schemes = (rho = Schemes(), U = upwind, p = upwind, he = upwind, k = upwind, omega = upwind)
 
-schemes = (
-    U = Schemes(divergence=Upwind(), gradient=Gauss()),
-    p = Schemes(divergence=Upwind(), gradient=Gauss()),  # Upwind is required (see notes)
-    he = Schemes(divergence=Upwind(), gradient=Gauss()),
-    k = Schemes(divergence=Upwind(), gradient=Gauss()),
-    omega = Schemes(divergence=Upwind(), gradient=Gauss())
-)
+runtime = Runtime(iterations=2000, dt=Adaptive(initial=1e-8, max_courant=0.5))
 
-dt = time() isa SteadyState ? 1 : 5e-8
-runtime = Runtime(iterations=10000)
-
-config = Configuration(;
-    solvers, schemes, boundaries, initial = (U = velocity, p = p_inf, T = T_inf, k = k_inlet, omega = ω_inlet, nut = νt_inlet), time = time())
+initial = (U = velocity, p = p_inf, T = T_inf, rho = p_inf/(R*T_inf), k = k_inlet, omega = ω_inlet, nut = νt_inlet)
+config = Configuration(; solvers, schemes, boundaries, initial, time = Euler(), algorithm = CPISO())
 
 GC.gc(true)
 
-
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = VTK()), workgroup = workgroup))
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup))

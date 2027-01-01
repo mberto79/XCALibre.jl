@@ -33,6 +33,9 @@ field's or an array's storage. Coefficients and boundary values are converted to
 function value_type end
 value_type(a::AbstractArray) = eltype(a)
 
+# the number itself, without the derivatives it may carry (ForwardDiff extension): for time steps and stop tests
+plain(x::Real) = x
+
 include("Multithread_1_launch.jl")
 
 end # end module

@@ -43,7 +43,6 @@ built_on(::Type{<:CompressibleFamily}) = :flow
 accepts(::Type{<:CompressibleFamily}, fluid) = fluid isa Union{WeaklyCompressible,Compressible}
 writes(::Type{<:CompressibleFamily}) = (:rho, :rhof) # ρ from the equation of state
 restart_flux(solver::Bound{<:CompressibleFamily}) = solver.mdotf
-distributed_ready(::Type{<:CompressibleFamily}) = true
 slots(::Type{<:CompressibleFamily}) = (BeforeFlow(), AfterMomentum(), AfterFlow())
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
@@ -107,7 +106,7 @@ function setup(algorithm::SteadyCompressible, state)
     rDt = algorithm isa CSIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient
     Psi = ScalarField(mesh)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
+    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U, buffer=face_work(state.region, base.Hv))
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     consistent = algorithm isa CSIMPLEC ? (ΔrDf=FaceView(Pointwise(-, rDt, rD); region=state.region), ∇ₙp=NormalGradient(pface)) : (;)
@@ -119,7 +118,6 @@ function compressible_start!(solver)
     (; model, config, mdotf, ∇p, gradU, Psi, Psif, Uface) = solver
     (; rho, rhof) = model.material
     clock = solver.region.clock
-    foreach(φ -> exchange!(model.domain, φ), (solver.U, solver.p, model.energy.he, model.energy.T)) # prime ghosts
     grad!(∇p)
     compressibility!(solver)
     @. rho.values = Psi.values * solver.p.values
@@ -128,7 +126,8 @@ function compressible_start!(solver)
     derived!(ModelPhysics.material(solver))
     prime_face_nut!(model, config.boundaries, clock.time)
     derived!(solver)
-    grad!(gradU) # for the stress term of the first iteration
+    foreach(ModelPhysics.diffusivity!, solver.models)
+    corrected_gradients!(solver) # for the stress term of the first iteration
     nothing
 end
 
@@ -149,7 +148,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     inverse_diagonal!(rD, U_eqn)
     consistent_diagonal!(solver.params, solver)
-    interpolate!(U_eqn.mesh, rhorDf, rDt, Linear(), nothing, boundaries.U)
+    interpolate!(U_eqn.mesh, rhorDf, rDt)
     @. rhorDf.values *= rhof.values
 
     H!(Hv, U_eqn)
@@ -174,7 +173,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
     params(model.flow) isa Compressible && (interpolate!(pface); add_flux!(mdotf, find_term(Divergence, p_eqn), pface))
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, boundaries.U)
-    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
+    corrected_gradients!(solver)
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())

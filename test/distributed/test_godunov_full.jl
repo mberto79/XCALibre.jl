@@ -13,9 +13,9 @@ cases = [
     ("Rusanov Upwind FEuler fixed dt", (flux=Rusanov(), reconstruction=Upwind(), time_stepping=FEuler())),
     ("HLLC MUSCL RK2 adaptive dt", (dt=Adaptive(initial=1e-7, max_courant=0.5),)),
     ("HLLC MUSCL RK3 LTS LeastSquares", (time_stepping=RK3(), gradient=LeastSquares(),
-        dt=LocalTimeStepping(maxCo=0.8, startCo=0.2, ramp=10))),
+        dt=LocalTimeStepping(max_courant=0.8, start_courant=0.2, ramp=10))),
     ("SST HLLC MUSCL RK2 LTS", (sst=true, iterations=20,
-        dt=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=10, turbulence_dt=:mean))),
+        dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=10, turbulence_dt=:mean))),
 ]
 gmesh = rank == 0 ? cylinder_mesh() : nothing
 dm = distribute(gmesh; comm=comm)

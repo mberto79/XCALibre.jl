@@ -5,9 +5,7 @@ function connect_mesh(foamdata, TI, TF)
     
     cell_nodes, cell_nodes_range = connect_cell_nodes(foamdata, TI, TF)
 
-    node_cells, node_cells_range = connect_node_cells(
-        foamdata, cell_nodes, cell_nodes_range, TI, TF
-        )
+    node_cells, node_cells_range = cells_of_nodes(cell_nodes, cell_nodes_range, length(foamdata.points))
         
     face_nodes, face_nodes_range = connect_face_nodes(foamdata, TI, TF)
 
@@ -197,39 +195,4 @@ function connect_face_nodes(foamdata, TI, TF)
     end
 
     return face_nodes, face_nodes_range
-end
-
-function connect_node_cells(foamdata, cell_nodes, cell_nodes_range, TI, TF)
-    n_points = length(foamdata.points)
-    n_cells = length(cell_nodes_range)
-
-    # Pass 1: count cells per node (ascending cID → ascending cell list per node)
-    count = zeros(TI, n_points)
-    for cID ∈ 1:n_cells
-        for ID ∈ @view cell_nodes[cell_nodes_range[cID]]
-            count[ID] += one(TI)
-        end
-    end
-
-    # build offsets and ranges
-    offset = zeros(TI, n_points)
-    node_cells_range = Vector{UnitRange{TI}}(undef, n_points)
-    for n ∈ 1:n_points
-        offset[n] = n == 1 ? zero(TI) : offset[n-1] + count[n-1]
-        node_cells_range[n] = UnitRange{TI}(offset[n]+one(TI), offset[n]+count[n])
-    end
-
-    total = n_points == 0 ? zero(TI) : offset[n_points] + count[n_points]
-    node_cells = Vector{TI}(undef, total)
-
-    # Pass 2: fill in ascending cID order
-    cursor = copy(offset)
-    for cID ∈ 1:n_cells
-        for ID ∈ @view cell_nodes[cell_nodes_range[cID]]
-            cursor[ID] += one(TI)
-            node_cells[cursor[ID]] = TI(cID)
-        end
-    end
-
-    return node_cells, node_cells_range
 end

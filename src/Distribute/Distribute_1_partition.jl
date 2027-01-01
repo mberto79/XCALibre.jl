@@ -52,7 +52,7 @@ end
 
 function partition_cells(mesh, nparts::Integer; cell_pairs=Tuple{Int,Int}[])
     n = length(mesh.cells)
-    nparts == 1 && return ones(Int, n)
+    (nparts == 1 || n < nparts) && return ones(Int, n) # a region too small to cut: the other ranks hold none of it
     parts = if isempty(cell_pairs)
         Int.(Metis.partition(build_dual_graph(mesh), nparts; alg=:KWAY))
     else
@@ -77,6 +77,7 @@ function partition_cells(mesh, nparts::Integer; cell_pairs=Tuple{Int,Int}[])
             super[r] == 0 && (super[r] = (ns += 1))
             super[c] = super[r]
         end
+        ns < nparts && return ones(Int, n)
         (; cells, cell_neighbours) = mesh
         degree = zeros(Int, ns)
         for c ∈ 1:n, j ∈ cells[c].faces_range
@@ -149,11 +150,10 @@ struct _PartIndex{TI}
     mark::Vector{TI}
 end
 
-function _PartIndex(mesh, parts)
+function _PartIndex(mesh, parts, nparts=maximum(parts))
     TI = _get_int(mesh)
     (; faces, boundary_cellsID, nodes) = mesh
     ncells = length(mesh.cells)
-    nparts = maximum(parts)
     n_bfaces = length(boundary_cellsID)
     cell_ptr, cell_list = _bucket(1:ncells, nparts, c -> parts[c])
     part_counts = diff(cell_ptr)
@@ -277,33 +277,15 @@ function extract_subdomain(mesh, parts, part::Integer; comm=MPI.COMM_WORLD, inde
         push!(new_faces, face)
     end
 
-    # node_cells: invert local cell_nodes
-    counts = zeros(Int, length(local_nodes))
-    for cell ∈ new_cells, j ∈ cell.nodes_range
-        counts[new_cell_nodes[j]] += 1
-    end
-    stops = cumsum(counts)
-    starts = stops .- counts .+ 1
-    new_node_cells = zeros(TI, isempty(stops) ? 0 : stops[end])
-    fill_pos = copy(starts)
-    for (li, cell) ∈ enumerate(new_cells), j ∈ cell.nodes_range
-        nid = new_cell_nodes[j]
-        new_node_cells[fill_pos[nid]] = li
-        fill_pos[nid] += 1
-    end
-    new_nodes = eltype(nodes)[]
-    for (i, n) ∈ enumerate(local_nodes)
-        node = nodes[n]
-        @reset node.cells_range = UnitRange{TI}(starts[i], stops[i])
-        push!(new_nodes, node)
-    end
+    new_node_cells, node_ranges = cells_of_nodes(new_cell_nodes, [c.nodes_range for c ∈ new_cells], length(local_nodes))
+    new_nodes = eltype(nodes)[Node(nodes[n].coords, r) for (n, r) ∈ zip(local_nodes, node_ranges)]
 
     new_boundary_cellsID = TI[g2l[boundary_cellsID[f]] for f ∈ bfaces]
 
     lmesh = _mesh_like(mesh,
         new_cells, new_cell_nodes, new_cell_faces, new_cell_neighbours, new_cell_nsign,
         new_faces, new_face_nodes, new_boundaries, new_nodes, new_node_cells, new_boundary_cellsID,
-        mesh.cell_group[local_cells], copy(mesh.groups))
+        mesh.cell_group[local_cells], copy(mesh.groups), _renumbered(mesh.face_groups, f2l))
 
     # global block renumbering: new id = part offset + position within part (orig order)
     l2g = GlobalInt[offs[parts[c]] + pos[c] for c ∈ local_cells]
@@ -343,23 +325,16 @@ end
 
 # owner-cell pairs of matched periodic faces (drives colocation in partition_cells)
 function periodic_cell_pairs(mesh, patch_pairs)
-    (; faces, boundaries) = mesh
-    pairs = Tuple{Int,Int}[]
-    for (p1, p2) ∈ patch_pairs
-        parent, _ = Discretise.construct_periodic(mesh, CPU(), p1, p2)
-        ids1 = boundaries[boundary_index(boundaries, p1)].IDs_range
-        for (fID1, fID2) ∈ zip(ids1, parent.value.face_map)
-            push!(pairs, (Int(faces[fID1].ownerCells[1]), Int(faces[fID2].ownerCells[1])))
-        end
-    end
-    pairs
+    c = Mesh.connect(mesh, patch_pairs).connections
+    cells = mesh.boundary_cellsID
+    Tuple{Int,Int}[(Int(cells[f]), Int(cells[p])) for (f, p) ∈ zip(c.face, c.partner)]
 end
 
 # single-process decomposition (testing, offline tooling)
 function decompose(mesh, nparts::Integer; periodic_patches=())
     parts = partition_cells(mesh, nparts;
         cell_pairs=periodic_cell_pairs(mesh, periodic_patches))
-    index = _PartIndex(mesh, parts)
+    index = _PartIndex(mesh, parts, nparts)
     [extract_subdomain(mesh, parts, r; index) for r ∈ 1:nparts]
 end
 
@@ -375,10 +350,12 @@ MPI was never initialised, so one guard serves both:
 Simulate.is_root() = !(MPI.Initialized() && !MPI.Finalized()) || is_root(MPI.COMM_WORLD)
 Simulate.is_root(comm::MPI.Comm) = MPI.Comm_rank(comm) == 0
 
-# non-root ranks: silence @info/@debug, keep @warn/@error so crashes still surface from any rank
-function quiet_nonroot!(comm)
+# @info on the root only; one BLAS thread, as the solvers run on Julia's threads and a BLAS pool per rank oversubscribes cores
+function start_rank!(comm)
+    MPI.Initialized() || MPI.Init()
     (MPI.Comm_size(comm) > 1 && MPI.Comm_rank(comm) != 0) &&
         global_logger(ConsoleLogger(stderr, Logging.Warn))
+    BLAS.set_num_threads(1)
     nothing
 end
 
@@ -403,15 +380,18 @@ Online mesh distribution: rank 0 partitions `mesh` (Metis k-way) and scatters on
 
 `periodic_patches` takes patch-name pairs, e.g. `[(:top, :bottom)]`, for meshes with
 periodic boundaries: matched owner cells are contracted in the partition graph so each
-periodic pair lands on one rank, and `Periodic(a, b)` conditions on the `DistributedMesh` then
-work per rank exactly as in serial.
+periodic pair lands on one rank, and each rank's part connects the pairs it holds (`connect`).
+`Periodic(a, b)` conditions then work per rank exactly as in serial.
 
 A `constant/polyMesh` in the working directory holding `mesh` numbered differently (e.g. after
 [`reorder_mesh!`](@ref)) is rewritten in the order of `mesh`, so decomposed output maps onto it.
 """
-function distribute(mesh; comm=MPI.COMM_WORLD, periodic_patches=())
-    MPI.Initialized() || MPI.Init()
-    quiet_nonroot!(comm)
+distribute(mesh; comm=MPI.COMM_WORLD, periodic_patches=()) =
+    _connected(_distribute(mesh; comm, periodic_patches), periodic_patches)
+_connected(dm, pairs) = isempty(pairs) ? dm : Mesh.connect(dm, collect(pairs))
+
+function _distribute(mesh; comm, periodic_patches)
+    start_rank!(comm)
     nranks = MPI.Comm_size(comm)
     rank = MPI.Comm_rank(comm)
     if nranks == 1
@@ -422,7 +402,7 @@ function distribute(mesh; comm=MPI.COMM_WORLD, periodic_patches=())
         rank == 0 || return nothing
         _sync_polyMesh_order(mesh)
         parts = partition_cells(mesh, nranks; cell_pairs=periodic_cell_pairs(mesh, periodic_patches))
-        parts, _PartIndex(mesh, parts)
+        parts, _PartIndex(mesh, parts, nranks)
     end
     if rank == 0
         parts, index = prep
@@ -459,7 +439,7 @@ the mesh (any hashable value, e.g. the reader's arguments) whenever `dir` may ho
 MPI is initialised if it is not already.
 """
 function distribute(reader::Function; dir=nothing, key=nothing, comm=MPI.COMM_WORLD, periodic_patches=())
-    MPI.Initialized() || MPI.Init()
+    start_rank!(comm)
     if dir === nothing
         mesh = _on_all_ranks(() -> MPI.Comm_rank(comm) == 0 ? reader() : nothing, comm, "reader")
         return distribute(mesh; comm, periodic_patches)
@@ -474,7 +454,7 @@ function distribute(reader::Function; dir=nothing, key=nothing, comm=MPI.COMM_WO
         partition_mesh(reader(), nranks; dir, periodic_patches, key)
         GC.gc(true) # drop the global mesh before the ranks claim memory for their own parts
     end
-    distribute(dir; comm)
+    _connected(distribute(dir; comm), periodic_patches)
 end
 
 _part_files(dir; ext=(".xdm",)) = isdir(dir) ?
@@ -513,8 +493,7 @@ Load an offline decomposition written by [`partition_mesh`](@ref): each rank rea
 its own `rank_<rank>.xdm` from `dir` (no rank-0 memory bottleneck).
 """
 function distribute(dir::AbstractString; comm=MPI.COMM_WORLD)
-    MPI.Initialized() || MPI.Init()
-    quiet_nonroot!(comm)
+    start_rank!(comm)
     rank = MPI.Comm_rank(comm)
     dm = _on_all_ranks(comm, "reading parts from $dir") do
         path = joinpath(dir, "rank_$rank.xdm")

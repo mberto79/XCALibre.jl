@@ -8,7 +8,7 @@ Version 0.8 changes how a case is written. A case now has three parts. `Physics`
 - One name per thing: flows and materials (`Incompressible()`, `Newtonian(nu=...)`, `IdealGas(...)`, `ConductingSolid(...)`) replace `Fluid{...}` and `Solid{...}`; models are given plainly (`KOmegaSST()`, `SensibleEnthalpy()`), with ASCII keywords.
 - The algorithm is named in the `Configuration` (`SIMPLE()`, `PISO()`, `CSIMPLEC()`, `Godunov(...)`, ...) with its options; it is chosen from the physics when omitted.
 - Boundary conditions, initial values and periodic pairs are given unbound, per field; `initial` takes numbers, vectors, functions of the position, `Box`, `Sphere`, `PotentialFlow()`.
-- The backend is the mesh's; `Hardware` and `activate_multithread` are not needed.
+- The backend is the mesh's; `Hardware` and `activate_multithread` are removed.
 - Run length, time step and output are run settings: `Runtime(iterations, dt, end_time, stop_when, ...)`, `Output(...)`, monitors by field name (`FieldAverage(:U)`, `Probe(:p, x)`, `Forces(:wall)`).
 - Results: `sim[:U]`, `sim.log`, `forces(sim, :wall)`, `surface_average(sim, :p, :outlet)`; field files in `results/`, monitor files in `postProcessing/`.
 - Physical inputs may carry units (`using Unitful`); `strict_units=true` requires them.
@@ -27,7 +27,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 
 | 0.7 | 0.8 |
 |---|---|
-| `activate_multithread(backend)` | not needed: the CPU backend uses the threads Julia was started with (it stays for NUMA first touch with `CPU(static=true)`) |
+| `activate_multithread(backend)` | removed: the CPU backend uses the threads Julia was started with; for NUMA first touch give `backend = CPU(static=true)` to `Simulation`; MPI ranks take one BLAS thread each |
 | `hardware = Hardware(backend=b, workgroup=w)` | removed: the mesh's backend is used (`adapt(b, mesh)`); give `workgroup=w` to `Simulation` |
 | `Configuration(..., hardware=hardware)` | removed |
 
@@ -61,9 +61,10 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | 0.7 | 0.8 |
 |---|---|
 | `BCs = assign(region=mesh, (U = [...], p = [...]))` | `BCs = (U = [...], p = [...])`: `Simulation` binds them |
-| `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field |
+| `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field; `connect(mesh, [(:a, :b)])` for operators used outside a simulation |
 | `FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1))` | `FixedTemperature(:p, T0)`: the energy model gives the enthalpy |
 | `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, centre=c, axis=a)`, `ω` in rad/s |
+| `XCALibre.Discretise.@define_boundary MyBC Laplacian{Linear} begin ... end`, one body per operator and scheme | one law, `boundary_law(bc::MyBC, face, data, step) = Value(v)` (or `Gradient`, `Mixed`, ...): `docs/templates/bc_template.jl` |
 | a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `setup` (storage from `face_array(patch)`), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
 
 ## Numerics
@@ -76,7 +77,8 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `Divergence{Upwind}(mdotf, φ)` in an equation of your own | `Divergence(mdotf, φ; scheme=Upwind())` in an `Equation`, or `Divergence(Upwind(), mdotf, φ)` |
 | `solvers = (he = SolverSetup(..., limit=(Tmin, Tmax)),)` | `energy = SensibleEnthalpy(Tref=..., T_limits=(Tmin, Tmax))` |
 | `Schemes(time=Euler)` for each field | `Configuration(time=Euler())`, one time scheme for the case (default `Euler()` when transient). In 0.7 a field whose `Schemes` gave no `time` ran steady in a transient case |
-| `schemes = (..., flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` | `algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` |
+| `Schemes(time=CrankNicolson(ψ))` | `time = CrankNicolson()` (undamped) or, damped, `time = GeneralizedAlpha(ρ∞)` with `ρ∞ < 1`, `BDF2()` |
+| `schemes = (..., flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` | `algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()), time_stepping=RK2())`; `MUSCL{VanLeer}()` still works |
 | `Schemes(...)`, `SolverSetup(...)` for the only field of a solid | `schemes = (T = Schemes(...),)`, `solvers = (T = SolverSetup(...),)` |
 | `run!(model, config; ncorrectors=n, pref=p, inner_loops=m)` | `Configuration(algorithm = PISO(ncorrectors=n, pref=p, inner_loops=m))`; also `SIMPLE`, `CSIMPLE`, `CPISO`, `VOFPISO`, `FilmPISO` |
 | `run!(model, config; consistent=true)` | `algorithm = CSIMPLEC()` (or `SIMPLEC()`) |
@@ -89,7 +91,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 |---|---|
 | `Runtime(iterations=n, time_step=dt, write_interval=w)` | `Runtime(iterations=n, dt=dt)` with `Simulation(...; output = Output(every = Iterations(w)))`; `output = nothing` writes nothing. A steady run takes no `dt` |
 | `AdaptiveTimeStepping(...)` | `Runtime(dt = Adaptive(initial=dt0, max_courant=Co))` |
-| `LocalTimeStepping(...)` | `Runtime(dt = LocalTimeStepping(maxCo=..., ...))` |
+| `LocalTimeStepping(...)`, `LocalTimeStepping(maxCo=..., startCo=...)` | `Runtime(dt = LocalTimeStepping(max_courant=..., start_courant=...))` |
 | `run!(model, config; outer_loops=n)` | `Runtime(outer_loops = n)` |
 | `residuals = run!(model, config)` | `sim = run!(Simulation(model, config; runtime, output, workgroup))` |
 | `simple!(model, config)`, `piso!`, `cpiso!`, `csimple!`, `laplace!`, `godunov!`, `multiphase!`, `filmModel!` | `run!(Simulation(model, config; ...))` with the algorithm in `Configuration` |
@@ -123,5 +125,5 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `Output(format=OpenFOAM())` writes ASCII 3D fields | binary OpenFOAM (`format binary`), 2D meshes one cell thick, with `phi` and `uniform/time`; read it back with `initial = FromFile(dir)` or `restart = <iteration or time>` |
 | the MRF solver's polar output `Up` and zone `mask` | `monitors = (CylindricalVelocity(:U; axis, origin),)` writes `Up` (`sim[:Up]`); the cell groups are the binary VTK cell array `cellgroup` and OpenFOAM `cellZones` |
 | `get_mesh_name(file)`, `output_directory(dir, script)` | removed: `Simulation(...; directory = dir)` writes the results there |
-| partition files (`rank_<r>.xdm`) written before 0.8.3 | regenerate them with `partition_mesh` (format 3 carries the cell groups); loading an older one is an error that says so |
+| partition files (`rank_<r>.xdm`) written before 0.8.3 | regenerate them with `partition_mesh` (the file carries the cell and face groups); loading an older one is an error that says so |
 | series headers `time,Fpx,...` | `time [s],Fpx [N],...` (a steady run's `time` has no unit): drop the ` [unit]` to read a column by name |

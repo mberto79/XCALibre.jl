@@ -1,31 +1,26 @@
-# NEW SECTION: connection loop over face pairs joining two patches (periodic today); stage 12 moves the pairs to the mesh
+# NEW SECTION: connection loop over the face pairs of `mesh.connections`
 
-# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair on `mesh`: face
-# fID of cell cID on the patch that owns the pairs, its partner face pfID of cell pcID across
-function connection_loop!(pair, mesh, BCs, φ, args...)
-    (; faces, cells) = mesh
-    map(BC -> _connection_launch!(connection(BC), pair, faces, cells, φ, args), BCs)
+# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair of `mesh`: the owning face fID
+# of cell cID, its partner face pfID of cell pcID across
+function connection_loop!(pair, mesh, φ, args...)
+    c = mesh.connections
+    isempty(c) || launch!(_connection_loop!, length(c), pair, mesh.faces, mesh.cells, c, (φ, args...))
     nothing
 end
 
-_connection_launch!(::Nothing, pair, faces, cells, φ, args) = nothing
-_connection_launch!((IDs_range, face_map, transform), pair, faces, cells, φ, args) = launch!(
-    _connection_loop!, length(IDs_range), pair, faces, cells, IDs_range, face_map, transform, (φ, args...))
-
-@kernel inbounds=true function _connection_loop!(pair, faces, cells, IDs_range, face_map, transform, args)
-    i = @index(Global)
-    fID = IDs_range[i]
-    pfID = face_map[i]
-    pair(fID, pfID, faces.ownerCells[fID][1], faces.ownerCells[pfID][1], transform, faces, cells, args...)
+@kernel inbounds=true function _connection_loop!(pair, faces, cells, c, args)
+    k = @index(Global)
+    fID, pfID = c.face[k], c.partner[k]
+    pair(fID, pfID, faces.ownerCells[fID][1], faces.ownerCells[pfID][1], c.transform[k], faces, cells, args...)
 end
 
 # zero on boundary faces; a connection is an interior face
-function zero_boundary_faces!(phif, BCs)
-    for BC ∈ BCs
-        is_connection(BC) || _zero_faces!(phif, patch_faces(BC))
+function zero_boundary_faces!(phif, mesh)
+    values, pair = arrays(phif), mesh.connections.pair
+    foreach_face(mesh.boundary_cellsID) do f
+        @inbounds is_paired(pair, f) || foreach(v -> (v[f] = zero(eltype(v)); nothing), values)
     end
 end
-_zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
 
 # zero in the cells of the faces of each patch of BCs for which pred(patch) holds
 function zero_patch_cells!(pred, φ::ScalarField, mesh, BCs)
@@ -37,56 +32,49 @@ end
     i = @index(Global)
     φ[boundary_cellsID[IDs_range[i]]] = 0
 end
-_zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
-
-# the shift of every connection in BCs must be perpendicular to `v`, else an ArgumentError naming `what`
-function check_shift_perpendicular(BCs, v, what)
-    for BC ∈ BCs
-        c = connection(BC)
-        isnothing(c) && continue
-        s = c[3].distance
-        abs(s⋅v) <= sqrt(eps(eltype(s)))*norm(s)*norm(v) || throw(ArgumentError(
-            "the periodic patch pair shifted by $(Vector(s)) is not perpendicular to $what $(Vector(v)): " *
-            "both faces of a pair take one value of $what, exact only across a shift perpendicular to it"))
-    end
-    nothing
-end
 
 # NEW SECTION: face terms that difference the two cells of a face
 
-# ∂φ/∂n along the cell centres at face f of cell c1: to the cell c2 across, or to the face value φf on a boundary face
-@inline two_point_gradient(φ, φf, f, c1, c2, δ) = ((c1 == c2 ? φf[f] : φ[c2]) - φ[c1])/δ
+# ∂φ/∂n along the cell centres at `face`: to the cell across, or to the face value φf on a boundary face
+@inline two_point_gradient(φ, φf, face) = ((joins_cells(face) ? φ[face.N] : φf[face.id]) - φ[face.P])/face.delta
 
 """
     map_patches!(g, φf, bcs, mesh)
 
-`φf[f] = g(bc, φf[f], f)` at every boundary face `f` of a patch of `bcs`, `bc` the condition of that patch.
+`φf[f] = g(bc, φf[f], f)` at every boundary face `f` of a patch of `bcs`, `bc` the condition of that patch. The faces
+of a connection are interior faces and keep their value.
 """
-map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, bcs)
+map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, unconnected(bcs))
 
-@kernel inbounds=true function _map_patches!(g, φf, bcs)
+@kernel inbounds=true function _map_patches!(g::G, φf, bcs) where G
     f = @index(Global)
     on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
 end
 
-# buf = term(fID, c1, c2, delta, faces, args...) per face (c1 = c2 on a boundary face); a connection takes the
-# cell across and the pair's cell distance, its partner face `partner` of that value (`-` flux, `identity` value);
-# `buf` may be a tuple of fields, `term` then a tuple of values
-function face_term!(mesh, buf, term, BCs, args...; partner=-)
-    faces = mesh.faces
-    launch!(_face_term!, length(faces), buf, term, faces, args)
-    connection_loop!(_term_pair!, mesh, BCs, buf, term, partner, args)
+# buf = term(face, args...) per face: an `OrientedFace` from its owner, or the `ConnectionFace` of a pair, whose partner face
+# takes `partner` of the value (`-` flux, `identity` value); `buf` may be a tuple of fields. With `boundary=true` boundary
+# faces are `BoundaryFace`s in a kernel of their own: on a GPU the code of the conditions would slow every face
+function face_term!(mesh, buf, term, args...; partner=-, boundary=false)
+    (; faces, cells) = mesh
+    (; pair) = mesh.connections
+    foreach(a -> read_ghosts!(mesh, a), args)
+    nb = boundary ? length(mesh.boundary_cellsID) : 0
+    launch!(_face_term!, length(faces) - nb, buf, term, owner_face, faces, cells, pair, nb, args)
+    boundary && launch!(_face_term!, nb, buf, term, boundary_face, faces, cells, pair, 0, args)
+    connection_loop!(_term_pair!, mesh, buf, term, partner, args)
 end
 
-@kernel inbounds=true function _face_term!(buf, term, faces, args)
-    fID = @index(Global)
-    c1, c2 = faces.ownerCells[fID]
-    _store!(buf, fID, term(fID, c1, c2, faces.delta[fID], faces, args...))
+# the faces of a pair are left to the pair: an in-place term reads them unchanged there
+@kernel inbounds=true function _face_term!(buf, term, face_of::S, faces, cells, pair, offset, args) where S
+    i = @index(Global)
+    fID = i + offset
+    is_paired(pair, fID) || _store!(buf, fID, term(face_of(faces, cells, fID), args...))
 end
+@inline owner_face(faces, cells, fID) = OrientedFace(faces, cells, fID, one(Int8))
+@inline boundary_face(faces, cells, fID) = BoundaryFace(faces, fID, faces.ownerCells[fID][1], nothing)
 
 @inline function _term_pair!(fID, pfID, cID, pcID, transform, faces, cells, buf, term, partner, args)
-    _, Δ = connection_distance(faces, cells, fID, cID, pcID, transform)
-    v = term(fID, cID, pcID, Δ, faces, args...)
+    v = term(ConnectionFace(faces, cells, fID, pfID, cID, pcID, transform), args...)
     _store!(buf, fID, v)
     _store!(buf, pfID, _each(partner, v))
 end

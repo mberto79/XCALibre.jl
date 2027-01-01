@@ -13,7 +13,7 @@ The numerics of a case: what the `Simulation` binds the `Physics` with.
 - `initial`: per field, its value at the start: a number or vector, a function of the position `x -> ...`
   (`x::SVector{3}`), `Box(...)`, `Sphere(...)` or `PotentialFlow()`; unlisted fields start at zero.
   `initial = FromSimulation(sim)` starts from the fields of a finished simulation on the same mesh.
-- `time`: the time scheme of every field, `Euler()`, `CrankNicolson()` or `BDF2()`; `Euler()` for a
+- `time`: the time scheme of every field, `Euler()`, `CrankNicolson()`, `BDF2()`, `TRBDF2()`, ...; `Euler()` for a
   transient `Physics`, `SteadyState()` for a steady one.
 
 # Example

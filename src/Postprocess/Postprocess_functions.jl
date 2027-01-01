@@ -9,9 +9,8 @@ _patch_bc(BCs, ID) = begin
     error("No boundary condition found for boundary index $ID")
 end
 _shear_patch_bc(BCs, ID, patch) = _check_shear_patch(_patch_bc(BCs, ID), patch)
-_check_shear_patch(BC, patch) = BC
-_check_shear_patch(BC::Union{Periodic,PeriodicParent,Empty}, patch) = throw(ArgumentError(
-    "patch $patch has a $(nameof(typeof(BC))) velocity condition, which carries no wall shear"))
+_check_shear_patch(BC, patch) = connects(BC) || BC isa Empty ? throw(ArgumentError(
+    "patch $patch has a $(nameof(typeof(BC))) velocity condition, which carries no wall shear")) : BC
 
 """
     wall_shear_stress(sim, patch)
@@ -21,8 +20,8 @@ values of the viscous force of [`forces`](@ref) per unit area and density (zero 
 patches), a [`PatchField`](@ref) whose `values` are on the device of the simulation. Collective on a
 distributed mesh.
 """
-function wall_shear_stress(sim, patch::Symbol)
-    region = _region(sim)
+function wall_shear_stress(sim, name)
+    region, patch = of_region(has_patch, sim, name)
     s = _force_inputs(region, nothing)
     _traction(s, region, patch, _shear_patch_bc(s.bcs, boundary_index(s.boundary_info, patch), patch))
 end

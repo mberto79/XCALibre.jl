@@ -33,6 +33,8 @@ const REMOVED_08 = (
     var"godunov!" = "godunov!(model, config)" => "run!(Simulation(model, config; runtime)) with `algorithm = Godunov(...)` in Configuration",
     assign = "assign(region=mesh, bcs)" => "give the boundary conditions unbound, `boundaries = (U = [...], p = [...])`: Simulation binds them",
     construct_periodic = "construct_periodic(mesh, backend, :a, :b)" => "give `Periodic(:a, :b)` in the boundary list of each field",
+    periodic_pair = "periodic_pair(Periodic(:a, :b), mesh)" => "connect the mesh, `connect(mesh, [(:a, :b)])`; its operators read `mesh.connections`",
+    PeriodicParent = "PeriodicParent(...)" => "give `Periodic(:a, :b)` in the boundary list of each field",
     var"setField_Box!" = "setField_Box!(...)" => "give `initial = (alpha = Box(lo, hi; inside=v),)` in Configuration",
     var"setField_Circle2D!" = "setField_Circle2D!(...)" => "give `initial = (alpha = Sphere(centre, radius; inside=v),)` in Configuration",
     var"setField_Sphere3D!" = "setField_Sphere3D!(...)" => "give `initial = (alpha = Sphere(centre, radius; inside=v),)` in Configuration",
@@ -47,8 +49,9 @@ const REMOVED_08 = (
     stress_tensor = "stress_tensor(U, ν, νt, config)" => "form -ν_eff (∇U + ∇Uᵀ) from a gradient of sim[:U]",
     var"potential_flow!" = "potential_flow!(model, config)" => "give `initial = (U = PotentialFlow(),)` in Configuration",
     var"limit_gradient!" = "limit_gradient!(limiter, ∇φ, φ, config)" => "Grad(φ; mesh, scheme, limiter, bcs) and grad!(∇φ), which limits",
-    var"interpolate_upwind!" = "interpolate_upwind!(φf, φ, mdotf, config)" => "interpolate!(mesh, φf, φ, Upwind(), mdotf, ())",
-    var"interpolate_vanleer!" = "interpolate_vanleer!(φf, φ, ∇φ, mdotf, config)" => "interpolate!(mesh, φf, φ, TVD(VanLeer()), mdotf, (); grad=∇φ)",
+    var"interpolate_upwind!" = "interpolate_upwind!(φf, φ, mdotf, config)" => "interpolate!(mesh, φf, φ, Upwind(), mdotf)",
+    activate_multithread = "activate_multithread(backend)" => "give `backend = CPU(static=true)` to Simulation for NUMA first touch; Julia's threads (`-t`) are used, and MPI ranks take one BLAS thread each",
+    var"interpolate_vanleer!" = "interpolate_vanleer!(φf, φ, ∇φ, mdotf, config)" => "interpolate!(mesh, φf, φ, TVD(VanLeer()), mdotf; grad=∇φ)",
 )
 
 removed(name::Symbol) = throw(Removed08(REMOVED_08[name]...))

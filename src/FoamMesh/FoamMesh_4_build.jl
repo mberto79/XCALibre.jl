@@ -5,6 +5,8 @@ export FOAM3D_mesh
 
 Read and convert 3D OpenFOAM mesh file into XCALibre.jl. Note that, at present, it is not recommended to run 2D cases using meshes imported using this function.
 
+`cellZones` are read as cell groups ([`cellgroups`](@ref)) and the interior faces of `faceZones` as face groups ([`facegroups`](@ref)); a cell or a face is in one zone at most.
+
 ### Input
 
 - `mesh_file` -- path to mesh file.
@@ -21,13 +23,19 @@ Read and convert 3D OpenFOAM mesh file into XCALibre.jl. Note that, at present, 
 
 """
 function FOAM3D_mesh(mesh_file; scale=1, unit=nothing, integer_type=Int32, float_type=Float64)
-    scale = length_scale(unit, scale)
+    mesh = polymesh(mesh_file, length_scale(unit, scale), integer_type)
+    name_interior_faces!(mesh, read_facezones(mesh_file, mesh))
+    return Mesh.convert_mesh_float(mesh, float_type)
+end
+
+# the mesh of a polyMesh directory with its cell zones as cell groups
+function polymesh(mesh_file, scale, integer_type)
     mesh = _with_index_capacity(integer_type) do
         foamdata = read_FOAM3D(mesh_file, scale, integer_type, Float64)
         connectivity = connect_mesh(foamdata, integer_type, Float64)
         generate_mesh(foamdata, connectivity, integer_type, Float64)
     end
     Mesh.compute_geometry!(mesh) # OpenFOAM defines the face orientation
-    foreach(((name, cells),) -> Mesh.add_cellgroup!(mesh, name, cells), read_cellzones(joinpath(mesh_file, "cellZones")))
-    return Mesh.convert_mesh_float(mesh, float_type)
+    foreach(((name, cells),) -> Mesh.add_cellgroup!(mesh, name, cells), read_zones(joinpath(mesh_file, "cellZones"), "cellLabels"))
+    mesh
 end

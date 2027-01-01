@@ -191,7 +191,7 @@ Wrap the mesh read in [`distribute`](@ref). Every rank makes the same call. The 
 rank 0, and the partitioned mesh is scattered so that each rank gets its own `DistributedMesh`.
 You do not need to call `MPI.Init()` or write a `rank == 0` guard:
 
-```jldoctest distributed; filter = r".*"s => s"", output = false
+```@example distributed
 using XCALibre, PETSc
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
@@ -200,9 +200,7 @@ mesh_file = joinpath(grids_dir, "backwardFacingStep_10mm.unv")
 mesh = distribute() do
     UNV2D_mesh(mesh_file, scale=0.001)
 end
-
-# output
-
+HTML("") # hide
 ```
 
 !!! warning
@@ -248,16 +246,14 @@ cell order, and results written with `output=OpenFOAM()` from the case directory
 `reconstructPar`. A distributed run with `output=OpenFOAM()` also writes this layout, so its case can
 be read back the same way. The example below writes a one-rank case and reads it:
 
-```jldoctest distributed; filter = r".*"s => s"", output = false
+```@example distributed
 box_file = joinpath(grids_dir, "3d_box_1000x1000x1000mm_5.unv")
 case_dir = mktempdir()
 cd(case_dir) do
     initialise_writer(OpenFOAM(), distribute(() -> UNV3D_mesh(box_file, scale=0.001)))
 end
 box_mesh = distribute(FOAMCase(case_dir))
-
-# output
-
+HTML("") # hide
 ```
 
 !!! note
@@ -299,7 +295,7 @@ with PT-Scotch, slightly better than serial Metis (2046 faces, 1.04). ParMETIS g
 Pass the distributed mesh as the model `domain` and assign boundary conditions against it, exactly
 as in serial. The rest of the script is unchanged:
 
-```jldoctest distributed; filter = r".*"s => s"", output = false
+```@example distributed
 velocity = [0.5, 0.0, 0.0]
 nu = 1e-3
 
@@ -355,9 +351,7 @@ config = Configuration(
 sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true))
 
 is_root() && println("final pressure residual ", sim.log.p.initial_residual[end])
-
-# output
-
+HTML("") # hide
 ```
 
 Two helpers cover what a parallel script still needs. [`is_root`](@ref), used above, is true on
@@ -401,6 +395,12 @@ says so); a steady or Euler run continues exactly as the uninterrupted one. Seri
 the same way. For an exact restart of any run, serial or distributed, use checkpoints
 (`checkpoint=Checkpoint(...)`, `restart=LatestCheckpoint()`, see [Restarting simulations](@ref)).
 
+A checkpoint restarts on any number of ranks, one included: a run on a different count reads every
+part of the checkpoint and takes each cell and face value by its global number, so a case started
+on 2 ranks can continue on 16, or a serial run on a cluster. A mesh read from a decomposed OpenFOAM
+case (`FOAMCase`) has no global face numbers, so its checkpoints, like restart from OpenFOAM output,
+need the rank count they were written on.
+
 ## Launching
 
 Install MPI.jl's launcher once. It resolves the same MPI binary that the package itself uses:
@@ -417,9 +417,8 @@ mpiexecjl -n 4 julia --project=<env> your_case.jl
 
 `mpiexecjl` lives in `~/.julia/bin`, so add that directory to your `PATH`. You can set threads per
 rank with Julia's usual `-t` flag, but one thread per rank is the right default. The CPU kernel
-backend is already serial, so extra threads add overhead rather than saving time. Call
-`activate_multithread(backend)` in the script. It sets the CPU backend fields are built with and pins
-BLAS to a single thread, which stops each rank from taking every core. On a machine with hyperthreading, bind one rank per
+backend is already serial, so extra threads add overhead rather than saving time. `distribute` sets
+BLAS to one thread on each rank, which stops each rank from taking every core. On a machine with hyperthreading, bind one rank per
 physical core, for example `mpiexecjl -n 4 --bind-to core --map-by core julia ...`.
 
 ## PETSc solvers in a single process
@@ -459,7 +458,7 @@ When each solver is built, rank 0 prints the configuration PETSc received:
 [ Info: PETSc solve [p]: KSP=cg PC=gamg atol=1.0e-6 rtol=0.01 itmax=1000 pc_gamg_agg_nsmooths=1 mg_levels_ksp_type=richardson ...
 ```
 
-The `petsc_options` keyword of `run!` passes a raw PETSc options string, which reaches every
+The `petsc_options` keyword of `Simulation` passes a raw PETSc options string, which reaches every
 solve. Use it for anything the list above does not cover. It overrides the mapped types, and it
 also names a type for a solver or preconditioner that has no mapping:
 
@@ -729,36 +728,23 @@ automatically when the mesh is distributed, and your script needs nothing extra.
 
 ## What is and is not supported
 
-Distributed today:
+Every algorithm, model and monitor runs on a distributed mesh, and a run matches the serial one to
+round-off, or to the linear-solver tolerance where an equation is solved: the SIMPLE, PISO and
+pressure-based compressible families, `Godunov`, `HeatConduction`, the film (`FilmPISO`) and
+multiphase (`VOFPISO`: `VOF` and `DriftFlux`) solvers, every RANS and LES turbulence model, every
+energy model, rotating zones, sources and `PotentialFlow()`. CPU and GPU backends, periodic patches,
+results in OpenFOAM's decomposed layout that the usual tools reconstruct, and checkpoints that
+restart on another number of ranks.
 
-- Steady and transient incompressible flow through the SIMPLE and PISO families, with rotating zones
-  (`RotatingZone`).
-- Steady and transient pressure-based compressible flow (`CSIMPLE`, `CSIMPLEC`, `CPISO`) of
-  `WeaklyCompressible` and `Compressible` fluids (`IdealGas`) with `SensibleEnthalpy` or `InternalEnergy`.
-- Heat conduction (`HeatConduction`), and `PotentialFlow()` for initialising a velocity field.
-- The explicit density-based algorithm `Godunov`, with every flux, reconstruction and
-  time-stepping scheme, global and local time stepping, `Laminar`, `KOmega` and `KOmegaSST`
-  turbulence, and the `Forces` monitor. Each rank updates its
-  own cells; the conserved state and the gradients the flux needs are exchanged at every stage, and
-  residuals, time steps and forces are reduced over all ranks, so a run matches the serial one to
-  round-off (to the linear-solver tolerance of `k` and `omega` with a turbulence model).
-- `Laminar`, `KOmega`, `KOmegaSST` and `KOmegaLKE` turbulence, including wall distance, and the `WALE` LES model.
-- CPU and GPU backends, periodic patches, and writing results in OpenFOAM's decomposed layout so
-  that the usual tools can reconstruct them.
+This holds because the framework operations exchange what they compute at fixed points (see
+"Halo exchanges" in the contributor guide): a model or algorithm built from them needs no
+distributed code of its own.
 
-Not distributed yet. These raise an error naming every missing piece, rather than silently giving a
-wrong answer: without a distributed linear-solve seam each rank would solve only its own block.
+Not supported:
 
-- The film model and the multiphase solver.
-- The LES models other than `WALE`, and `TotalEnergy` outside `Godunov`.
 - Float32 with `BoomerAMG`, because the stock PETSc libraries include hypre at Float64 only.
 - GPU runs without a CUDA-enabled PETSc build (see [Setting up MPI and PETSc](@ref)).
 - AMD GPUs, because PETSc.jl cannot yet hand PETSc's HIP vectors back as device arrays.
-
-The supported set is declared by `distributed_ready` methods, for algorithms next to each algorithm
-and for models in `src/Solvers/Solvers_0_functions.jl`. They default to unsupported and are checked
-when the simulation is built, so a newly added algorithm or model is refused until it has been wired
-and tested.
 
 ## What to expect from parallel performance
 

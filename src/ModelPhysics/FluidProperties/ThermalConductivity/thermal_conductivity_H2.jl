@@ -6,7 +6,7 @@ export thermal_conductivity_H2
 =#
 
 
-struct constants_k_H2{T<:AbstractFloat,V<:AbstractVector}
+struct constants_k_H2{T<:Real,V<:AbstractVector}
     T_c::T
     rho_c::T
     P_CRIT::T
@@ -29,7 +29,7 @@ end
 Adapt.@adapt_structure constants_k_H2
 
 
-function lambda0(T::F, constants::constants_k_H2) where F <: AbstractFloat
+function lambda0(T::F, constants::constants_k_H2) where F <:Real
     (; T_c, A1, A2) = constants
 
     T_r = T / T_c
@@ -41,7 +41,7 @@ function lambda0(T::F, constants::constants_k_H2) where F <: AbstractFloat
 end
 
 
-function delta_lambda(rho::F, T::F, constants::constants_k_H2) where F <: AbstractFloat
+function delta_lambda(rho::F, T::F, constants::constants_k_H2) where F <:Real
     (; T_c, rho_c, B1, B2) = constants
 
     T_r = T / T_c
@@ -55,7 +55,7 @@ function delta_lambda(rho::F, T::F, constants::constants_k_H2) where F <: Abstra
 end
 
 
-function delta_lambda_c_empirical(rho::F, T::F, constants::constants_k_H2) where F <: AbstractFloat #The easy version
+function delta_lambda_c_empirical(rho::F, T::F, constants::constants_k_H2) where F <:Real #The easy version
     (; T_c, rho_c, C1, C2, C3) = constants
 
     delta_T_c   = (T / T_c) - one(F)
@@ -69,7 +69,7 @@ function delta_lambda_c_empirical(rho::F, T::F, constants::constants_k_H2) where
     end
 end
 
-function xi(rho::F, T::F, kT::F, kT_ref::F, constants::constants_k_H2) where F <: AbstractFloat
+function xi(rho::F, T::F, kT::F, kT_ref::F, constants::constants_k_H2) where F <:Real
     (; T_c, rho_c, P_CRIT, A1, A2, B1, B2, C1, C2, C3, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B) = constants
     # kT = (1/rho) * (d rho / d p) at constant T
     # kT is evaluated at T passed into delta_lambda_c, while kT_ref evaluated at T_ref
@@ -87,7 +87,7 @@ function xi(rho::F, T::F, kT::F, kT_ref::F, constants::constants_k_H2) where F <
     return term1 * term2
 end
 
-function omega_0(rho::F, T::F, xi::F, constants::constants_k_H2) where F <: AbstractFloat
+function omega_0(rho::F, T::F, xi::F, constants::constants_k_H2) where F <:Real
     (; T_c, rho_c, P_CRIT, A1, A2, B1, B2, C1, C2, C3, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B) = constants
 
     rhoc_div_rho = rho_c / rho
@@ -97,7 +97,7 @@ function omega_0(rho::F, T::F, xi::F, constants::constants_k_H2) where F <: Abst
     return (F(2)/pi) * (one(F) - exp(exponent_term))
 end
 
-function omega(rho::F, T::F, xi::F, cp::F, cv::F, constants::constants_k_H2) where F <: AbstractFloat
+function omega(rho::F, T::F, xi::F, cp::F, cv::F, constants::constants_k_H2) where F <:Real
     (; T_c, rho_c, P_CRIT, A1, A2, B1, B2, C1, C2, C3, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B) = constants
 
     term1 = ( (cp-cv)/cp ) * atan(qD*xi)
@@ -111,7 +111,7 @@ end
 
 #The tricky one!
 function delta_lambda_c(rho::F, T::F, cp::F, cv::F, kT::F, 
-    kT_ref::F, nu_bar::F, constants::constants_k_H2) where F <: AbstractFloat
+    kT_ref::F, nu_bar::F, constants::constants_k_H2) where F <:Real
 
     (; T_c, rho_c, P_CRIT, A1, A2, B1, B2, C1, C2, C3, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B) = constants
 
@@ -133,7 +133,7 @@ end
 
 
 function thermal_conductivity_H2(fluid::H2, rho::F, T::F, cp::F, cv::F, kT::F, 
-    kT_ref::F, nu_bar::F) where F <: AbstractFloat
+    kT_ref::F, nu_bar::F) where F <:Real
 
     constants = constants_k_H2(
         F(33.145), #T_c
@@ -158,7 +158,7 @@ function thermal_conductivity_H2(fluid::H2, rho::F, T::F, cp::F, cv::F, kT::F,
 end
 
 function thermal_conductivity_H2(fluid::H2_para, rho::F, T::F, cp::F, cv::F, kT::F, 
-    kT_ref::F, nu_bar::F) where F <: AbstractFloat
+    kT_ref::F, nu_bar::F) where F <:Real
 
     constants = constants_k_H2(
         F(32.938), #T_c
@@ -185,7 +185,7 @@ end
 
 
 function thermal_conductivity_H2_wrapper(rho::F, T::F, cp::F, cv::F, kT::F, 
-    kT_ref::F, nu_bar::F, constants) where F <: AbstractFloat
+    kT_ref::F, nu_bar::F, constants) where F <:Real
 
     (; T_c, rho_c, P_CRIT, A1, A2, B1, B2, C1, C2, C3, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B) = constants
 

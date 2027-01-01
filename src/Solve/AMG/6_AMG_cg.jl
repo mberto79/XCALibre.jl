@@ -1,14 +1,14 @@
-@kernel function _amg_axpy_kernel!(y, alpha, x)
+@kernel function _amg_axpy_at!(y, alpha, x)
     i = @index(Global)
     @inbounds y[i] += alpha * x[i]
 end
 
-@kernel function _amg_xpay_kernel!(y, x, beta)
+@kernel function _amg_xpay!(y, x, beta)
     i = @index(Global)
     @inbounds y[i] = x[i] + beta * y[i]
 end
 
-@kernel function _amg_cg_step_kernel!(x, r, p, q, alpha)
+@kernel function _amg_cg_step!(x, r, p, q, alpha)
     i = @index(Global)
     @inbounds begin
         x[i] += alpha * p[i]
@@ -17,12 +17,12 @@ end
 end
 
 function _xpay_amg!(hierarchy::AbstractAMGHierarchy, y, x, beta)
-    launch!(_amg_xpay_kernel!, length(y), y, x, beta)
+    launch!(_amg_xpay!, length(y), y, x, beta)
     return y
 end
 
 function _cg_step_amg!(hierarchy::AbstractAMGHierarchy, x, r, p, q, alpha)
-    launch!(_amg_cg_step_kernel!, length(x), x, r, p, q, alpha)
+    launch!(_amg_cg_step!, length(x), x, r, p, q, alpha)
     return x
 end
 

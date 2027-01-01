@@ -11,7 +11,7 @@ function host_csr_matvec(A, x)
     return y
 end
 
-# Weighted-Jacobi sweep matching _amg_jacobi_step_kernel! (residual form, full-row sum — P13).
+# Weighted-Jacobi sweep matching _amg_jacobi_step! (residual form, full-row sum — P13).
 function host_jacobi_sweep!(xnew, xold, b, A, invdiag, omega)
     rp = _rowptr(A); cv = _colval(A); nz = _nzval(A); T = eltype(xnew)
     @inbounds for i in 1:_m(A)
@@ -116,13 +116,13 @@ function validate_matrix_free_convergence(A, merge_levels::Integer, backend; pre
     Afine = st.levels[1].A; rp, cv, nz = _rowptr(Afine), _colval(Afine), _nzval(Afine)
     dev(v) = bk isa CPU ? copy(v) : Adapt.adapt(bk, v)
     b = dev(rand(T, n)); x = dev(zeros(T, n)); res = dev(zeros(T, n))  # finest permuted space
-    launch!(_amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
+    launch!(_amg_csr_residual!, n, res, rp, cv, nz, x, b)
     r0 = norm(Array(res)); rn = r0; factors = Float64[]; it = 0
     while it < itmax && rn > rtol * r0
         it += 1
         dx = matrix_free_cycle!(st, res)
-        launch!(_amg_add_kernel!, n, x, dx)
-        launch!(_amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
+        launch!(_amg_add!, n, x, dx)
+        launch!(_amg_csr_residual!, n, res, rp, cv, nz, x, b)
         rprev = rn; rn = norm(Array(res))
         push!(factors, rn / rprev)
     end
@@ -239,13 +239,13 @@ function validate_refresh_convergence(A1, A2, merge_levels::Integer, backend; pr
     Afine = st.levels[1].A; rp, cv, nz = _rowptr(Afine), _colval(Afine), _nzval(Afine)
     dev(v) = bk isa CPU ? copy(v) : Adapt.adapt(bk, v)
     b = dev(rand(T, n)); x = dev(zeros(T, n)); res = dev(zeros(T, n))
-    launch!(_amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
+    launch!(_amg_csr_residual!, n, res, rp, cv, nz, x, b)
     r0 = norm(Array(res)); rn = r0; it = 0
     while it < itmax && rn > rtol * r0
         it += 1
         dx = matrix_free_cycle!(st, res)
-        launch!(_amg_add_kernel!, n, x, dx)
-        launch!(_amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
+        launch!(_amg_add!, n, x, dx)
+        launch!(_amg_csr_residual!, n, res, rp, cv, nz, x, b)
         rn = norm(Array(res))
     end
     return (converged=(rn <= rtol * r0), iters=it, final_rel=rn / r0, n=n, levels=length(st.levels) + 1)

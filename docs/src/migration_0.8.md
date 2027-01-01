@@ -42,9 +42,13 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `nu = Viscosity{ConstantViscosity}(nu=ν)` | `IdealGas(nu = ν, ...)` |
 | `fluid = Fluid{Multiphase}(model=VOF(sigma, cAlpha), phases=(Phase(rho, mu), Phase(...)), gravity=Gravity(g))` | `flow = VOF(gravity=g), material = TwoPhaseMixture(sigma=σ, phase1=Newtonian(rho=..., mu=...), phase2=Newtonian(...))`, with `algorithm = VOFPISO(cAlpha=...)` |
 | drift-flux multiphase | `flow = DriftFlux(diameter=d, gravity=g)` with a `TwoPhaseMixture` |
-| `fluid = Fluid{Incompressible_MRF}(nu, refFrames=RotatingFrames2D(...))` | `flow = Incompressible(), material = Newtonian(nu=ν), sources = (U = (RotatingZone(:zone; omega, axis, origin, radius_outer),),)` |
+| `fluid = Fluid{Incompressible_MRF}(nu, refFrames=RotatingFrames2D(...))` | `flow = Incompressible(), material = Newtonian(nu=ν), sources = (U = (RotatingZone(:zone; omega, axis, origin),),)` after `add_cellgroup!(mesh, :zone, Circle(centre, radius))` (`Cylinder` in 3D), with any pressure-based algorithm but `VOFPISO` |
 | `momentum = Momentum{EFM}(σ, β, θm, gravity)` | `flow = EFM(sigma=σ, beta=β, theta_m=θm, gravity=g)` with `material = Newtonian(...)` |
-| `solid = Solid{Uniform}(k=κ, cp=c, rho=ρ)`, `Solid{NonUniform}(...)` | `material = ConductingSolid(rho=ρ, cp=c, kappa=κ)`; `cp` and `kappa` a number or a law of `T` (`MaterialCoefficients`). All three are required |
+| `solid = Solid{Uniform}(k=κ, cp=c, rho=ρ)`, `Solid{NonUniform}(...)` | `material = ConductingSolid(rho=ρ, cp=c, kappa=κ)`; each a number or a law of `T` (`Polynomial`, `Tabulated`, ...), `kappa` also `Orthotropic(kx, ky, kz; axes)`. All three are required |
+| `MaterialCoefficients`, `material_coefficients(Aluminium())` (`Steel()`, `Copper()`) | `ConductingSolid(; rho=ρ, cryogenic_properties(:aluminium)...)` (`:steel`, `:copper`): the same fits as laws `cp` and `kappa` |
+| `ConductingSolid`'s face field `rDf` (1/κ), read by a custom conduction solver | `kf`, or `face_conductivity(material, mesh)`: `HeatConduction` assembles `∇·(κ∇T)`; 0.7 assembled `∇·(κ⁻¹∇T)`, which changes transient results with κ ≠ 1 |
+| `IdealGas(kappa = κ)` | `IdealGas(kappa = PrandtlNumber(Pr))`; give `R` instead of `gamma` when `cp` is a law |
+| `update_mixture_properties!(...)`, `blend_properties!(...)` in a custom multiphase solver | `update_models!(solver, AfterPhase())`: the `TwoPhaseMixture` sets `rho`, `rhof`, `nu`, `nuf` from `alpha` |
 | `turbulence = RANS{Laminar}()` | omit `turbulence` |
 | `turbulence = RANS{KOmegaSST}(walls=(:wall,))` | `turbulence = KOmegaSST()`: the wall patches are those with `Wall(...)` for `U` (a no-slip `Dirichlet` becomes `Wall`) |
 | `RANS{KOmega}()`, `LES{Smagorinsky}()`, `LES{WALE}()` ... | `KOmega()`, `Smagorinsky()`, `WALE()` ... |
@@ -60,6 +64,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field |
 | `FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1))` | `FixedTemperature(:p, T0)`: the energy model gives the enthalpy |
 | `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, centre=c, axis=a)`, `ω` in rad/s |
+| a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `setup` (storage from `face_array(patch)`), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
 
 ## Numerics
 
@@ -75,6 +80,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `Schemes(...)`, `SolverSetup(...)` for the only field of a solid | `schemes = (T = Schemes(...),)`, `solvers = (T = SolverSetup(...),)` |
 | `run!(model, config; ncorrectors=n, pref=p, inner_loops=m)` | `Configuration(algorithm = PISO(ncorrectors=n, pref=p, inner_loops=m))`; also `SIMPLE`, `CSIMPLE`, `CPISO`, `VOFPISO`, `FilmPISO` |
 | `run!(model, config; consistent=true)` | `algorithm = CSIMPLEC()` (or `SIMPLEC()`) |
+| `algorithm = SIMPLE_MRF()` | `SIMPLE()` or none: a `RotatingZone` source works in `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO` |
 | `Configuration(solvers, schemes, runtime, hardware, boundaries, postprocess)` | `Configuration(solvers=..., schemes=..., boundaries=..., initial=..., time=..., algorithm=...)` |
 
 ## Running
@@ -111,5 +117,11 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `pressure_force(:p, p, rho)`, `viscous_force(:p, U, rho, ν, νt, U_BCs)` | `forces(sim, :p)` with `.pressure`, `.viscous`, `.moment`; or the `Forces(:p)` monitor |
 | `wall_shear_stress(:p, model, config)` | `wall_shear_stress(sim, :p)`: a `PatchField` of the traction with `values` and the mesh face range `faces` |
 | `stress_tensor(U, ν, νt, config)` | removed: form `-ν_eff (∇U + ∇Uᵀ)` from a gradient of `sim[:U]` if needed |
+| `owned_cells(v, mesh)` | `owned(mesh, v)` or `owned(region, φ)` |
 | `volume_integral(φ, config)`, `volume_average(φ, config)` | `volume_integral(sim.region, sim[:φ])`, `volume_average(sim, :φ)` |
 | `model.turbulence isa Laminar` | `sim.region.models.turbulence` |
+| `Output(format=OpenFOAM())` writes ASCII 3D fields | binary OpenFOAM (`format binary`), 2D meshes one cell thick, with `phi` and `uniform/time`; read it back with `initial = FromFile(dir)` or `restart = <iteration or time>` |
+| the MRF solver's polar output `Up` and zone `mask` | `monitors = (CylindricalVelocity(:U; axis, origin),)` writes `Up` (`sim[:Up]`); the cell groups are the binary VTK cell array `cellgroup` and OpenFOAM `cellZones` |
+| `get_mesh_name(file)`, `output_directory(dir, script)` | removed: `Simulation(...; directory = dir)` writes the results there |
+| partition files (`rank_<r>.xdm`) written before 0.8.3 | regenerate them with `partition_mesh` (format 3 carries the cell groups); loading an older one is an error that says so |
+| series headers `time,Fpx,...` | `time [s],Fpx [N],...` (a steady run's `time` has no unit): drop the ` [unit]` to read a column by name |

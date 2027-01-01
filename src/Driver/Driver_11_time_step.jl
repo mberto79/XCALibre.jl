@@ -1,34 +1,30 @@
 # NEW SECTION: time-step constraint contract
 
-# Courant criterion: courant_rate!(rate, criterion, model, config) fills the cell rates λ (1/s),
+# Courant criterion: courant_rate!(rate, criterion, model) fills the cell rates λ (1/s),
 # so that the cell Courant number is λ·dt. Solver-specific criteria live with their solver.
 abstract type CourantCriterion end
 
-# Time-step limit: max_time_step(limit, model, config) returns this rank's upper bound on dt
+# Time-step limit: max_time_step(limit, model) returns this rank's upper bound on dt
 # (Inf for none). Limits apply in every time-stepping mode, fixed dt included.
 abstract type TimeStepLimit end
 
-# Courant number a criterion is held to under AdaptiveTimeStepping
-target_courant(::CourantCriterion, mode) = mode.maxCo
+# Courant number a criterion is held to under Adaptive
+target_courant(::CourantCriterion, mode) = mode.max_courant
 
 contract(::Type{<:CourantCriterion}) = (required=(courant_rate!,), optional=(target_courant,))
 contract(::Type{<:TimeStepLimit}) = (required=(max_time_step,), optional=())
 
-# Mode (runtime.mode): update_dt!(ctrl, mode, model, config, iteration) sets, with
+# Mode (runtime.mode): update_dt!(ctrl, mode, model, iteration) sets, with
 # set_time_step!, the dt of `iteration` from the Courant numbers of ctrl
 
 # NEW SECTION: convective Courant number |U|/Δx, Δx = V^(1/d)
 
 struct ConvectiveCo <: CourantCriterion end
 
-function courant_rate!(rate, ::ConvectiveCo, model, config)
-    mesh = model.domain
-    launch!(_convective_rate!, length(rate), rate, model.flow.U, mesh.cells, Val(_mesh_dim(mesh)))
-end
-
-@kernel function _convective_rate!(rate, U, cells, dim)
-    i = @index(Global)
-    @inbounds rate[i] = norm(U[i]) / _cell_length(cells[i].volume, dim)
+function courant_rate!(rate, ::ConvectiveCo, model)
+    mesh, U = model.domain, model.flow.U
+    V, dim = mesh.cells.volume, Val(_mesh_dim(mesh))
+    foreach_cell(i -> rate[i] = norm(U[i])/_cell_length(V[i], dim), rate)
 end
 
 @inline _cell_length(volume, ::Val{2}) = sqrt(volume)
@@ -41,30 +37,11 @@ abstract type FluxCourant <: CourantCriterion end
 function face_flux end
 @inline cell_weight(::FluxCourant, cID) = true
 
-function courant_rate!(rate, c::FluxCourant, model, config)
-    (; cells, cell_faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = model.domain
-    launch!(_flux_rate!, length(rate), rate, c, cells, cell_faces)
-    launch!(_flux_rate_boundary!, length(boundary_cells), rate, c, cells, boundary_cells,
-        boundary_cell_faces_range, boundary_cell_faces)
-end
-
-@kernel inbounds=true function _flux_rate!(rate, c, cells, cell_faces)
-    i = @index(Global)
-    flux = zero(eltype(rate))
-    for k ∈ cells.faces_range[i]
-        flux += face_flux(c, cell_faces[k])
-    end
-    rate[i] = cell_weight(c, i) * flux / (2 * cells.volume[i])
-end
-
-@kernel inbounds=true function _flux_rate_boundary!(rate, c, cells, boundary_cells, ranges, bfaces)
-    j = @index(Global)
-    cID = boundary_cells[j]
-    flux = zero(eltype(rate))
-    for k ∈ ranges[j]
-        flux += face_flux(c, bfaces[k])
-    end
-    rate[cID] += cell_weight(c, cID) * flux / (2 * cells.volume[cID])
+function courant_rate!(rate, c::FluxCourant, model)
+    mesh = model.domain
+    surface_sum!((f, s, i, j) -> face_flux(c, f), rate, mesh)
+    V = mesh.cells.volume
+    foreach_cell(i -> rate[i] = cell_weight(c, i)*rate[i]/(2*V[i]), rate)
 end
 
 # NEW SECTION: time-step control
@@ -81,21 +58,24 @@ mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
     dt::TF
     max_rate::NTuple{N,TF}
     courant::NTuple{N,TF}
+    mean::Bool # volume means too, for a bound Courant monitor (one all-reduce more per step)
+    mean_courant::NTuple{N,TF}
+    const volume::TF # of the owned cells of every rank
 end
 
-# explicit=true: dt is never held above the stability limit by minShrink, and LTS is allowed;
-# monitor=false: no Courant numbers under fixed dt (nothing to adapt, nothing reported);
-# dt: the current step, the clock's in a simulation (a rebound run continues it)
-function TimeStepControl(criteria::Tuple, model, config; limits::Tuple=(), explicit::Bool=false, monitor::Bool=true,
-        dt=host_dt(config.runtime, value_type(model.domain)))
-    (; runtime, hardware) = config
-    _check_mode(runtime.mode, criteria, limits, explicit)
+# explicit: dt never held above the stability limit by min_shrink, LTS allowed; monitor=false: no Courant numbers
+# under a fixed dt; dt: the clock's step, so a rebound run continues it
+function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple=(), explicit::Bool=false,
+        monitor::Bool=true)
+    _check_mode(mode, criteria, limits, explicit)
     TF = value_type(model.domain)
-    rate = KernelAbstractions.zeros(hardware.backend, TF, length(model.domain.cells))
+    mesh = model.domain
+    rate = ScalarField(mesh).values
     dt = TF(dt)
     zs = map(_ -> zero(TF), criteria)
-    ctrl = TimeStepControl(criteria, limits, runtime.mode, explicit, monitor, rate, dt, zs, zs)
-    _limit_dt!(ctrl, model, config)
+    volume = global_sum(sum(owned(mesh, mesh.cells.volume)), mesh)
+    ctrl = TimeStepControl(criteria, limits, mode, explicit, monitor, rate, dt, zs, zs, false, zs, volume)
+    _limit_dt!(ctrl, model)
     return ctrl
 end
 
@@ -108,20 +88,22 @@ function _check_mode(::LocalTimeStepping, criteria, limits, explicit)
 end
 
 # the step and the Courant numbers it was set from are carried to the next step
-checkpoint_state(c::TimeStepControl) = (; c.dt, c.max_rate, c.courant)
+checkpoint_state(c::TimeStepControl) = (; c.dt, c.max_rate, c.courant, c.mean_courant)
 function restore_state!(c::TimeStepControl, data::NamedTuple)
     c.dt, c.max_rate, c.courant = data.dt, data.max_rate, data.courant
+    c.mean_courant = get(data, :mean_courant, c.mean_courant) # older checkpoints hold none
     nothing
 end
 
 time_step(ctrl::TimeStepControl) = ctrl.dt
 
 # the step `dt` (the controller's by default) taken from the clock's time: an adaptive step lands on the clock's
-# landing time; ctrl.dt stays the controller's, so the steps after it are not held back by maxGrow
+# landing time; ctrl.dt stays the controller's, so the steps after it are not held back by max_grow
 landed_step(ctrl::TimeStepControl, clock, dt=ctrl.dt) = _landed_step(ctrl.mode, dt, clock)
-_landed_step(::AdaptiveTimeStepping, dt, clock) = landed(dt, clock)
+_landed_step(::Adaptive, dt, clock) = landed(dt, clock)
 _landed_step(mode, dt, clock) = dt
 courant_numbers(ctrl::TimeStepControl) = ctrl.courant
+mean_courant_numbers(ctrl::TimeStepControl) = ctrl.mean_courant
 
 # step of the explicit update: per cell under LocalTimeStepping, else the global dt
 cell_time_step(ctrl::TimeStepControl) = _cell_time_step(ctrl, ctrl.mode)
@@ -129,35 +111,39 @@ _cell_time_step(ctrl, ::LocalTimeStepping) = ctrl.rate
 _cell_time_step(ctrl, mode) = ctrl.dt
 
 # Courant numbers at the current dt, then the dt of `iteration` from the mode and the limits
-function update_time_step!(ctrl::TimeStepControl, model, config, iteration::Integer)
+function update_time_step!(ctrl::TimeStepControl, model, iteration::Integer)
     if ctrl.monitor || !isnothing(ctrl.mode)
-        ctrl.max_rate = map(c -> _max_rate!(ctrl.rate, c, model, config), ctrl.criteria)
+        rates = map(c -> _rates!(ctrl.rate, c, model, ctrl.mean), ctrl.criteria)
+        ctrl.max_rate = map(first, rates)
         ctrl.courant = map(λ -> λ * ctrl.dt, ctrl.max_rate)
+        ctrl.mean_courant = map(r -> last(r) * ctrl.dt / ctrl.volume, rates)
     end
-    update_dt!(ctrl, ctrl.mode, model, config, iteration)
-    _limit_dt!(ctrl, model, config)
+    update_dt!(ctrl, ctrl.mode, model, iteration)
+    _limit_dt!(ctrl, model)
     return ctrl
 end
 
-function _max_rate!(rate, criterion, model, config)
-    courant_rate!(rate, criterion, model, config)
+# the largest cell rate and, if `mean`, the volume integral of the rates, over the owned cells of every rank
+function _rates!(rate, criterion, model, mean)
+    courant_rate!(rate, criterion, model)
     mesh = model.domain
-    return global_max(maximum(owned_cells(rate, mesh)), mesh)
+    r = owned(mesh, rate)
+    global_max(maximum(r), mesh), mean ? global_sum(dot(r, owned(mesh, mesh.cells.volume)), mesh) : zero(eltype(r))
 end
 
 
-update_dt!(ctrl, ::Nothing, model, config, iteration) = nothing
-update_dt!(ctrl::TimeStepControl{Tuple{}}, ::AdaptiveTimeStepping, model, config, iteration) = nothing # model limits only
+update_dt!(ctrl, ::Nothing, model, iteration) = nothing
+update_dt!(ctrl::TimeStepControl{Tuple{}}, ::Adaptive, model, iteration) = nothing # model limits only
 
-function update_dt!(ctrl, a::AdaptiveTimeStepping, model, config, iteration)
+function update_dt!(ctrl, a::Adaptive, model, iteration)
     TF = typeof(ctrl.dt)
     factor = minimum(map((c, Co) -> TF(target_courant(c, a)) / (Co + eps(TF)), ctrl.criteria, ctrl.courant))
-    shrink = ctrl.explicit ? zero(TF) : TF(a.minShrink)
-    set_time_step!(ctrl, ctrl.dt * clamp(factor, shrink, TF(a.maxGrow)))
+    shrink = ctrl.explicit ? zero(TF) : TF(a.min_shrink)
+    set_time_step!(ctrl, ctrl.dt * clamp(factor, shrink, TF(a.max_grow)))
 end
 
 # cell steps cfl/λ, Courant number ramped from startCo to maxCo
-function update_dt!(ctrl, a::LocalTimeStepping, model, config, iteration)
+function update_dt!(ctrl, a::LocalTimeStepping, model, iteration)
     TF = typeof(ctrl.dt)
     frac = a.ramp > 0 ? min(one(TF), TF(iteration - 1) / TF(a.ramp)) : one(TF)
     cfl = TF(a.startCo + (a.maxCo - a.startCo) * frac)
@@ -174,17 +160,17 @@ _terms_dt(ctrl, mode, mesh) = ctrl.dt
 _terms_dt(ctrl, a::LocalTimeStepping, mesh) = typeof(ctrl.dt)(_reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh))
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
-_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(owned_cells(dt_cell, mesh)), mesh)
+_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(owned(mesh, dt_cell)), mesh)
 function _reduce_dt(::MeanDt, dt_cell, dt_min, mesh)
-    dt = owned_cells(dt_cell, mesh)
+    dt = owned(mesh, dt_cell)
     sums = global_sum([sum(dt), length(dt)], mesh)
     return sums[1] / sums[2]
 end
 
-_limit_dt!(ctrl, model, config) = _limit_dt!(ctrl, ctrl.limits, model, config)
-_limit_dt!(ctrl, ::Tuple{}, model, config) = nothing
-function _limit_dt!(ctrl, limits::Tuple, model, config)
-    dt_max = global_min(minimum(map(l -> max_time_step(l, model, config), limits)), model.domain)
+_limit_dt!(ctrl, model) = _limit_dt!(ctrl, ctrl.limits, model)
+_limit_dt!(ctrl, ::Tuple{}, model) = nothing
+function _limit_dt!(ctrl, limits::Tuple, model)
+    dt_max = global_min(minimum(map(l -> max_time_step(l, model), limits)), model.domain)
     dt_max < ctrl.dt && set_time_step!(ctrl, typeof(ctrl.dt)(dt_max))
     return nothing
 end
@@ -223,10 +209,10 @@ struct ModelLimit{M} <: TimeStepLimit
 end
 max_time_step(l::ModelLimit, args...) = max_dt(l.model)
 
-function time_step_control(s::Bound{<:AbstractAlgorithm})
+function time_step_control(s::Bound{<:AbstractAlgorithm}, mode)
     limits = (time_step_limits(s)..., map(ModelLimit, reduce((a, m) -> (a..., step_limits(m)...), s.models; init=()))...)
     A = typeof(s.params)
-    TimeStepControl(courant_criteria(s), s.region.models, s.region.numerics; limits, explicit=explicit(A),
+    TimeStepControl(courant_criteria(s), s.region.models; mode, limits, explicit=explicit(A),
         monitor=!explicit(A), dt=s.region.clock.dt)
 end
 
@@ -234,7 +220,7 @@ end
 next_time_step!(s::Bound) = _next_time_step!(s.dt_control, s)
 _next_time_step!(::Nothing, s) = nothing
 _next_time_step!(c::TimeStepControl, s) = explicit(typeof(s.params)) ||
-    update_time_step!(c, s.region.models, s.region.numerics, s.region.clock.step + 1)
+    update_time_step!(c, s.region.models, s.region.clock.step + 1)
 
 step_dt(s::Bound{<:AbstractAlgorithm}) = _step_dt(s.dt_control, s.region.clock)
 _step_dt(::Nothing, clock) = nothing
@@ -253,3 +239,53 @@ function _check_steady_runtime(::Steady, runtime, mesh)
         @warn "Steady run: `dt=$dt` is only an iteration counter; give none"
     return nothing
 end
+
+# NEW SECTION: the Courant monitor
+
+export Courant
+
+"""
+    Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
+
+Monitor of the maximum and volume-mean cell Courant numbers of the algorithm's Courant criteria, as its time-step
+control computes them (`|U| Δt / Δx` with `Δx = V^(1/d)` for the convective one). Columns `max` and `mean`, then
+`<kind>_max` and `<kind>_mean` for each further criterion (`interface_max` of `InterfaceCo`); series
+`postProcessing/courant.csv`. On by default in a transient run that writes output (`output` not `nothing`) of an
+algorithm with Courant criteria.
+"""
+struct Courant{E,S,B,N,O,C} <: AbstractMonitor
+    every::E
+    start::S
+    stop::B
+    name::N
+    format::O
+    control::C # the TimeStepControl it reads, bound by the simulation
+end
+Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV(), control=nothing) =
+    Courant(every, start, stop, name, format, control)
+update!(::Courant, region) = nothing
+function row(m::Courant, region)
+    c = m.control
+    names = map((k, x) -> k == 1 ? (:max, :mean) : (Symbol(courant_kind(x), :_max), Symbol(courant_kind(x), :_mean)),
+        ntuple(identity, length(c.criteria)), c.criteria)
+    NamedTuple{_flat(names)}(_flat(map(tuple, c.courant, c.mean_courant)))
+end
+row_units(m::Courant, region) = map(_ -> SI.dimensionless, row(m, region))
+
+# `InterfaceCo` gives `interface`
+courant_kind(c::CourantCriterion) = Symbol(lowercase(replace(string(nameof(typeof(c))), r"Co$" => "")))
+_flat(t::Tuple) = reduce((a, b) -> (a..., b...), t; init=())
+
+# the Courant monitors read the time-step control; a transient run with output whose control computes Courant numbers
+# adds one
+function with_courant(monitors, ctrl, output)
+    ms = monitors === nothing ? () : monitors isa AbstractMonitor ? (monitors,) : Tuple(monitors)
+    bound = map(m -> m isa Courant ? _bind_courant(m, ctrl) : m, ms)
+    default = !isnothing(output) && _courant_default(ctrl) && !any(m -> m isa Courant, ms)
+    default ? (bound..., _bind_courant(Courant(), ctrl)) : bound
+end
+_bind_courant(m, ::Nothing) = throw(ArgumentError("Courant() reads the time-step control of a transient run"))
+_bind_courant(m, ctrl) = _courant_default(ctrl) ? (ctrl.mean = true; @set m.control = ctrl) : throw(ArgumentError(
+    "Courant(): this run computes no Courant numbers (an algorithm without Courant criteria, or one that reports none at a fixed dt)"))
+_courant_default(::Nothing) = false
+_courant_default(c::TimeStepControl) = !isempty(c.criteria) && (c.monitor || !isnothing(c.mode))

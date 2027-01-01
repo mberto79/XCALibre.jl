@@ -29,11 +29,11 @@ _dependent_faces!(::Tuple{}, args...) = nothing
 function _dependent_faces!(BCs::Tuple, phif, phi, faces, cells, boundary_cellsID, time)
     BC = first(BCs)
     r = patch_faces(BC)
-    isempty(r) || launch!(_dependent_faces_kernel!, length(r), BC, phif, phi, faces, cells, boundary_cellsID, time, first(r))
+    isempty(r) || launch!(_patch_face_values!, length(r), BC, phif, phi, faces, cells, boundary_cellsID, time, first(r))
     _dependent_faces!(Base.tail(BCs), phif, phi, faces, cells, boundary_cellsID, time)
 end
 
-@kernel function _dependent_faces_kernel!(BC, phif, phi, faces, cells, boundary_cellsID, time, start)
+@kernel function _patch_face_values!(BC, phif, phi, faces, cells, boundary_cellsID, time, start)
     i = @index(Global)
     @inbounds boundary_interpolation!(BC, phif, phi, faces, cells, boundary_cellsID, time, i + start - 1)
 end

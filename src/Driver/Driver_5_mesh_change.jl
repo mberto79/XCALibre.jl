@@ -55,12 +55,14 @@ function rebind!(sim::Simulation, domain, map=nothing)
         "a new domain needs its fields mapped from the old one, which is not supported yet"))
     map === nothing || throw(MeshChangeError(:rebind!, "field maps are not supported yet"))
     region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models)
+    union!(region.given, r.given)
     append!(region.output, r.output)
-    solver, log = _bind(region, sim.algorithm.params, sim.options, sim.hardware, sim.transient)
+    solver, log = _bind(region, sim.algorithm.params, sim.options, sim.launch, sim.transient, _mode(sim.runtime))
     log = RunLog(sim.log, getfield(log, :equations))
     restore_state!(solver.dt_control, checkpoint_state(sim.algorithm.dt_control)) # not the clock's landed step
+    foreach(s -> s.monitor isa Courant && (s.monitor = _bind_courant(s.monitor, solver.dt_control)), sim.monitors)
     foreach(_keep!, (region.restart, region.shared, region.declarations), (r.restart, r.shared, r.declarations)) # the monitors'
-    levels = TimeLevels(region, sim.transient)
+    levels = time_levels(region, solver, sim.transient)
     typeof((solver, log, levels)) === typeof((sim.algorithm, sim.log, sim.levels)) ||
         throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))
     sim.region, sim.algorithm, sim.log, sim.levels = region, solver, log, levels

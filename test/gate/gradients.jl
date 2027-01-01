@@ -71,6 +71,8 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
         g, _ = on_backend(tb -> gradient(tb, SLAB, lin2d, bc); rtol=1e-10)
         @test all(v -> all(isfinite, v), g)
         @test maximum(v -> abs(v[3]), g) < 1e-9
+        G, _ = on_backend(tb -> gradient(tb, SLAB, (x, y, z) -> SVector(lin2d(x, y, z), -lin2d(x, y, z), 0.0), bc); rtol=1e-10)
+        @test all(i -> G[i][1, :] ≈ g[i] && G[i][2, :] ≈ -g[i], eachindex(g))
     end
 
     @testset "LeastSquares converges, Gauss does not beat it on triangles" begin

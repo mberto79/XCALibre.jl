@@ -36,7 +36,7 @@ function _refresh_finest_level_device!(hierarchy::AMGHierarchy, A)
     backend = hierarchy.backend
     dev = hierarchy.levels[1]
     _device_copyto!(backend, _nzval(dev.A), _nzval(A))
-    launch!(_amg_extract_diagonal_kernel!,
+    launch!(_amg_extract_diagonal!,
         length(dev.diagonal),
         dev.diagonal,
         dev.inv_diagonal,
@@ -52,26 +52,25 @@ function _sync_workspace_hierarchy!(workspace::AMGWorkspace, hierarchy)
 end
 
 # `mesh` gives Pairwise() its face-normal pairing bias; without it equal couplings pair in cell order
-function update!(workspace::AMGWorkspace, A, solver::AMG, config, mesh=nothing)
-    (; hardware) = config
+function update!(workspace::AMGWorkspace, A, solver::AMG, mesh=nothing)
     hierarchy = workspace.hierarchy
-    hierarchy.backend = hardware.backend
-    return _amg_update!(hierarchy, workspace, A, solver, hardware, mesh)
+    hierarchy.backend = get_backend(_nzval(A))
+    return _amg_update!(hierarchy, workspace, A, solver, mesh)
 end
 
-function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solver::AMG, hardware, _mesh)
+function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solver::AMG, _mesh)
     if isempty(hierarchy.host_levels)
-        setup_backend = _amg_setup_backend(hardware.backend)
+        setup_backend = _amg_setup_backend(hierarchy.backend)
         setup_matrix = _amg_setup_matrix(A, setup_backend)
-        workspace.hierarchy = setup_hierarchy(setup_matrix, solver, hardware.backend;
+        workspace.hierarchy = setup_hierarchy(setup_matrix, solver, hierarchy.backend;
             log_diagnostics=true, index_type=eltype(hierarchy.rowptr_pattern))
         return workspace
     end
 
     if !_pattern_matches(hierarchy, A)
-        setup_backend = _amg_setup_backend(hardware.backend)
+        setup_backend = _amg_setup_backend(hierarchy.backend)
         setup_matrix = _amg_setup_matrix(A, setup_backend)
-        workspace.hierarchy = setup_hierarchy(setup_matrix, solver, hardware.backend;
+        workspace.hierarchy = setup_hierarchy(setup_matrix, solver, hierarchy.backend;
             log_diagnostics=false, index_type=eltype(hierarchy.rowptr_pattern))
         return workspace
     end
@@ -105,14 +104,14 @@ end
 
 _solve_path(setup::SolverSetup{F,I,S1,S2,<:AMG}) where {F,I,S1,S2} = setup.preconditioner
 
-function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component, config)
+function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component)
     (; itmax, atol, rtol) = setup
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     workspace = phiEqn.solver
     values = result.values
-    update!(workspace, A, solver, config, mesh)
-    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
+    update!(workspace, A, solver, mesh)
+    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz)
     x = workspace.solution
     copyto!(x, values)
 
@@ -125,7 +124,7 @@ function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component, con
 
     copyto!(values, x)
     workspace.converged || _warn_unconverged(phiEqn, setup, component, _amg_reason(workspace, itmax),
-        workspace.iterations, config)
+        workspace.iterations)
     return workspace.iterations, workspace.converged
 end
 
@@ -150,12 +149,12 @@ outer_operator(::MatrixFreeHierarchy, A) = A
 
 # NEW SECTION
 
-@kernel function _amg_gather_kernel!(out, @Const(src), @Const(perm))
+@kernel function _amg_gather!(out, @Const(src), @Const(perm))
     k = @index(Global)
     @inbounds out[k] = src[perm[k]]
 end
 
-@kernel function _amg_scatter_kernel!(out, @Const(src), @Const(perm))
+@kernel function _amg_scatter!(out, @Const(src), @Const(perm))
     k = @index(Global)
     @inbounds out[perm[k]] = src[k]
 end
@@ -165,8 +164,8 @@ _matrix_free_omega(s) = 4 / 3
 
 # NEW SECTION
 
-function _build_matrix_free_workspace!(workspace::AMGWorkspace, A, solver::AMG, hardware, mesh)
-    backend = hardware.backend
+function _build_matrix_free_workspace!(workspace::AMGWorkspace, A, solver::AMG, mesh)
+    backend = get_backend(_nzval(A))
     _check_smoother_backend(backend, solver.smoother)
     setup_matrix = _amg_setup_matrix(A, _amg_setup_backend(backend))  # host CSR at finest precision T
     T = eltype(_nzval(_amg_matrix(setup_matrix)))
@@ -187,9 +186,9 @@ function _build_matrix_free_workspace!(workspace::AMGWorkspace, A, solver::AMG, 
     return workspace
 end
 
-function _amg_update!(hierarchy::MatrixFreeHierarchy, workspace::AMGWorkspace, A, solver::AMG, hardware, mesh)
+function _amg_update!(hierarchy::MatrixFreeHierarchy, workspace::AMGWorkspace, A, solver::AMG, mesh)
     if isempty(hierarchy.levels) || hierarchy.nrows != _m(A) || hierarchy.nnz != length(_nzval(A))
-        return _build_matrix_free_workspace!(workspace, A, solver, hardware, mesh)
+        return _build_matrix_free_workspace!(workspace, A, solver, mesh)
     end
     refresh_coarse = (workspace.refresh_count + 1) % solver.refresh == 0
     refresh_matrix_free_hierarchy!(hierarchy, hierarchy.refresh_plan[], A;
@@ -202,9 +201,9 @@ end
 
 function amg_apply_preconditioner!(z, hierarchy::MatrixFreeHierarchy, solver::AMG, r)
     n = hierarchy.nrows
-    launch!(_amg_gather_kernel!, n, hierarchy.residual_permuted, r, hierarchy.cell_perm_device)
+    launch!(_amg_gather!, n, hierarchy.residual_permuted, r, hierarchy.cell_perm_device)
     x_perm = matrix_free_cycle!(hierarchy, hierarchy.residual_permuted)
-    launch!(_amg_scatter_kernel!, n, z, x_perm, hierarchy.cell_perm_device)
+    launch!(_amg_scatter!, n, z, x_perm, hierarchy.cell_perm_device)
     return z
 end
 

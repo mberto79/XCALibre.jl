@@ -65,7 +65,7 @@ _grad_result(::AbstractJump, mesh) = VectorField(mesh)
 _grad_buffer(::AbstractJump, mesh) = nothing
 # a jump's gradient takes the conditions of the unknown it balances only to find its empty patches
 specialise(bcs::Tuple, ::AbstractJump, mesh, name=:field) = bcs
-_grad!(grad::Grad{LeastSquares}, ::Nothing, J::AbstractJump, BCs, time, config) =
+_grad!(grad::Grad{LeastSquares}, ::Nothing, J::AbstractJump, BCs, time) =
     (refresh!(J); _least_squares!(grad, J, _empty_faces(BCs)))
 _empty_faces(BCs) = Tuple(patch_faces(bc) for bc ∈ BCs if bc isa Empty)
 

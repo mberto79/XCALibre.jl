@@ -15,7 +15,7 @@ import LinearAlgebra
 import SparseArrays
 import KernelAbstractions
 import Adapt
-using StaticArrays: StaticArray
+using StaticArrays: StaticArray, SVector
 using ScopedValues: ScopedValue, with
 
 include("spmvm.jl")

@@ -62,9 +62,9 @@ function run_case(timeScheme, dt)
     runtime = Runtime(iterations=round(Int, tend/dt), dt=dt)
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = x -> [sin(2pi*x[2]), 0.0, 0.0], p = 0.0, nut = 0.0), time = timeScheme(), algorithm = PISO(pref = 0.0))
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = x -> [sin(2pi*x[2]), 0.0, 0.0], p = 0.0), time = timeScheme(), algorithm = PISO(pref = 0.0))
 
-    # ν_t of the initial field is computed on step 1
+    # no initial nut: the driver derives ν_t of the initial field at start-up
     sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
     return copy(sim[:U].x.values)

@@ -14,21 +14,22 @@ const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 const OLD_FORMS = ("deprecations.jl",)
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
-    abstractfloat_bound = 117, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
+    abstractfloat_bound = 25, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 184,
-    mesh_read = 83, # from stage 2: no new reads
-    hardware_unpack = 4,
-    untyped_lookup = 14,
+    hardware_argument = 63,
+    mesh_read = 66, # from stage 2: no new reads
+    hardware_unpack = 0,
+    untyped_lookup = 11,
     nested_index = 0,
-    periodic = 6, # stage 12 (connections) removes the rest
-    solver_kernel = 175, # from stage 6: solvers and models as maths, zero after stage 9b
-    mesh_traversal = 63,
-    case_name = 153, # all of src/ from stage 6 step 3 (29 in solvers and models)
+    periodic = 2, # stage 12 (connections) removes the rest
+    solver_kernel = 0, # solvers and models as maths (stage 9b)
+    mesh_traversal = 0,
+    case_name = 53, # all of src/ from stage 6 step 3; the rest name boundary conditions, mesh readers and the launch layer
     matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
-    io_leak = 34,
-    geometry_leak = 1,
-    duplicate_definition = 4,
+    io_leak = 14,
+    geometry_leak = 0,
+    duplicate_definition = 0,
+    detached_docstring = 0,
 )
 
 CPU_RUN && @testset "coding rules" begin
@@ -82,6 +83,9 @@ CPU_RUN && @testset "coding rules" begin
             v(a, b) = cross(a, b)
             w1(a, b) = a*b + a/b - b
             w2(a, b) = a*b + a/b - b
+            "doc"
+            # c
+            y(a) = a
             """)
         hits = check_conventions(bad)
         @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))
@@ -159,8 +163,10 @@ CPU_RUN && @testset "test_scheme catches $(nameof(typeof(s)))" for s ∈ (Weight
 end
 
 # NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
-scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template = Module(:scheme_template),
-    Module(:algorithm_template), Module(:monitor_template), Module(:bc_template), Module(:model_template), Module(:pde_template)
+# the learned-model template runs in models.jl, on every backend (test_model on 2 ranks)
+scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template =
+    Module(:scheme_template), Module(:algorithm_template), Module(:monitor_template), Module(:bc_template),
+    Module(:model_template), Module(:pde_template), Module(:source_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end
@@ -170,18 +176,16 @@ end
 CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     QUICK = scheme_template.QUICK
     mesh = test_mesh_2d(6, 5; skew=0.2)
-    config = Configuration(solvers=nothing, schemes=nothing, boundaries=nothing, hardware=Hardware(backend=CPU(), workgroup=4),
-        runtime=Runtime(iterations=1))
-    BCs = bind_patches((U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
-        Zerogradient(:right), Symmetry(:top)],), mesh)
+    U, gradU = VectorField(mesh), TensorField(mesh)
+    BCs = XCALibre.Discretise.specialise(bind_patches((U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
+        Zerogradient(:right), Symmetry(:top)],), mesh), (; U), mesh)
     mdotf = FaceScalarField(mesh)
     mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
-    U, gradU = VectorField(mesh), TensorField(mesh)
     U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
     function matrix(s)
         eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
-        discretise!(mesh, eqn, U, config)
-        update_equation!(eqn, config)
+        discretise!(mesh, eqn, (U,))
+        update_equation!(eqn)
         apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
@@ -207,6 +211,10 @@ end
 
 CPU_RUN && @testset "PDE template runs" begin
     Base.include(pde_template, joinpath(TEMPLATES, "pde_template.jl"))
+end
+
+CPU_RUN && @testset "source template runs" begin
+    Base.include(source_template, joinpath(TEMPLATES, "source_template.jl"))
 end
 
 # three solves per pass are logged as one entry per step, with the iterations of all three; the step reports the

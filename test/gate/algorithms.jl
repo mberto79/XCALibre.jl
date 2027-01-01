@@ -20,20 +20,6 @@ function imbalance(mesh, mdot)
     maximum(abs, net)/maximum(abs, mdot)
 end
 
-# NEW SECTION: reconstruction of a uniform velocity from its face flux
-# a one-cell-thick 3D mesh has no internal face along z: m33 is zero without the boundary faces; 2D takes its own branch
-@testset "reconstruction from the face flux, boundary faces included: $name" for (name, mesh, E) ∈ (
-        ("2D", test_mesh_2d(6, 4; jitter=0.15), SVector(2.0, -1.0, 0.0)),
-        ("3D one cell thick", test_mesh_3d(6, 4, 1; jitter=0.15), SVector(2.0, -1.0, 0.5)))
-    m = backend_mesh(TB, mesh)
-    Uf, phif, U = FaceVectorField(m), FaceScalarField(m), VectorField(m)
-    initialise!(Uf, E)
-    flux!(m, phif, Uf)
-    moments = KernelAbstractions.allocate(TB.hardware.backend, Float64, length(m.cell_volume), 9)
-    XCALibre.Solvers.reconstruct!(m, U, phif, moments)
-    @test maxdiff(host_cells(TB, m, U), Iterators.repeated(E)) < 1e-12
-end
-
 # NEW SECTION: potential flow
 # jittered 3D channel, inflow and outflow fixed at [1, 0, 0], periodic bottom-top, slip back-front: U ≡ [1, 0, 0] is exact;
 # the potential is fixed nowhere, so pref pins a reference cell, the same global cell on every rank
@@ -132,17 +118,18 @@ if TB.name === :cpu
     end
 
     # the MULES predictor α* takes the low-order flux of every face: water at the open top crosses it (α* missed the boundary
-    # faces: off by 8.5e-7 under the top at step 5)
+    # faces: off by 8.5e-7 under the top at step 5); and α⁰∇·ϕ, as the explicit solve
     @testset "MULES predictor takes the boundary low-order flux" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1)
         model, config, kw = multiphase(TB; iterations=2, mesh, alpha=(x, y, z) -> y > 0.08 ? 1.0 : 0.0)
-        (; alpha0, alpha_star, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        (; alpha0, alpha_star, phiLf, div_mdotf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
         phiL, out = Array(phiLf.values), zeros(length(mesh.cells))
         for (f, (c1, c2)) ∈ enumerate(mesh.faces.ownerCells)
             out[c1] += phiL[f]
             c1 == c2 || (out[c2] -= phiL[f])
         end
-        predictor = Array(alpha0.values) .- 1e-4 .* out ./ [c.volume for c ∈ mesh.cells]
+        α⁰ = Array(alpha0.values)
+        predictor = α⁰ .- 1e-4 .* (out ./ [c.volume for c ∈ mesh.cells] .- α⁰ .* Array(div_mdotf.values))
         @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
     end
 
@@ -228,16 +215,17 @@ end
 end
 
 # NEW SECTION: steady state independent of Δt (face flux with the weighted old-time correction)
-# lid-driven cavity steady by t = 8, Δt 100 times apart (cpiso!: isothermal closed box, Mach 0.003). Euler's weighted
-# face correction leaves 2.8e-2 of the lid speed (p 0.18); BDF2 carries both old fluxes (θ_f < 1 where a_P < 0): 2.6e-3
+# lid-driven cavity steady by t = 4 at Δt 100 times apart; CrankNicolson takes 3 passes at Co 3.2, no cpiso! row (undamped acoustics)
 const CAV = test_mesh_2d(16, 16)
+const CAV_ZONE = add_cellgroup!(test_mesh_2d(16, 16), :zone, Circle([0.5, 0.5], 0.25))
 
-function cavity(tb, dt, scheme, alg; tend=8.0)
-    m = backend_mesh(tb, CAV)
+function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1, zone=false)
+    m = backend_mesh(tb, zone ? CAV_ZONE : CAV)
     cpiso = alg === :cpiso
+    sources = zone ? (U=(RotatingZone(:zone; omega=2, axis=(0, 0, 1), origin=(0.5, 0.5, 0)),),) : (;)
     model = Physics(time=Transient(), flow=cpiso ? Compressible() : Incompressible(),
         material=cpiso ? IdealGas(cp=1005.0, gamma=1.4, nu=0.05, kappa=PrandtlNumber(0.7)) : Newtonian(nu=0.05),
-        energy=cpiso ? SensibleEnthalpy(Tref=288.15) : Isothermal(), domain=m)
+        energy=cpiso ? SensibleEnthalpy(Tref=288.15) : Isothermal(), sources=sources, domain=m)
     w = [0.0, 0.0, 0.0]
     walls = (:left, :right, :bottom, :top)
     bcs = (U=[Wall(:left, w), Wall(:right, w), Wall(:bottom, w), Dirichlet(:top, [1.0, 0.0, 0.0])], p=[Wall(n) for n ∈ walls])
@@ -248,28 +236,51 @@ function cavity(tb, dt, scheme, alg; tend=8.0)
         solvers, schemes = (; solvers..., he=tight12(Bicgstab())), (; schemes..., rho=Schemes(), he=Schemes())
         initial = (; initial..., T=300.0, rho=1e5/(287.0*300.0))
     end
-    config = Configuration(; algorithm=cpiso ? CPISO() : PISO(pref=0.0), solvers, schemes, time=scheme(), boundaries=bcs,
+    config = Configuration(; algorithm=cpiso ? CPISO() : PISO(pref=0.0), solvers, schemes, time=scheme, boundaries=bcs,
         initial)
-    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, tend/dt), dt), output=nothing))
+    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, tend/dt), dt, outer_loops), output=nothing))
     p = gather_cells(tb, m, sim[:p].values)
     [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, sim[:U].x.values), cpiso ? p .- sum(p)/length(p) : p)]
 end
 
-const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler, BDF2) if alg === :piso || TB.name !== :mpi]
+const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5))
+    if alg === :piso || TB.name !== :mpi && !(s isa CrankNicolson)]
 @testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
-    coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg); rtol=alg === :piso ? 1e-8 : 1e-6)
+    outer_loops = scheme isa CrankNicolson ? 3 : 1
+    coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg; outer_loops); rtol=alg === :piso ? 1e-8 : 1e-6)
     if TB.name === :cpu
         fine = cavity(TB, 0.002, scheme, alg)
-        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-2
-        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.25
+        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-3
+        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.025
     end
+end
+
+TB.name === :cpu && @testset "flux_memory: none for an LES model, full otherwise, or as asked" begin
+    memory(case; kw...) = (ddt = bound(case(TB; iterations=1, kw...)).algorithm.U_eqn.ddt; isnothing(ddt) ? NoFluxMemory() : ddt.memory)
+    @test memory(les) isa NoFluxMemory && memory(les; flux_memory=FullFluxMemory()) isa FullFluxMemory
+    @test memory(incompressible; transient=true) isa FullFluxMemory && memory(compressible) isa FullFluxMemory
+    for A ∈ (PISO, CPISO), m ∈ (LimitedFluxMemory(), NoFluxMemory())
+        @test memory(A === CPISO ? compressible : incompressible; transient=true, algorithm=A(flux_memory=m)) === m
+    end
+    @test memory(multiphase) isa FullFluxMemory && memory(multiphase; algorithm=(flux_memory=NoFluxMemory(),)) isa NoFluxMemory
+    correction(m, a, b) = XCALibre.Equations.flux_correction(m, 0.8, a, b)
+    @test correction(FullFluxMemory(), 1.0, 3.0) == -1.6
+    @test correction.(LimitedFluxMemory(), 1.0, [1.0, 0.75, 1.5, -1.0]) ≈ [0.0, 0.15, -0.2, 0.0]
+    @test correction.(LimitedFluxMemory(), 0.0, [0.0, 1.0]) == [0.0, 0.0] # a face at rest
+    @test_throws MethodError PISO(flux_memory=NoFluxMemory) # the type, not a value
+end
+
+# the old fluxes of the face correction are relative to the frame, its interpolated part absolute
+TB.name === :cpu && @testset "piso cavity with a rotating zone: steady state independent of Δt" begin
+    coarse, fine = (cavity(TB, dt, Euler(), :piso; zone=true) for dt ∈ (0.2, 0.02))
+    @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-3
 end
 
 if TB.name === :cpu
     # cells shrink fivefold along the flow, Linear convection, Courant number 1.2 in the smallest cells where a_P < V/Δt:
     # the face's old flux carried in full grew the face/cell mismatch by ≈ 1.3 per step (max|Ux| 1.3e8 after 500 steps);
     # BDF2 at θ_f = 1 or min(1, Δt/(ρ_f·rD_f)) too (max|Ux| 1e7, 2e6 after 500 steps)
-    @testset "Δt-consistent face flux stable on a graded mesh, $scheme" for scheme ∈ (Euler, BDF2)
+    @testset "Δt-consistent face flux stable on a graded mesh, $scheme" for scheme ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5))
         mesh = FOAM3D_mesh(pkgdir(XCALibre, "test/grids/OF_graded_channel/polyMesh"), scale=1)
         model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-5), domain=mesh)
         bcs = (U=[Dirichlet(:inlet, [1.0, 0.0, 0.0]), Zerogradient(:outlet), Wall(:wall, [0.0, 0.0, 0.0]), Zerogradient(:top),
@@ -277,7 +288,7 @@ if TB.name === :cpu
             p=[Zerogradient(:inlet), Dirichlet(:outlet, 0.0), Wall(:wall), Dirichlet(:top, 0.0), Empty(:frontAndBack)])
         s(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-8, atol=1e-10, relax=1.0)
         config = Configuration(solvers=(U=s(Bicgstab()), p=s(Cg())), schemes=(U=Schemes(divergence=Linear()), p=Schemes()),
-            time=scheme(), boundaries=bcs, initial=(U=[1.0, 0.0, 0.0], p=0.0))
+            time=scheme, boundaries=bcs, initial=(U=[1.0, 0.0, 0.0], p=0.0))
         sim = run!(Simulation(model, config; runtime=Runtime(iterations=500, dt=0.003), output=nothing))
         @test maximum(abs, sim[:U].x.values) < 1.1
         @test maximum(abs, sim[:U].y.values) < 1e-2
@@ -347,6 +358,10 @@ XCALibre.ModelFramework.dependencies(f::Follower) = (src=f.reads,)
 XCALibre.ModelFramework.setup(::Follower, state) =
     (; eqn=Equation(Time(state.psi) - Laplacian(ConstantScalar(1.0), state.psi) == Source(state.src); state.region))
 XCALibre.ModelFramework.update!(m::Bound{<:Follower}) = solve!(m.eqn)
+# a source of what a field reads: phi, which a scoped field reads under its scope
+struct Feed <: AbstractSource end
+XCALibre.ModelFramework.dependencies(::Type{Feed}) = (phi=:phi,)
+@inline XCALibre.ModelFramework.source(::Feed, cell, data, step) = (data.phi[cell], 0.0)
 struct Counter <: AbstractModel end
 XCALibre.ModelFramework.fields(::Counter) = (count=FieldSpec(ScalarField; solved=false),)
 XCALibre.ModelFramework.update!(m::Bound{Counter}) = (m.count.values .+= 1; nothing)
@@ -387,13 +402,16 @@ if TB.name === :cpu
         mesh = test_mesh_2d(4, 1)
         bc = [Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
         per(names, v) = NamedTuple{names}(map(_ -> v, names))
-        case(models, names) = (Physics(; time=Steady(), domain=mesh, models), Configuration(solvers=per(names, tight12(Cg())),
-            schemes=per(names, Schemes()), boundaries=per(names, bc)))
+        case(models, names; sources=(;)) = (Physics(; time=Steady(), domain=mesh, models, sources),
+            Configuration(solvers=per(names, tight12(Cg())), schemes=per(names, Schemes()), boundaries=per(names, bc)))
         sim3(model, config) = Simulation(model, config; runtime=Runtime(iterations=3), output=nothing)
-        run(models, names) = cd(() -> run!(sim3(case(models, names)...)), mktempdir())
-        plain = run((DiffusionDecay(1.0, 1.0), Follower(:phi)), (:phi, :psi))
-        scoped = run((Scoped(:a, DiffusionDecay(1.0, 1.0)), Scoped(:a, Follower(:phi); reads=(:phi,))), (:phi_a, :psi_a))
-        @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values
+        run(models, names; kw...) = cd(() -> run!(sim3(case(models, names; kw...)...)), mktempdir())
+        plain = run((DiffusionDecay(1.0, 1.0), Follower(:phi)), (:phi, :psi); sources=(psi=(Feed(),),))
+        follower = Scoped(:a, Follower(:phi); reads=(:phi,))
+        scoped = run((Scoped(:a, DiffusionDecay(1.0, 1.0)), follower), (:phi_a, :psi_a); sources=(psi_a=(Feed(),),))
+        @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values # Feed of psi_a reads phi_a
+        @test map(n -> XCALibre.ModelFramework.scoped_name(follower, n), (:psi, :phi, :nu)) == (:psi_a, :phi_a, :nu)
+        @test XCALibre.ModelFramework.scoped_name(At(BeforeFlow(), follower), :phi) === :phi_a
         nested = run((Scoped(:b, Scoped(:a, DiffusionDecay(1.0, 1.0))),), (:phi_a_b,))
         @test plain.region.fields[:phi].values == nested.region.fields[:phi_a_b].values
         sim = sim3(case((At(BeforeFlow(), Counter()),), (:phi,))...)
@@ -419,7 +437,7 @@ if TB.name === :cpu
         @test occursin(r"use PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, Accessors.@set(config.algorithm = CSIMPLE()); kw...)))
         bind(; k...) = refusal(() -> Simulation(Physics(; time=Steady(), domain=mesh, k...), config; kw...))
         air = IdealGas(cp=1005.0, gamma=1.4, nu=1e-5, kappa=PrandtlNumber(0.7))
-        @test occursin("needs a flow", bind(turbulence=KOmega()))
+        @test occursin("needs a solved flow", bind(turbulence=KOmega()))
         @test occursin("SensibleEnthalpy()", bind(flow=WeaklyCompressible(), material=air))
         @test occursin("ConductingSolid", bind(energy=Conduction()))
         m, c, kw = film(TB; iterations=1, energy=SensibleEnthalpy(Tref=288.15))
@@ -432,7 +450,7 @@ if TB.name === :cpu
     # the cell names give the solver each case runs: the parts propose it, or the case names it
     @testset "every fingerprint case runs the algorithm its name gives" begin
         today = ("csimplec" => CSIMPLEC, "csimple" => CSIMPLE, "cpiso" => CPISO, "simplec" => SIMPLEC, "simple" => SIMPLE,
-            "piso" => PISO, "les" => PISO, "heat" => HeatConduction, "mrf" => XCALibre.Solvers.SIMPLE_MRF, "godunov" => Godunov,
+            "piso" => PISO, "les" => PISO, "heat" => HeatConduction, "mrf" => SIMPLE, "godunov" => Godunov,
             "film" => FilmPISO, "vof" => VOFPISO, "mixture" => VOFPISO)
         for (name, c) ∈ CELLS
             model, config, _ = c.case(TB; iterations=1, c.kw...)
@@ -441,4 +459,73 @@ if TB.name === :cpu
                 (name => nameof(last(first(filter(p -> startswith(name, first(p)), today)))))
         end
     end
+end
+
+# NEW SECTION: sources of continuity and of the volume fraction
+@testset "continuity source: ∇·U = S after a SIMPLE iteration" begin
+    S(x, t) = x[1] < 0.5 ? 0.3 : -0.3 # a closed box: no net volume
+    mesh = test_mesh_2d(8, 8)
+    model, config, kw = cavity_case(; mesh=backend_mesh(TB, mesh), iterations=1)
+    config = Configuration(; algorithm=SIMPLE(), config.schemes, config.boundaries,
+        solvers=(U=config.solvers.U, p=tight12(Cg())))
+    model = Physics(model.time, model.flow, model.material, model.turbulence, model.energy, (continuity=(S,),),
+        model.models, model.domain)
+    sim = run!(Simulation(model, config; kw...))
+    d = Div(sim[:mdotf]; mesh=model.domain)
+    div!(d)
+    @test maximum(abs, host_cells(TB, model.domain, d.result) .- [S(x, 0.0) for x ∈ mesh.cells.centre]) < 1e-10
+end
+
+struct Generation <: AbstractSource end
+@inline XCALibre.ModelFramework.source(::Generation, cell, data, step) = (2.0, -5.0)
+is_distributed(TB) || @testset "alpha source: MULES takes Su + Sp α in predictor, limiter and update; continuity goes to p_rgh" begin
+    model, config, kw = multiphase(TB; iterations=1, gravity=[0.0, 0.0, 0.0], sigma=0.0, alpha=(x, y, z) -> 0.4)
+    model = Physics(model.time, model.flow, model.material, model.turbulence, model.energy,
+        (alpha=(Generation(),), continuity=((x, t) -> 0.0,)), model.models, model.domain)
+    sim = run!(Simulation(model, config; kw...))
+    @test maximum(abs, Array(sim[:alpha].values) .- (0.4 + 1e-4*2.0)/(1 + 1e-4*5.0)) < 1e-15
+    p_rgh = only(filter(e -> e.name === :p_rgh, sim.region.equations))
+    @test any(s -> s isa XCALibre.Discretise.PointSource, p_rgh.eqn.model.sources)
+end
+
+# NEW SECTION: rotating zones
+# a zone in the channel's middle: Coriolis on its cells, fluxes of its faces relative to the frame in every algorithm
+# (PISO and CSIMPLE share the flux paths of SIMPLE and CPISO, which runs the pressure-convection flux)
+function zone_case(case; kw...)
+    mesh = add_cellgroup!(channel_mesh(), :fan, Circle([0.03, 0.01], 0.008))
+    m, c, k = case(TB; iterations=1, mesh, kw...)
+    zone = RotatingZone(:fan; omega=50, axis=(0, 0, 1), origin=(0.03, 0.01, 0))
+    Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, m.domain), c, k, mesh
+end
+
+is_distributed(TB) || @testset "rotating zone: face fluxes relative to the frame from start-up ($name)" for (name, case, kw) ∈ (
+        ("SIMPLE", incompressible, (;)), ("CPISO", compressible, (flow=Compressible(),)))
+    model, config, kw, mesh = zone_case(case; kw...) # mesh: the host one
+    sim = Simulation(model, config; kw...)
+    cd(() -> XCALibre.Driver.start_run!(sim), mktempdir())
+    frame = Array(XCALibre.Simulate.frame_flux(sim.region).values)
+    zone = mesh.cell_group .== 1
+    touches = [zone[o[1]] || zone[o[2]] for o ∈ mesh.face_ownerCells]
+    Ω, x0 = SVector(0, 0, 50.0), SVector(0.03, 0.01, 0)
+    @test count(touches) > 0 && frame ≈ touches .* [(Ω × (c - x0)) ⋅ (a*n) for (c, a, n) ∈
+        zip(mesh.face_centre, mesh.face_area, mesh.face_normal)]
+    ρf = XCALibre.ModelPhysics.compressible(model.flow) ? Array(sim[:rhof].values) : 1.0
+    Uf = sim[:Uf]
+    UfS = [SVector(u...) ⋅ (a*n) for (u, a, n) ∈ zip(zip(Array.((Uf.x.values, Uf.y.values, Uf.z.values))...), mesh.face_area, mesh.face_normal)]
+    @test Array(sim[:mdotf].values) ≈ ρf .* (UfS .- frame)
+    @test all(isfinite, cd(() -> run!(Simulation(model, config; kw...)), mktempdir())[:U].x.values)
+end
+
+is_distributed(TB) || @testset "rotating zone: refused by Godunov and VOFPISO; rothalpy work on the enthalpy only" begin
+    m, c, k = godunov(TB; iterations=1)
+    zone = RotatingZone(:fan; omega=50, axis=(0, 0, 1), origin=(0.03, 0.01, 0))
+    mesh = backend_mesh(TB, add_cellgroup!(channel_mesh(), :fan, Circle([0.03, 0.01], 0.008)))
+    model = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, mesh)
+    @test_throws "relative to its frame" Simulation(model, c; k...)
+    m, c, k = multiphase(TB; iterations=1, mesh=add_cellgroup!(test_mesh_2d(8, 8; lengths=(0.1, 0.1)), :fan, Circle([0.05, 0.05], 0.02)))
+    zone = RotatingZone(:fan; omega=5, axis=(0, 0, 1), origin=(0.05, 0.05, 0))
+    model = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, m.domain)
+    @test_throws "takes no rotating zone" Simulation(model, c; k...)
+    h, e = (first(zone_case(compressible; flow=Compressible(), energy)) for energy ∈ (SensibleEnthalpy, InternalEnergy))
+    @test length(XCALibre.Simulate.implied_sources(zone, h, :he)) == 1 && isempty(XCALibre.Simulate.implied_sources(zone, e, :he))
 end

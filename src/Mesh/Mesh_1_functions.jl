@@ -1,5 +1,5 @@
 export get_boundaries
-export value_type, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, n_owned_cells, _get_int, _get_backend, _convert_array!, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -13,6 +13,10 @@ export validate_single_precision_mesh
 
 _get_int(mesh) = eltype(mesh.cell_nodes)
 value_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
+# cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
+n_owned_cells(mesh) = length(mesh.cells)
+# the cell of each boundary face of `faces`
+owner_cells(mesh, faces) = view(mesh.boundary_cellsID, faces)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
 _mesh_dim(::Mesh2) = 2
 _mesh_dim(::Mesh3) = 3
@@ -379,7 +383,7 @@ function _rebuild_mesh_float(mesh::Mesh3, ::Type{TF}) where {TF<:Real}
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
     Mesh3(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          mesh.boundary_cellsID)
+          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups))
 end
 
 function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
@@ -389,7 +393,7 @@ function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
     Mesh2(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          mesh.boundary_cellsID)
+          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups))
 end
 
 # Cheap check: volumes/areas/deltas/weights finite & positive and length scales above Float32 spacing.

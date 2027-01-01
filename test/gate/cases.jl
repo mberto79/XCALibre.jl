@@ -63,7 +63,7 @@ function incompressible(tb; iterations, turbulence=nothing, transient=false, dt=
 end
 
 # LES of a 3D channel: walls bottom and top, symmetry back and front
-function les(tb; iterations, turbulence=Smagorinsky(), variant=false, kw...)
+function les(tb; iterations, turbulence=Smagorinsky(), variant=false, flux_memory=variant ? LimitedFluxMemory() : nothing, kw...)
     dmesh = backend_mesh(tb, test_mesh_3d(6, 4, 4; lengths=(0.06, 0.02, 0.02), jitter=0.1))
     model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-5), turbulence=turbulence,
         domain=dmesh)
@@ -76,7 +76,7 @@ function les(tb; iterations, turbulence=Smagorinsky(), variant=false, kw...)
     sch = Schemes(divergence=Upwind())
     ksch = variant ? Schemes(divergence=LinearUpwind(), limiter=Venkatakrishnan(5.0)) : sch
     initial = (U=[U_IN, 0.0, 0.0], p=0.0, nut=0.0, (keq ? (; k=2e-5) : (;))...)
-    config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0), k=tight(Bicgstab(), 1.0)),
+    config = Configuration(algorithm=PISO(; flux_memory), solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0), k=tight(Bicgstab(), 1.0)),
         schemes=(U=sch, p=sch, k=ksch), boundaries=bcs, initial=initial)
     model, config, simulation(; iterations, dt=1e-4, kw...)
 end
@@ -84,11 +84,11 @@ end
 # weakly compressible or compressible channel with a heated wall
 function compressible(tb; iterations, flow=WeaklyCompressible(), transient=true, dt=1e-4,
         energy=SensibleEnthalpy, turbulence=nothing, mesh=channel_mesh(), variant=false, relax=nothing,
-        time_scheme=nothing, algorithm=nothing, outer_loops=1, kw...)
-    cp, Tref, p0, T0 = 1005.0, 288.15, 100000.0, 300.0
+        time_scheme=nothing, algorithm=nothing, outer_loops=1,
+        material=IdealGas(cp=1005.0, gamma=1.4, nu=1e-4, kappa=PrandtlNumber(0.7)), kw...)
+    Tref, p0, T0 = 288.15, 100000.0, 300.0
     dmesh = backend_mesh(tb, mesh)
-    model = Physics(time=transient ? Transient() : Steady(), flow=flow,
-        material=IdealGas(cp=cp, gamma=1.4, nu=1e-4, kappa=PrandtlNumber(0.7)), turbulence=turbulence,
+    model = Physics(time=transient ? Transient() : Steady(), flow=flow, material=material, turbulence=turbulence,
         energy=energy(Tref=Tref), domain=dmesh)
     bcs = (
         U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
@@ -149,13 +149,14 @@ function periodic_channel(tb; iterations, kw...)
     model, config, simulation(; iterations, kw...)
 end
 
-# walled box with a rotating zone in its centre (SIMPLE_MRF)
+# walled box with a rotating zone in its centre (SIMPLE)
 function mrf(tb; iterations, kw...)
-    dmesh = backend_mesh(tb, test_mesh_2d(8, 8; lengths=(0.2, 0.2), jitter=0.1))
-    zone = RotatingZone(:zone; omega=10, axis=(0, 0, 1), origin=(0.1, 0.1, 0.0), radius_outer=0.06)
+    mesh = add_cellgroup!(test_mesh_2d(8, 8; lengths=(0.2, 0.2), jitter=0.1), :zone, Circle([0.1, 0.1], 0.06))
+    dmesh = backend_mesh(tb, mesh)
+    zone = RotatingZone(:zone; omega=10, axis=(0, 0, 1), origin=(0.1, 0.1, 0.0))
     model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-3), sources=(U=(zone,),), domain=dmesh)
     bcs = (U=[Wall(n, [0.0, 0.0, 0.0]) for n ∈ (:left, :right, :bottom, :top)], p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)])
-    config = Configuration(algorithm=SIMPLE_MRF(pref=0.0), solvers=(U=tight(Bicgstab(), 0.5), p=tight(Cg(), 0.3)),
+    config = Configuration(algorithm=SIMPLE(pref=0.0), solvers=(U=tight(Bicgstab(), 0.5), p=tight(Cg(), 0.3)),
         schemes=(U=Schemes(divergence=Upwind()), p=Schemes()), boundaries=bcs, initial=(U=[0.0, 0.0, 0.0], p=0.0))
     model, config, simulation(; iterations, kw...)
 end
@@ -251,14 +252,14 @@ const CELLS = [
     "les_smagorinsky_nc0" => cell(les, 4; distributed=false),
     "les_wale" => cell(les, 4, (turbulence=WALE(),)),
     "les_kequation_variant" => cell(les, 4, (turbulence=KEquation(), variant=true); distributed=false),
-    "csimple_he_variant" => cell(compressible, 8, (flow=Compressible(), transient=false, variant=true); distributed=false),
+    "csimple_he_variant" => cell(compressible, 8, (flow=Compressible(), transient=false, variant=true)),
     "csimple_internal_nc0_pref" => cell(compressible, 8, (flow=Compressible(), transient=false, energy=InternalEnergy,
-        algorithm=CSIMPLE(pref=100000.0)); distributed=false),
-    "csimplec_komega" => cell(compressible, 8, (transient=false, turbulence=KOmega(), algorithm=CSIMPLEC()); distributed=false),
-    "cpiso_he" => cell(compressible, 6; distributed=false),
-    "cpiso_outer2_relax" => cell(compressible, 6, (outer_loops=2, algorithm=CPISO(ncorrectors=1), relax=0.8); distributed=false),
-    "cpiso_nc0_pref" => cell(compressible, 6, (algorithm=CPISO(pref=100000.0),); distributed=false),
-    "mrf" => cell(mrf, 8; distributed=false),
+        algorithm=CSIMPLE(pref=100000.0))),
+    "csimplec_komega" => cell(compressible, 8, (transient=false, turbulence=KOmega(), algorithm=CSIMPLEC())),
+    "cpiso_he" => cell(compressible, 6),
+    "cpiso_outer2_relax" => cell(compressible, 6, (outer_loops=2, algorithm=CPISO(ncorrectors=1), relax=0.8)),
+    "cpiso_nc0_pref" => cell(compressible, 6, (algorithm=CPISO(pref=100000.0),)),
+    "mrf" => cell(mrf, 8),
     "godunov_laminar" => cell(godunov, 10),
     "godunov_sst" => cell(godunov, 10, (turbulence=KOmegaSST(),)),
     "film" => cell(film, 6; distributed=false),

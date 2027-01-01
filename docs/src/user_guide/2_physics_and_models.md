@@ -51,7 +51,7 @@ Physics(
 ---
 
 The flow says which equations move the fluid; the material gives its properties. A solid (heat conduction only)
-has a material and no flow.
+has a material and no flow, or a `PrescribedMotion`.
 
 Flows:
 
@@ -63,16 +63,36 @@ Flows:
 - `VOF(; gravity)`: two immiscible phases captured by the volume fraction `alpha`; solves `p_rgh`.
 - `DriftFlux(; diameter, gravity)`: two phases with one mixture velocity and the slip of the dispersed phase.
 - `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface mesh.
+- `PrescribedMotion(RigidRotation(omega, axis; origin=(0, 0, 0)))`: a body moving with a given velocity, here
+  `Ω × (x - origin)`. It solves nothing: it sets `U` and the face flux `mdotf`, by which `Conduction()` convects `T`
+  (`ρcₚ ∂T/∂t + ∇·(ρcₚ U T) = ∇·(κ∇T)`), so a spinning disc runs `HeatConduction()`. Give `T` a divergence scheme.
 
 Materials:
 
 - `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity.
-- `IdealGas(; cp, gamma, nu or mu, kappa=PrandtlNumber(0.7))`: `mu = Sutherland(; mu_ref, T_ref, S)` makes the
-  viscosity follow the temperature; `kappa` is a conductivity or `PrandtlNumber(Pr)`.
-- `TwoPhaseMixture(; sigma=0.0, phase1=Newtonian(...), phase2=Newtonian(...))`: the phases of `VOF` and
-  `DriftFlux`, with surface tension `sigma`.
-- `ConductingSolid(; rho, cp, kappa)`: `cp` and `kappa` constant or laws of the temperature
-  (`MaterialCoefficients`, e.g. from `material_coefficients(Aluminium())`).
+- `IdealGas(; cp, gamma or R, nu or mu, kappa=PrandtlNumber(Pr))`: `nu` or `mu` a number or a law of `T`
+  (`Sutherland(; mu_ref, T_ref, S)`, `Polynomial`, ...). A law of `cp` makes a thermally perfect gas: give `R`, and
+  `γ = cₚ/(cₚ - R)` follows per cell; the energy is `∫cₚ dT` from `Tref`, inverted by Newton for `T`.
+- `TwoPhaseMixture(; sigma=0.0, water=Newtonian(...), air=Newtonian(...))`: two named phases of `VOF` and
+  `DriftFlux`, `alpha` the fraction of the first, with surface tension `sigma`. The material blends
+  `ρ = ρ₁α + ρ₂(1 - α)` and `ν = (μ₁α + μ₂(1 - α))/ρ` in cells and faces.
+- `ConductingSolid(; rho, cp, kappa)`: each a number or a law of `T`; `kappa` may also be
+  `Orthotropic(kx, ky, kz; axes)`, principal conductivities along `Cartesian(e1, e2)` axes fixed in space or
+  `Cylindrical(axis, origin)` axes (radial, tangential, axial). `cryogenic_properties(:aluminium)` (`:steel`,
+  `:copper`) gives the fitted `cp` and `kappa` laws of a metal between 4 and 300 K.
+
+Material laws are functions of `T`, evaluated per cell in the precision of the fields:
+
+- `Polynomial(:T, (a0, a1, ...))`: `a0 + a1 T + ...`, integrated in closed form.
+- `LogPolynomial(:T, (a0, a1, ...))`: `10^(a0 + a1 log10 T + ...)`, the form of the cryogenic fits.
+- `Tabulated(:T, Ts, values)`: linear between the points, constant beyond the ends.
+- `Sutherland(; mu_ref, T_ref, S)`: the viscosity of a gas.
+
+```julia
+material = ConductingSolid(rho=2700.0, cp=Tabulated(:T, (100.0, 300.0, 600.0), (480.0, 900.0, 1040.0)),
+    kappa=Orthotropic(40.0, 40.0, 2.0; axes=Cartesian((1, 0, 0), (0, 1, 0))))
+material = IdealGas(cp=Polynomial(:T, (950.0, 0.2)), R=287.0, mu=Sutherland(mu_ref=1.8e-5, T_ref=288.15, S=110.4))
+```
 
 For example, an incompressible flow and a weakly compressible gas with Sutherland's law:
 
@@ -92,7 +112,7 @@ Physics(
 )
 ```
 
-A viscosity that follows the temperature needs an energy model that solves for it.
+A law of the temperature needs an energy model that solves for it.
 
 ## Turbulence models
 ---
@@ -146,6 +166,8 @@ LES models resolve unsteady eddies, so they need `time = Transient()`; `Physics`
 - `WALE(; C=0.325)`: the Wall-Adapting Local Eddy-viscosity model (Nicoud & Ducros, 1999); the eddy viscosity vanishes in pure shear and scales correctly near walls without damping functions.
 - `KEquation(; ck=0.094, ce=1.048)`: a one-equation model that solves the sub-grid kinetic energy `k`.
 
+With an LES model the faces keep no memory of their old flux, which would drain the large eddies; a DNS or an implicit LES asks for this with `flux_memory = NoFluxMemory()`: see [Memory of the face flux](4_runtime_and_solvers.md#Memory-of-the-face-flux).
+
 For example, an incompressible LES simulation with the `Smagorinsky` model:
 ```julia
 Physics(
@@ -189,17 +211,84 @@ Physics(
 ## Sources
 ---
 
-`sources` gives, per field, a tuple of sources. A rotating zone of a multiple-reference-frame case is a source of
-`U`:
+`sources` gives, per solved field, a tuple of sources `S = Su + Sp·φ` (per unit volume), added to that field's
+equation. `Sp ≤ 0` keeps the matrix diagonally dominant; a positive `Sp` is an error. A source is
+
+- a function of the cell centre and the time, `(x, t) -> Su`, explicit;
+- a pointwise source, a type with `source(src, cell, data, step)` returning `(Su, Sp)`, evaluated inside the
+  assembly; it names the fields it reads (`dependencies`);
+- a field source (`AbstractFieldSource`), which fills a whole cell field before each assembly (batched work such
+  as the inference of a neural network).
 
 ```julia
 Physics(
+    ...,
+    sources = (
+        T = ((x, t) -> 1e4*exp(-norm(x)^2/0.01),),   # a heat source W/m³ round the origin
+        k = (MySink(:wake; rate=0.1),),             # in the cell group :wake only
+    ),
+)
+```
+
+A source with a field `group` acts in that cell group only ([Cell groups](@ref)); by convention its constructor
+takes the group's name first. Besides the solved fields, the key `continuity` gives a mass source of the continuity
+equation (kg/(m³ s), or 1/s in incompressible flow), and `alpha` one of the volume fraction of a two-phase flow,
+which MULES takes as `Su + Sp α`. Writing a new source is described in the contributor guide
+([Implementing new sources](@ref)).
+
+### Rotating zones
+
+A rotating zone (multiple reference frame, MRF) is a cell group rotating at `omega` (rad/s) about `axis` through
+`origin`, given as a source of `U`. The flow there is solved in the rotating frame with the absolute velocity: the
+zone adds the Coriolis force `-ρ Ω × U`, makes the face fluxes of the zone relative to the frame and, with
+`SensibleEnthalpy`, the work that conserves the rothalpy (the internal energy needs none). It works in `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO`, and on a
+distributed mesh in the algorithms that support one. Walls in the zone move with it (`RotatingWall` on `U`) or are
+surfaces of revolution about the axis, as is the boundary of the group. `CylindricalVelocity(:U; axis, origin)`
+writes the velocity in radial, tangential and axial components ([Post-processing](@ref)).
+
+```julia
+add_cellgroup!(mesh, :rotor, Circle([0, 0], 0.1)) # before adapting or distributing the mesh
+Physics(
     time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=1e-5),
-    sources = (U = (RotatingZone(:rotor; omega=100.0, axis=[0, 0, 1], origin=[0, 0, 0], radius_outer=0.1),),),
+    sources = (U = (RotatingZone(:rotor; omega=100.0, axis=[0, 0, 1], origin=[0, 0, 0]),),),
     domain = mesh_dev
 )
 ```
+
+```@docs; canonical=false
+RotatingZone
+```
+
+## Learned models and training data
+---
+
+A trained network (Flux, Lux, ONNX: any callable on arrays on the device of the mesh) enters a case where its
+output belongs: a boundary condition on a patch (a `prepare!` that calls it, as the inlet of the `Flux.jl` example
+does), a field source on
+cells, a model's `update!` (a learned eddy viscosity) or a material law. They share one feature layer:
+
+- `FeatureBuffer(region, names; location=AtCell())`, made once in a `setup`: the features `names`, one row each and
+  one column per owned cell, in the mesh float type on the device. A name is a field of the region (a vector or
+  tensor gives a row per component: `Ux`, `Uy`, `Uz`), `:wall_distance`, `:cell_volume` or `invariants(:gradU)` (the
+  rows `S:S` and `W:W` of the strain-rate and rotation tensors). `location=AtPatch(:inlet)` takes a column per face
+  of the patch with the values of its cell; in a boundary condition's `setup`, `FeatureBuffer(patch, names)` takes
+  fields of the region and `:cell_volume` (the derived features are bound after the conditions).
+- `pack!(X)` gathers them into `X.data` in one pass on the device; the network reads `X.data`.
+- `owned(region, φ) .= vec(net(X.data))` writes the result into the owned cells of a field, and
+  `exchange!(region, φ)` fills its ghost cells on a distributed mesh.
+
+The buffer holds physical values: a network scales its own inputs (a first layer), so the same trained network works
+in every case. Training data come from a run with the monitor `Sample`, given the same list of features:
+
+```julia
+features = (invariants(:gradU), :wall_distance)
+monitors = (Sample(features; targets=(:nut,), every=Iterations(100)),)
+```
+
+Each due step writes `postProcessing/sample/<step>.csv`: a header of the labels and a line per cell, in the cell
+order of the undecomposed mesh. Writing a learned model is described in the contributor guide
+([A learned model](@ref)).
 
 ## Units
 

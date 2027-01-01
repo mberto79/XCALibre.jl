@@ -138,6 +138,11 @@ end
 
 # the non-orthogonal correction stops at the boundary, as OpenFOAM's on uncoupled patches
 @inline explicit_flux(::NonOrthogonal, t, bc, r, face) = nothing
+# the cross diffusion reads the owner's gradient: K n - (n·K·n) n is tangential, so its normal part is not needed
+@inline explicit_flux(p::CrossDiffusion, t, bc, r, face) =
+    cross_diffusion((@inbounds p.K[face.index]), face.normal, (@inbounds p.grad[face.cell]), face.area)
+# a prescribed diffusive flux is the whole of (K∇φ)·n
+@inline explicit_flux(::CrossDiffusion, t, bc, ::DiffusiveFlux, face) = nothing
 @inline function explicit_flux(p::TransposeStress, t, bc, r, face)
     c = face.cell
     n = face.normal
@@ -221,7 +226,7 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
 @inline face_value(r::Mixed, φP, face) = (d = face.delta; (r.v*d + r.b*φP)/(r.a*d + r.b))
 @inline face_value(::Union{DiffusiveFlux,LaggedValue}, φP, face) = φP
 @inline face_value(::Tangential, φP::Number, face) = φP
-@inline face_value(::Tangential, UP::SVector, face) = (n = face.normal; UP - (UP⋅n)*n)
+@inline face_value(::Tangential, UP::SVector, face) = tangential(UP, face.normal)
 
 # a condition may override the face value of its response
 @inline face_value(bc, r, φP, face) = face_value(r, φP, face)
@@ -313,7 +318,12 @@ fixes_value(::AbstractNeumann) = false
     ap = σ*(-(Γ*face.area/face.delta))
     ap*(φP - r.value)
 end
-@inline boundary_flux(r::Gradient, face, σ, Γ, φP, φ_prev, adjustable) = -(Γ*face.area*r.g)
+@inline boundary_flux(r::Gradient, face, σ, Γ, φP, φ_prev, adjustable) = σ*(Γ*face.area*r.g)
+@inline boundary_flux(r::DiffusiveFlux, face, σ, Γ, φP, φ_prev, adjustable) = σ*(r.q*face.area)
+@inline function boundary_flux(r::Mixed, face, σ, Γ, φP, φ_prev, adjustable)
+    coeff = Γ*face.area/(r.a*face.delta + r.b)
+    σ*(-coeff)*(r.a*φP - r.v)
+end
 @inline function boundary_flux(::LaggedValue, face, σ, Γ, φP, φ_prev, adjustable)
     adjustable || return nothing
     ap = σ*(-(Γ*face.area/face.delta))

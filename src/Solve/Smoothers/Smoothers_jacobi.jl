@@ -51,10 +51,10 @@ JacobiSmoother(; domain, loops, omega=2/3) = begin
     JacobiSmoother(loops, F(omega), adapt(backend, x))
 end
 
-apply_smoother!(smoother::Nothing, x, A, b, diag_nz, hardware) = nothing
+apply_smoother!(smoother::Nothing, x, A, b, diag_nz) = nothing
 
-function apply_smoother!(smoother::AbstractSmoother, x, A, b, diag_nz, hardware)
-    backend = hardware.backend
+function apply_smoother!(smoother::AbstractSmoother, x, A, b, diag_nz)
+    backend = get_backend(x)
 
     nzval = _nzval(A)
     colval = _colval(A)

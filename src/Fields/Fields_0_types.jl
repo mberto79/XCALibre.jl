@@ -2,9 +2,9 @@ export AbstractField
 export ScalarFloat, ConstantScalar, ConstantVector
 export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
-export AbstractTensorField, TensorField, T, SymmetricTensorField
+export AbstractTensorField, TensorField, T, SymmetricTensorField, FaceTensor
 export NodeScalarField, NodeVectorField, NodeTensorField
-export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr
+export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr, cross_matrix
 export initialise!
 
 struct ScalarFloat{DTYPE}
@@ -225,6 +225,26 @@ Base.@propagate_inbounds Base.setindex!(T::Union{TensorField,NodeTensorField}, t
     T.zz[i] = t[3,3]
 end
 
+"""
+    FaceTensor(K, faces)
+
+The tensor field `K(x)` at the centres of `faces` (`mesh.faces`), evaluated where it is read: the coefficient of a
+tensor `Laplacian`, an orthotropic conductivity. `K` is a function of the position (an `Orthotropic` material
+property) returning an `SMatrix{3,3}`.
+"""
+struct FaceTensor{K,F} <: AbstractTensorField
+    K::K
+    faces::F
+end
+Adapt.@adapt_structure FaceTensor
+Base.@propagate_inbounds Base.getindex(t::FaceTensor, i::Integer) = t.K(t.faces.centre[i])
+Base.length(t::FaceTensor) = length(t.faces.centre)
+Base.eachindex(t::FaceTensor) = eachindex(t.faces.centre)
+KA.get_backend(t::FaceTensor) = KA.get_backend(t.faces.centre)
+value_type(t::FaceTensor) = eltype(eltype(t.faces.centre))
+# the unit normals of the faces a face tensor lives on
+face_normals(t::FaceTensor) = t.faces.normal
+
 Base.length(t::AbstractTensorField) = length(t.xx)
 Base.eachindex(t::AbstractTensorField) = eachindex(t.xx)
 KA.get_backend(t::AbstractTensorField) = KA.get_backend(t.xx)
@@ -239,6 +259,7 @@ value_type(f::AbstractTensorField) = value_type(f.xx)
 location(::AbstractField) = AtCell()
 location(::Union{NodeScalarField,NodeVectorField,NodeTensorField}) = AtNode()
 location(::Union{FaceScalarField,FaceVectorField}) = nothing
+location(x) = nothing
 
 # symmetric tensor: yx, zx and zy are the xy, xz and yz components themselves
 struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
@@ -253,11 +274,24 @@ struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
     zz::S9
 end
 _symmetric(xx, xy, xz, yy, yz, zz) = SymmetricTensorField(xx, xy, xz, xy, yy, yz, xz, yz, zz)
+location(S::SymmetricTensorField) = location(S.xx) # cell or node, as its components
 Adapt.adapt_structure(to, S::SymmetricTensorField) =
     _symmetric(adapt(to, S.xx), adapt(to, S.xy), adapt(to, S.xz), adapt(to, S.yy), adapt(to, S.yz), adapt(to, S.zz))
 SymmetricTensorField(mesh::AbstractMesh) = _symmetric(ntuple(_ -> ScalarField(mesh), 6)...)
+# the upper triangle of a symmetric matrix
+Base.@propagate_inbounds Base.setindex!(S::SymmetricTensorField, t::SMatrix{3,3}, i::Integer) =
+    (S.xx[i], S.xy[i], S.xz[i], S.yy[i], S.yz[i], S.zz[i]) = (t[1,1], t[1,2], t[1,3], t[2,2], t[2,3], t[3,3])
 
 const _ComponentField = Union{VectorField,FaceVectorField,NodeVectorField,TensorField,NodeTensorField}
+# the scalar fields of `f`, tensors row by row; a symmetric tensor its six independent ones (OpenFOAM's symmTensor)
+parts(f::AbstractScalarField) = (f,)
+parts(f::AbstractVectorField) = (f.x, f.y, f.z)
+parts(f::AbstractTensorField) = (f.xx, f.xy, f.xz, f.yx, f.yy, f.yz, f.zx, f.zy, f.zz)
+parts(f::SymmetricTensorField) = (f.xx, f.xy, f.xz, f.yy, f.yz, f.zz)
+# the component names of `parts(f)`
+part_names(f::AbstractVectorField) = ("x", "y", "z")
+part_names(f::AbstractTensorField) = ("xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz")
+part_names(f::SymmetricTensorField) = ("xx", "xy", "xz", "yy", "yz", "zz")
 # the zero field of the kind, size and backend of `f`
 Base.zero(f::F) where F<:Union{ScalarField,FaceScalarField,NodeScalarField} = F.name.wrapper(zero(f.values))
 Base.zero(f::F) where F<:_ComponentField = F.name.wrapper(map(c -> zero(getfield(f, c)), fieldnames(F))...)
@@ -361,6 +395,9 @@ Symmetric and skew-symmetric parts of a tensor, `(A + Aᵀ)/2` and `(A - Aᵀ)/2
 @inline symm(A) = (A + A')/2
 @inline skew(A) = (A - A')/2
 @inline magsqr(A) = sum(A .* A)
+
+# the skew matrix [w]× of a vector, [w]× u = w × u
+@inline cross_matrix(w) = SMatrix{3,3}(zero(w[1]), w[3], -w[2], -w[3], zero(w[1]), w[1], w[2], -w[1], zero(w[1]))
 
 """
     initialise!(field, value)

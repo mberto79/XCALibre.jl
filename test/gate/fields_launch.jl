@@ -44,9 +44,10 @@ function launch_layer(tb)
     foreach_cell(W) do i
         W[i] = SVector(k[i], -k[i], 0.0)
     end
-    p .= rD .* 2 .+ 1
+    @. p = convert(Float64, rD)*2 + 1 # a type argument
     launch!(_scale!, length(m.cells), V, ∇p, rD)
     launch!(_shift!, length(m.cells), SVector(1.0, 0.0, 0.0), W) # backend from W, not the SVector
+    W .= W .- Ref(SVector(1.0, 0.0, 0.0)) # a constant vector
     tb.name === :cuda && @test_throws "different backends" launch!(_axpy!, NC, k, 1.0, zeros(NC))
     map(f -> host_cells(tb, m, f), (rD, Hv, U, k, W, V, p))
 end
@@ -56,7 +57,7 @@ end
     @test near(rD, [fr(c...) for c ∈ C]) && near(Hv, [fh(c...) for c ∈ C]) # initialise! from a function
     Ue = [fh(c...) - fr(c...)*fg(c...) for c ∈ C]
     ke = [fr(c...)*(u⋅u) for (c, u) ∈ zip(C, Ue)]
-    @test near(U, Ue) && near(k, ke) && near(W, [SVector(x + 1, -x, 0.0) for x ∈ ke])
+    @test near(U, Ue) && near(k, ke) && near(W, [SVector(x, -x, 0.0) for x ∈ ke])
     @test near(V, [fr(c...)*fg(c...) for c ∈ C]) && near(p, [2fr(c...) + 1 for c ∈ C])
 end
 
@@ -124,7 +125,7 @@ if TB.name === :cpu
         @test_throws ArgumentError launch!(_axpy!, NC, 1.0, 2.0)
         @test_throws DimensionMismatch b .= FaceScalarField(M)
         @test LAUNCH[] == LaunchSettings()
-        with_launch(Hardware(backend=CPU(static=true), workgroup=AutoTune())) do
+        with_launch(CPU(static=true), AutoTune()) do
             @test LAUNCH[] == LaunchSettings(0, LaunchSettings().gpu, true)
         end
         @test launch_settings(CPU(), 64) == LaunchSettings(64, LaunchSettings().gpu, false)

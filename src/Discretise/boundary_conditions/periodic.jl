@@ -46,19 +46,6 @@ Adapt.@adapt_structure PeriodicValue
 end
 Adapt.Adapt.@adapt_structure LinearTransform
 
-adapt_value(value::PeriodicValue, mesh) = begin
-    I = _get_int(mesh)
-    F = value_type(mesh)
-    (; patchID, transform, face_map, isparent)  = value
-    (; distance) = transform
-    @allowscalar PeriodicValue(
-        I(patchID), 
-        LinearTransform(SVector{3,F}(distance)), 
-        I.(face_map), 
-        isparent
-    )
-end
-
 struct PeriodicConnectivity{I}
     i::I
     j::I
@@ -72,8 +59,7 @@ function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1
 
     # Get Patch Indices
     boundary_info = boundary_map(mesh)
-    idx1 = boundary_index(boundary_info, patch1)
-    idx2 = boundary_index(boundary_info, patch2)
+    idx1, idx2 = _get_int(mesh).(boundary_index.(Ref(boundary_info), (patch1, patch2)))
     
     global_ids1 = boundaries[idx1].IDs_range
     global_ids2 = boundaries[idx2].IDs_range
@@ -327,50 +313,58 @@ end
     (μT*faces.normal[fID])*faces.area[fID]
 end
 
-# the pair's flux of a Laplacian term into cellID, as the periodic matrix row and explicit parts give it
+# the gradients of the pair's two cells weighted as the transpose stress's, K of the parent face
+@inline function explicit_flux(
+    p::CrossDiffusion, t, bc::Union{PeriodicParent,Periodic}, cells::AbstractVector{<:Cell{TF}}, faces, cID, fID, i) where TF
+    pfID = bc.value.face_map[i]
+    pcID = faces.ownerCells[pfID][1]
+    delta, pdelta = faces.delta[fID], faces.delta[pfID]
+    w = pdelta/(delta + pdelta)
+    fP = bc isa PeriodicParent ? fID : pfID
+    cross_diffusion(p.K[fP], faces.normal[fID], w*p.grad[cID] + (one(w) - w)*p.grad[pcID], faces.area[fID])
+end
+
+# the pair's flux of a Laplacian term into cellID, as the periodic matrix row (its coefficient's rounding too) and explicit parts give it
 @inline function face_flux(term::Operator{F,P,I,<:Laplacian}, bc::Union{PeriodicParent,Periodic}, cells, faces, cID, fID, i) where {F,P,I}
     fP, cP, cC = _periodic_pair(bc, faces, cID, fID, i)
     Ef_mag, Δ = connection_distance(faces, cells, fP, cP, cC, bc.value.transform)
     across = bc isa PeriodicParent ? cC : cP
-    _add_flux(term.flux[fP]*(Ef_mag/Δ)*(term.phi[across] - term.phi[cID]),
+    _add_flux((term.flux[fP]*Ef_mag)/Δ*(term.phi[across] - term.phi[cID]),
         _explicit_sum(term.grad, term, bc, cells, faces, cID, fID, i))
 end
 
-@define_boundary Union{PeriodicParent,Periodic} Divergence{Linear} begin
-    fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
-    w, wn = _periodic_weights(bc, cells, faces, fP, cP, cC)
-
-    # Calculate link coefficients
-    ap = term.sign*(term.flux[fP])
-    _periodic_row!(bc, nzval, rowptr, colval, cellID, fP, cP, cC, ap*w, ap*wn)
+@inline function (bc::Union{PeriodicParent,Periodic})(
+    term::Operator{F,P,I,<:Divergence{<:Union{Linear,Upwind,LUST}}}, colval, rowptr, nzval, cellID, zcellID,
+    cells::AbstractVector{<:Cell{TF}}, faces, fID, i, component, time) where {F,P,I,TF}
+    @inbounds begin
+        fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
+        ac, an = pair_coefficients(term, bc, cells, faces, fP, cP, cC)
+        ap, bp = _periodic_row!(bc, nzval, rowptr, colval, cellID, fP, cP, cC, ac, an)
+    end
+    TF(ap), TF(bp)
 end
 
-@define_boundary Union{PeriodicParent,Periodic} Divergence{Upwind} begin
-    fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
-
-    mdot = term.sign*(term.flux[fP])
-    z = zero(mdot)
-    ap = max(mdot, z) # flow leaves master
-    an = -max(-mdot, z) # flow leaves shadow
-    _periodic_row!(bc, nzval, rowptr, colval, cellID, fP, cP, cC, ap, an)
+# the convection coefficients (a_P, a_C) of the parent cell P and the cell across C at a pair, a_P φ_P + a_C φ_C its
+# flux out of P: σF times the scheme's weights, upwind by the flux F itself, as on interior faces
+@inline function pair_coefficients(term, bc, cells, faces, fP, cP, cC)
+    _pair_coefficients(term.type.scheme, term.sign, term.flux[fP], () -> _periodic_weights(bc, cells, faces, fP, cP, cC))
+end
+@inline _pair_coefficients(::Linear, σ, F, weights) = (mdot = σ*F; (w, wn) = weights(); (mdot*w, mdot*wn))
+@inline _pair_coefficients(::Upwind, σ, F, weights) = (σ*max(F, zero(F)), -σ*max(-F, zero(F))) # flow leaves P, C
+@inline function _pair_coefficients(::LUST, σ, F, weights)
+    acLinear, anLinear = _pair_coefficients(Linear(), σ, F, weights)
+    acUpwind, anUpwind = _pair_coefficients(Upwind(), σ, F, weights)
+    TF = typeof(F)
+    TF(0.75)*acLinear + TF(0.25)*acUpwind, TF(0.75)*anLinear + TF(0.25)*anUpwind
 end
 
-@define_boundary Union{PeriodicParent,Periodic} Divergence{LUST} begin
-    fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
-    w, wn = _periodic_weights(bc, cells, faces, fP, cP, cC)
-
-    # Calculate link coefficients
-    mdot = term.sign*(term.flux[fP])
-    acLinear = mdot*w 
-    anLinear = mdot*wn
-    z = zero(mdot)
-    acUpwind = max(mdot, z)
-    anUpwind = -max(-mdot, z)
-    three_quarters = TF(0.75)
-    quarter = TF(0.25)
-    ac = three_quarters*acLinear + quarter*acUpwind
-    an = three_quarters*anLinear + quarter*anUpwind
-    _periodic_row!(bc, nzval, rowptr, colval, cellID, fP, cP, cC, ac, an)
+# the pair's flux of a term out of the parent cell, sign included, as its matrix rows give it
+@inline pair_flux(term::Operator{F,P,I,<:Laplacian}, bc::PeriodicParent, cells, faces, cID, fID, i) where {F,P,I} =
+    term.sign*face_flux(term, bc, cells, faces, cID, fID, i)
+@inline function pair_flux(term::Operator{F,P,I,<:Divergence}, bc::PeriodicParent, cells, faces, cID, fID, i) where {F,P,I}
+    fP, cP, cC = _periodic_pair(bc, faces, cID, fID, i)
+    ac, an = pair_coefficients(term, bc, cells, faces, fP, cP, cC)
+    ac*term.phi[cP] + an*term.phi[cC]
 end
 
 # LUSTLU: LUST coefficients plus the explicit correction of the upwind quarter. Both sides take the
@@ -390,7 +384,7 @@ end
     isparent = bc isa PeriodicParent
     fP, cP, fC, cC = isparent ? (fID, cellID, pfID, pcellID) : (pfID, pcellID, fID, cellID)
     flux = term.sign*term.flux[fP] # out of the parent cell
-    fU, uID = flux > zero(flux) ? (fP, cP) : (fC, cC)
+    fU, uID = term.flux[fP] > zero(flux) ? (fP, cP) : (fC, cC) # upwind by the flux itself, as on interior faces
     δ = _component(reconstruct(grad[uID], faces.centre[fU] - cells.centre[uID]), component)
     source = -flux*TF(0.25)*δ # into the parent cell
     isparent ? source : -source

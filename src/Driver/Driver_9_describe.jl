@@ -27,15 +27,16 @@ function describe(sim::Simulation)
     n = r.numerics
     written = Set(first.(r.output))
     Description((; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
-        backend=sim.hardware === nothing ? "CPU" : string(nameof(typeof(sim.hardware.backend))),
+        backend=string(nameof(typeof(_get_backend(_mesh(sim))))),
         threads=Threads.nthreads(), ranks=n_ranks(m),
         mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),
         models=_data(r.models), algorithm=_data(sim.algorithm.params), update_order=_update_order(sim.algorithm),
         transient=sim.transient,
         outer_loops=sim.outer_loops,
         (k => _data(getproperty(n, k)) for k ∈ (:schemes, :solvers, :boundaries) if hasproperty(n, k))...,
-        fields=[_describe_field(name, f, name ∈ written, m, r.equations) for (name, f) ∈ pairs(r.fields)],
-        equations=[e.name for e ∈ r.equations], monitors=[_data(s.monitor) for s ∈ sim.monitors],
+        fields=[(; _describe_field(name, f, name ∈ written, m, r.equations)..., units=_unit_name(field_units(r, name)))
+            for (name, f) ∈ pairs(r.fields)],
+        equations=[e.name for e ∈ r.equations], monitors=[(; _data(s.monitor)..., row_units=map(_unit_name, row_units(s.monitor, r))) for s ∈ sim.monitors],
         run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
             checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
             step=sim.clock.step, time=sim.clock.time)))
@@ -48,7 +49,7 @@ _update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(
 _in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
 
 function _describe_field(name, f, written, m, equations)
-    cs = _cell_arrays(f)
+    cs = f isa Union{ScalarField,VectorField} ? _components(f) : ()
     own = n_owned_cells(m)
     lo = [global_min(Float64(minimum(view(c, 1:own))), m) for c ∈ cs]
     hi = [-global_min(-Float64(maximum(view(c, 1:own))), m) for c ∈ cs]
@@ -65,15 +66,14 @@ function _field_role(name, f, written, equations)
     (; name, type=string(nameof(typeof(f))), location=_location_name(f), solved=isnothing(e) ? nothing : e.name,
         bounds=_bounds_name(e), written)
 end
+_unit_name(::Nothing) = nothing
+_unit_name(d::SI.Dimension) = string(d)
 _bounds_name(e) = !hasproperty(e, :bounds) || e.bounds === nothing ? nothing : string(nameof(typeof(e.bounds)))
 _location_name(f) = _location_name(Fields.location(f))
 _location_name(::ConstantScalar) = "uniform"
 _location_name(::AtCell) = "cell"
 _location_name(::AtNode) = "node"
 _location_name(::Nothing) = "face"
-_cell_arrays(f::ScalarField) = (f.values,)
-_cell_arrays(f::VectorField) = (f.x.values, f.y.values, f.z.values)
-_cell_arrays(f) = ()
 
 # the git commit of the package source, `nothing` outside a git checkout
 function _commit()
@@ -131,7 +131,7 @@ function Base.show(io::IO, ::MIME"text/plain", d::Description)
     row("algorithm", "$(_kind(x.algorithm))$(x.transient ? ", transient" : ", steady")")
     row("equations", join(x.equations, ", "))
     println(io, "fields")
-    cols = [("name", f -> string(f.name)), ("location", f -> f.location), ("solved", f -> something(f.solved, "-")),
+    cols = [("name", f -> string(f.name)), ("units", f -> something(f.units, "-")), ("location", f -> f.location), ("solved", f -> something(f.solved, "-")),
         ("bounds", f -> something(f.bounds, "-")), ("written", f -> f.written ? "yes" : "no"),
         ("min", f -> _range(f.min)), ("max", f -> _range(f.max))]
     cells = [[string(c(f)) for (_, c) ∈ cols] for f ∈ x.fields]

@@ -302,7 +302,8 @@ function extract_subdomain(mesh, parts, part::Integer; comm=MPI.COMM_WORLD, inde
 
     lmesh = _mesh_like(mesh,
         new_cells, new_cell_nodes, new_cell_faces, new_cell_neighbours, new_cell_nsign,
-        new_faces, new_face_nodes, new_boundaries, new_nodes, new_node_cells, new_boundary_cellsID)
+        new_faces, new_face_nodes, new_boundaries, new_nodes, new_node_cells, new_boundary_cellsID,
+        mesh.cell_group[local_cells], copy(mesh.groups))
 
     # global block renumbering: new id = part offset + position within part (orig order)
     l2g = GlobalInt[offs[parts[c]] + pos[c] for c ∈ local_cells]

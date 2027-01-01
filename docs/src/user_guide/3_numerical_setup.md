@@ -25,32 +25,31 @@ print_tree(AbstractScheme) # hide
 |:-------|:------------|
 | SteadyState | sets the time derivative to zero |
 | Euler | First order implicit Euler scheme (implicit)|
-| CrankNicolson | Second order trapezoidal scheme (implicit); `CrankNicolson(ψ)` with an off-centring coefficient `ψ` |
-| BDF2 | Second order backward differentiation (implicit), damps stiff modes; `PISO`, `CPISO` and transient `HeatConduction` |
+| CrankNicolson | Second order midpoint scheme (implicit), undamped: `CrankNicolson()` |
+| GeneralizedAlpha | Second order generalized-α scheme (implicit): `GeneralizedAlpha(ρ∞)` damps the highest frequencies by ρ∞ per step |
+| BDF2 | Second order backward differentiation (implicit), damps stiff modes |
 
-`CrankNicolson` evaluates every term of an equation at the new time level ``t^{n+1}`` and takes the time derivative as
+`CrankNicolson()` and `GeneralizedAlpha(ρ∞)` solve each step at ``t^{n+\alpha_f}``: every unknown, the equation of state, boundary values and sources are evaluated there, and the step ends by advancing each field to the new time level,
 
 ```math
-\left(\frac{\partial \rho\phi}{\partial t}\right)^{n+1} = (1 + \psi)\,\frac{(\rho\phi)^{n+1} - (\rho\phi)^n}{\Delta t^n} - \psi \left(\frac{\partial \rho\phi}{\partial t}\right)^n,
+\phi^{n+1} = \phi^n + \frac{\phi^{n+\alpha_f} - \phi^n}{\alpha_f}, \qquad \alpha_f = \frac{1}{1 + \rho_\infty}, \quad \alpha_m = \frac{3 - \rho_\infty}{2(1 + \rho_\infty)}.
 ```
 
-where the time derivative of the previous step is kept by the equation's `Time` term. With ``\psi = 1`` (`CrankNicolson` or `CrankNicolson(1)`) this is the second-order trapezoidal rule, also with time steps that change from step to step; ``\psi = 0`` is backward Euler, and values in between are first order but damp the oscillations that the trapezoidal rule leaves undamped (stiff modes such as diffusion across thin wall cells, or a non-solenoidal initial field). Boundary values, the pressure and the pressure correctors are all at ``t^{n+1}``.
+`GeneralizedAlpha(1)` has ``\alpha_f = \alpha_m = 1/2`` and is the implicit midpoint rule, which `CrankNicolson()` implements without keeping a rate: for a linear problem it is the trapezoidal rule. `GeneralizedAlpha` keeps the rate of each unknown and evaluates it at ``t^{n+\alpha_m}``; with ``\rho_\infty < 1`` it damps the highest frequencies by the factor ``\rho_\infty`` per step and stays second order (0.4 to 0.7 suits LES), and ``\rho_\infty = 0`` damps them in one step, as `BDF2` does. A field written by a `Time` term with a density is advanced as ``\rho\phi``.
 
-- The first time step of a run, including a run continued with a second `run!` or resumed with `restart` from written results, is a backward-Euler step: the time derivative of the step before is not stored in the results. A restart from a checkpoint (`restart=LatestCheckpoint()`) restores it and repeats the uninterrupted run.
-- Terms treated explicitly (the convecting face flux, the eddy viscosity and velocity gradient of the LES and transpose-stress terms, the lagged coefficients of the `KEquation`, `KOmega`, `KOmegaSST` and `KOmegaLKE` equations) are extrapolated to ``t^{n+1}`` from the two previous steps, using the time-step history, and are evaluated from the initial fields on the first step, so the eddy viscosity need not be initialised. This extrapolation is the only difference between `CrankNicolson(0)` and `Euler`.
-- The pressure of a `CrankNicolson(1)` run can alternate from step to step (an odd-even mode in time that the trapezoidal rule leaves undamped, started for example by an impulsive start); the velocity is unaffected, but the pressure solves take more iterations. `CrankNicolson(0.9)` damps it. In the face flux, half the step change of the old pressure gradient held in the time derivative takes the compact face gradient, so that this mode cannot grow on non-orthogonal meshes.
-- In `CPISO` the density of the time terms must match the state equation at ``t^{n+1}``: second order needs `outer_loops` passes over momentum, energy and pressure per step (`Runtime(outer_loops=n)`, default 1). In an acoustic test 3 passes reproduce the order with `InternalEnergy` and 8 with `SensibleEnthalpy`; each pass costs about one `Euler` time step.
-- `relax` below 1 changes the equations solved in each step and lowers the order for either scheme.
-- With `dt=Adaptive(...)`, let the time step change gradually (`max_grow` and `min_shrink` close to 1).
-- Use one time scheme for every field: combining `CrankNicolson` and `Euler` raises an `ArgumentError`. `CrankNicolson` also raises an `ArgumentError` in `VOFPISO` (explicit first-order volume-fraction transport), `FilmPISO` (explicit first-order film coupling), `Godunov` (turbulence transport split from the explicit flow update) and the steady algorithms.
-
-`BDF2` (`Schemes(time=BDF2)`) also evaluates every term at ``t^{n+1}``, from the two previous levels, with ``r = \Delta t^n/\Delta t^{n-1}``:
+`BDF2()` evaluates every term at ``t^{n+1}``, from the two previous levels, with ``r = \Delta t^n/\Delta t^{n-1}``:
 
 ```math
 \left(\frac{\partial \rho\phi}{\partial t}\right)^{n+1} = \frac{1}{\Delta t^n}\left(\frac{1 + 2r}{1 + r}(\rho\phi)^{n+1} - (1 + r)(\rho\phi)^n + \frac{r^2}{1 + r}(\rho\phi)^{n-1}\right).
 ```
 
-It keeps no time derivative, so the pressure has no alternating mode, and it damps the stiff modes that the trapezoidal rule leaves undamped (low-Mach acoustics, impulsive starts); its error constant is four times that of `CrankNicolson`. The first step of a run, also after a `restart` from written results, is a backward-Euler step; a second `run!` and a restart from a checkpoint continue with both levels. Explicit terms are extrapolated as under `CrankNicolson`, and the same solvers accept it. In `CPISO` with `SensibleEnthalpy` the energy equation is solved before the pressure, so its pressure rate reads the pressure of the previous outer loop: raise `outer_loops` until the solution no longer changes, for either scheme.
+- `PISO`, `CPISO` and transient `HeatConduction` accept the three second-order schemes; the other algorithms refuse them with an `ArgumentError`, and one scheme serves every field.
+- The first time step of a run, also after a `restart` from written results, is a backward-Euler step; a second `run!` and a restart from a checkpoint continue the history.
+- Terms treated explicitly (the convecting face flux, the eddy viscosity, the lagged coefficients of the turbulence equations) are extrapolated to the evaluation time from the two previous steps.
+- Incompressible pressure is a constraint, not a state: `PISO` keeps it at ``t^{n+\alpha_f}`` for the next step and writes ``p^{n+1}`` from its two last midpoint values. In `CPISO` pressure is a state and is advanced with the rest; `CrankNicolson()` leaves its stiff acoustic modes undamped, so `GeneralizedAlpha(ρ∞ < 1)` or `BDF2()` suits low-Mach compressible runs.
+- `CPISO` couples energy and pressure within each outer pass (the energy equation is solved after the pressure, with the continuity density), so 2 outer passes (`Runtime(outer_loops=2)`) give second order in an acoustic wave; with `SensibleEnthalpy` in a flow at Mach 0.3, 3 to 4 passes are needed.
+- `relax` below 1 changes the equations solved in each step and lowers the order.
+- With `dt=Adaptive(...)`, let the time step change gradually (`max_grow` and `min_shrink` close to 1).
 ---
 #### Laplacian schemes
 

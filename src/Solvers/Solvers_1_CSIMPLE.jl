@@ -21,16 +21,18 @@ end
 end
 
 """
-    CPISO(; ncorrectors=0, pref=nothing, inner_loops=2)
+    CPISO(; ncorrectors=0, pref=nothing, inner_loops=2, flux_memory=nothing)
 
 Transient pressure-based coupling for `WeaklyCompressible` and `Compressible` fluids with a
-sensible enthalpy equation; `outer_loops` of `Runtime` repeats momentum, energy and pressure within
-a time step.
+sensible enthalpy equation; `outer_loops` of `Runtime` repeats momentum, pressure and energy within
+a time step. `flux_memory`: how much of
+its old flux a face keeps, a [`FluxMemory`](@ref) (default: none for an LES model, full otherwise).
 """
-@kwdef struct CPISO{P} <: AbstractAlgorithm
+@kwdef struct CPISO{P,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
     ncorrectors::Int = 0
     pref::P = nothing
     inner_loops::Int = 2
+    flux_memory::Y = nothing
 end
 
 const SteadyCompressible = Union{CSIMPLE,CSIMPLEC}
@@ -39,15 +41,17 @@ const PressureBased = Union{WeaklyCompressible,Compressible}
 
 built_on(::Type{<:CompressibleFamily}) = :flow
 accepts(::Type{<:CompressibleFamily}, fluid) = fluid isa Union{WeaklyCompressible,Compressible}
-writes(::Type{<:CompressibleFamily}) = (:rho, :rhof, :mueff_cell) # ρ from the equation of state; the cell μeff the energy model reads
+writes(::Type{<:CompressibleFamily}) = (:rho, :rhof) # ρ from the equation of state
+restart_flux(solver::Bound{<:CompressibleFamily}) = solver.mdotf
+distributed_ready(::Type{<:CompressibleFamily}) = true
 slots(::Type{<:CompressibleFamily}) = (BeforeFlow(), AfterMomentum(), AfterFlow())
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
 
-# fields, equations, energy and turbulence models shared by CSIMPLE and CPISO
-function compressible_setup(algorithm, state; psi=nothing)
+# shared by CSIMPLE and CPISO; `ddt`: a transient pressure equation's ρ = ρ⁰ + χ(p - p⁰), χ(p - p⁰) implicit
+function compressible_setup(algorithm, state; ddt=nothing)
     (; model, config) = state
-    (; solvers, schemes, runtime, boundaries) = config
+    (; solvers, schemes, boundaries) = config
     (; U, p, pf) = model.flow
     (; rho) = model.material
     mesh = model.domain
@@ -61,17 +65,17 @@ function compressible_setup(algorithm, state; psi=nothing)
 
     U_eqn = Equation(
         Time(rho, U) + Divergence(mdotf, U) - viscous_stress(state, mueff, U, cell_mueff(rho, model.material.nu, model.turbulence)) == 0;
-        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings, ddt_correction=(; pressure=(p, ∇p, schemes.p.laplacian), face_density=model.material.rhof))
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U,
+        bindings)
 
     pconv = params(model.flow) isa Compressible ? FaceScalarField(mesh) : nothing
     pterms = _compressible_pressure_terms(params(model.flow), rhorDf, pconv, p)
-    # correction(fvm::ddt(p)) means d(p)/d(t) - d(pold)/d(t)
     p_eqn = Equation(
-        (isnothing(psi) ? pterms : Time(psi, p) + pterms) == -Source(divHv);
-        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
+        (isnothing(ddt) ? pterms == -Source(divHv) :
+            Time{Increment(config.time)}(ddt.chi, p) + pterms == -Source(divHv) - Source(ddt.drho_dt.result));
+        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings,
-        limit=solvers.p.limit)
+        limit=solvers.p.limit, (isnothing(ddt) ? (;) : (; old=ddt.p0, rho_old=ddt.chi))...)
 
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)
@@ -89,12 +93,11 @@ _compressible_pressure_terms(::Compressible, rhorDf, pconv, p) = -Laplacian(rhor
 function compressibility!(solver)
     (; model, Psi, Psif, config) = solver
     thermo_Psi!(model, Psi)
-    thermo_Psi!(model, Psif, solver.region.clock.time, config)
+    thermo_Psi!(model, Psif, solver.region.clock.time, config.boundaries)
 end
 
 function setup(algorithm::SteadyCompressible, state)
     (; model, config) = state
-    check_steady_runtime(model, config.runtime)
     base = compressible_setup(algorithm, state)
     mesh = model.domain
     (; U, p, mdotf, divHv, gradU, rD) = base
@@ -107,25 +110,24 @@ function setup(algorithm::SteadyCompressible, state)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    (; base..., pf, S, rDt, Psi, Uface, Hvface, div_Hv, pface)
+    consistent = algorithm isa CSIMPLEC ? (ΔrDf=FaceView(Pointwise(-, rDt, rD); region=state.region), ∇ₙp=NormalGradient(pface)) : (;)
+    (; base..., pf, S, rDt, Psi, Uface, Hvface, div_Hv, pface, consistent...)
 end
 
 # density and face mass flux from the state equation, then what the first iteration reads
 function compressible_start!(solver)
-    (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uface) = solver
-    mesh = model.domain
-    (; rho, rhof, nuf) = model.material
+    (; model, config, mdotf, ∇p, gradU, Psi, Psif, Uface) = solver
+    (; rho, rhof) = model.material
     clock = solver.region.clock
+    foreach(φ -> exchange!(model.domain, φ), (solver.U, solver.p, model.energy.he, model.energy.T)) # prime ghosts
     grad!(∇p)
     compressibility!(solver)
     @. rho.values = Psi.values * solver.p.values
     @. rhof.values = Psif.values * solver.pf.values
-    interpolate!(Uface)
-    flux!(mesh, mdotf, Uface.result, rhof)
+    flux!(mdotf, Uface, rhof)
     derived!(ModelPhysics.material(solver))
-    prime_face_nut!(model, config.boundaries, clock.time, config)
-    update_nueff!(nueff, nuf, model.turbulence)
-    @. mueff.values = nueff.values * rhof.values
+    prime_face_nut!(model, config.boundaries, clock.time)
+    derived!(solver)
     grad!(gradU) # for the stress term of the first iteration
     nothing
 end
@@ -151,18 +153,16 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     @. rhorDf.values *= rhof.values
 
     H!(Hv, U_eqn)
-    interpolate!(Hvface)
-    Hvf = Hvface.result
 
     if params(model.flow) isa Compressible
-        flux!(Hvface.mesh, pconv, Hvf)
+        flux!(pconv, Hvface)
         copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
         @. pconv.values *= Psif.values
         @. mdotf.values *= rhof.values
         interpolate!(pface)
         @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
     else
-        flux!(Hvface.mesh, mdotf, Hvf)
+        flux!(mdotf, Hvface)
         @. mdotf.values *= rhof.values
     end
     consistent_faces!(solver.params, solver)
@@ -172,16 +172,14 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     solve!(p_eqn; reference=pref)
 
     # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
-    params(model.flow) isa Compressible && (interpolate!(pface);
-        add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
-    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
+    params(model.flow) isa Compressible && (interpolate!(pface); add_flux!(mdotf, find_term(Divergence, p_eqn), pface))
+    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, boundaries.U)
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
-    update_nueff!(solver.nueff, model.material.nuf, model.turbulence)
     update_density!(solver)
-    dynamic_viscosity!(model, solver.nueff, solver.mueff)
+    update_effective_viscosity!(model, solver.nueff, solver.mueff)
 end
 
 # the consistent (SIMPLEC) coupling: coefficient, face part, then cell part after the face fluxes
@@ -191,11 +189,11 @@ consistent_faces!(::CSIMPLE, solver) = nothing
 consistent_cells!(::CSIMPLE, solver) = nothing
 consistent_diagonal!(::CSIMPLEC, s) = consistent_inverse_diagonal!(s.rDt, s.rD, s.U_eqn)
 function consistent_faces!(::CSIMPLEC, s)
-    (; model, mdotf, rDt, rD, p, pf, pface) = s
+    (; model, mdotf, pface, ΔrDf, ∇ₙp) = s
     params(model.flow) isa Compressible || interpolate!(pface) # the compressible flux already did
-    consistent_flux!(pface.mesh, mdotf, model.material.rhof, rDt, rD, p, pf)
+    consistent_flux!(mdotf, model.material.rhof, ΔrDf, ∇ₙp)
 end
-consistent_cells!(::CSIMPLEC, s) = consistent_H!(s.Hv, s.rDt, s.rD, s.∇p, s.config)
+consistent_cells!(::CSIMPLEC, s) = consistent_H!(s.Hv, s.rDt, s.rD, s.∇p)
 
 function update_density!(solver::Bound{<:SteadyCompressible})
     (; model, Psi, Psif, p, pf) = solver
@@ -210,10 +208,9 @@ function update_density!(solver::Bound{<:SteadyCompressible})
     end
 end
 
-# face and cell dynamic viscosities from the current density and kinematic viscosities
-function dynamic_viscosity!(model, nueff, mueff)
-    (; rho, rhof, nu) = model.material
-    @. mueff.values = rhof.values*nueff.values
-    nut = _nut(model.turbulence)
-    @. model.energy.mueff_cell.values = rho.values*(nu.values + nut.values)
+# the face dynamic viscosity from the current density and kinematic viscosity
+dynamic_viscosity!(model, nueff, mueff) = (@. mueff.values = model.material.rhof.values*nueff.values; nothing)
+function update_effective_viscosity!(model, nueff, mueff)
+    update_nueff!(nueff, model.material.nuf, model.turbulence)
+    dynamic_viscosity!(model, nueff, mueff)
 end

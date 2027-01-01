@@ -22,7 +22,7 @@ function fingerprint(sim)
         "clock" => (sim.clock.step, sim.clock.time))
 end
 
-devsync() = (KernelAbstractions.synchronize(TB.hardware.backend); is_distributed(TB) && D.MPI.Barrier(TB.comm))
+devsync() = (KernelAbstractions.synchronize(TB.backend); is_distributed(TB) && D.MPI.Barrier(TB.comm))
 
 function run_cell(case, n, kw)
     model, config, simkw = case(TB; iterations=n, kw...)
@@ -49,9 +49,9 @@ const COMMIT = let d = pkgdir(XCALibre)
     isempty(readchomp(`git -C $d status --porcelain -- src`)) ? sha : sha * "+src-changes"
 end
 _meta() = Dict{String,Any}("commit" => COMMIT, "julia" => string(VERSION), "backend" => string(TB.name), "threads" => Threads.nthreads(),
-    "ranks" => is_distributed(TB) ? D.MPI.Comm_size(TB.comm) : 1, "workgroup" => TB.hardware.workgroup,
+    "ranks" => is_distributed(TB) ? D.MPI.Comm_size(TB.comm) : 1,
     "device" => DEVICE_VERSION)
-const _MATCH_KEYS = ("julia", "threads", "ranks", "workgroup", "device")
+const _MATCH_KEYS = ("julia", "threads", "ranks", "device")
 
 _rank() = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
 _ref_path(name) = joinpath(REF_DIR, string(TB.name), is_distributed(TB) ? "$(name)_rank$(_rank()).jls" : "$name.jls")
@@ -93,7 +93,7 @@ const PP_CELLS = ["pp_piso" => (cell(incompressible, 6, (transient=true,); distr
     "pp_simple_hex" => (cell(channel_3d, 6), pp_3d)]
 
 _is3d(m) = m isa Mesh3 || (m isa D.DistributedMesh && m.mesh isa Mesh3)
-# VTK has no decomposed writer; OpenFOAM is 3D only
+# VTK has no decomposed writer; OpenFOAM on the 3D cells (2D files: io_postprocess)
 file_formats(model) = ((is_distributed(TB) ? () : (VTK(),))..., (_is3d(model.domain) ? (OpenFOAM(),) : ())...)
 shared_dir() = is_distributed(TB) ? D.MPI.bcast(_rank() == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
 

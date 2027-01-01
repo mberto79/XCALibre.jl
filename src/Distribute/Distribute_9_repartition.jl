@@ -48,20 +48,21 @@ function _alltoallv(send::Vector{Vector{T}}, comm) where T
     recv, rcount
 end
 
-# per endpoint of a face: old global id, destination, original id, centre, volume
-const _EP = 7
+# per endpoint of a face: old global id, destination, original id, centre, volume, cell group
+const _EP = 8
 
-function _pack_endpoint!(buf, c, gid, dest, orig, cells)
-    push!(buf, gid[c], dest[c], orig[c], cells[c].centre..., cells[c].volume)
+function _pack_endpoint!(buf, c, gid, dest, orig, cells, group)
+    push!(buf, gid[c], dest[c], orig[c], cells[c].centre..., cells[c].volume, group[c])
 end
 
-# cell record: gid, orig, centre, volume, nnodes, node coords, nfaces, face records; a face record is
+# cell record: gid, orig, centre, volume, group, nnodes, node coords, nfaces, face records; a face record is
 # patch (0 interior), both endpoints, centre, normal, e, area, delta, weight, orig face, nnodes, coords
 function _pack_cells(dm, dest)
     mesh = getfield(dm, :mesh)
     p = getfield(dm, :partition)
     comm = getfield(dm, :comm)
     (; cells, faces, nodes, cell_nodes, cell_faces, face_nodes, boundaries, boundary_cellsID) = mesh
+    group = mesh.cell_group
     n = p.n_owned
     alld = vcat(dest, _ghost_values(dm, dest))
     gid = Int.(p.local_to_global)
@@ -78,15 +79,15 @@ function _pack_cells(dm, dest)
     bufs = [Float64[] for _ ∈ 1:MPI.Comm_size(comm)]
     for c ∈ 1:n
         buf = bufs[dest[c]+1]
-        push!(buf, gid[c], orig[c], cells[c].centre..., cells[c].volume, length(cells[c].nodes_range))
+        push!(buf, gid[c], orig[c], cells[c].centre..., cells[c].volume, group[c], length(cells[c].nodes_range))
         foreach(j -> append!(buf, nodes[cell_nodes[j]].coords), cells[c].nodes_range)
         fs = vcat(bfaces_of[c], Int.(view(cell_faces, cells[c].faces_range)))
         push!(buf, length(fs))
         for f ∈ fs
             face = faces[f]
             push!(buf, f <= length(boundary_cellsID) ? patch_of[f] : 0)
-            _pack_endpoint!(buf, face.ownerCells[1], gid, alld, orig, cells)
-            _pack_endpoint!(buf, face.ownerCells[2], gid, alld, orig, cells)
+            _pack_endpoint!(buf, face.ownerCells[1], gid, alld, orig, cells, group)
+            _pack_endpoint!(buf, face.ownerCells[2], gid, alld, orig, cells, group)
             push!(buf, face.centre..., face.normal..., face.e..., face.area, face.delta, face.weight,
                 oface[f], length(face.nodes_range))
             foreach(j -> append!(buf, nodes[face_nodes[j]].coords), face.nodes_range)
@@ -115,12 +116,12 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
 
     # unpack: owned cells in original-id order, so a part matches what extraction gives for it
     V(k) = SVector{3,TF}(buf[k], buf[k+1], buf[k+2])
-    recs = NamedTuple{(:gid, :orig, :centre, :volume, :nodes, :faces)}[]
+    recs = NamedTuple{(:gid, :orig, :centre, :volume, :group, :nodes, :faces)}[]
     k = 1
     while k <= length(buf)
         gid, orig = Int(buf[k]), Int(buf[k+1])
-        centre, volume = V(k + 2), TF(buf[k+5])
-        nn = Int(buf[k+6]); k += 7
+        centre, volume, group = V(k + 2), TF(buf[k+5]), Int(buf[k+6])
+        nn = Int(buf[k+7]); k += 8
         cn = [V(k + 3(i - 1)) for i ∈ 1:nn]; k += 3nn
         nf = Int(buf[k]); k += 1
         frs = _FaceRec{TF}[]
@@ -131,7 +132,7 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
             forig, fnn = Int(buf[k]), Int(buf[k+1]); k += 2
             push!(frs, _FaceRec{TF}(patch, ep, geom, forig, [V(k + 3(i - 1)) for i ∈ 1:fnn])); k += 3fnn
         end
-        push!(recs, (; gid, orig, centre, volume, nodes=cn, faces=frs))
+        push!(recs, (; gid, orig, centre, volume, group, nodes=cn, faces=frs))
     end
     sort!(recs; by=r -> r.orig)
     n_owned = length(recs)
@@ -242,7 +243,8 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
     end
     boundary_cellsID = TI[new_faces[f].ownerCells[1] for f ∈ 1:nb]
     lmesh = _mesh_like(mesh, new_cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, new_faces,
-        face_nodes, boundaries, new_nodes, node_cells, boundary_cellsID)
+        face_nodes, boundaries, new_nodes, node_cells, boundary_cellsID,
+        TI[c <= n_owned ? recs[c].group : Int(ghost_info[ghosts[c-n_owned]][8]) for c ∈ 1:ncl], copy(mesh.groups))
 
     gowner = TI[Int(ghost_info[g][2]) for g ∈ ghosts]
     l2g = vcat(collect(GlobalInt, row_start:row_start+n_owned-1), GlobalInt[new_gid[g] for g ∈ ghosts])

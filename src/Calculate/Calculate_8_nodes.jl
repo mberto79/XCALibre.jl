@@ -24,6 +24,7 @@ NodeView(φ; region=nothing, mesh=region_mesh(region), clock=nothing, bcs=(), bu
 _node_buffer(::AbstractScalarField, mesh) = NodeScalarField(mesh)
 _node_buffer(::AbstractVectorField, mesh) = NodeVectorField(mesh)
 _node_buffer(::AbstractTensorField, mesh) = NodeTensorField(mesh)
+_node_buffer(::SymmetricTensorField, mesh) = Fields._symmetric(ntuple(_ -> NodeScalarField(mesh), 6)...)
 Base.@propagate_inbounds Base.getindex(v::NodeView, i::Integer) = v.result[i]
 
 """
@@ -32,13 +33,9 @@ Base.@propagate_inbounds Base.getindex(v::NodeView, i::Integer) = v.result[i]
 Fills the bound node values `φn` from its cell field.
 """
 function interpolate!(v::NodeView)
-    foreach((n, c) -> _node_values!(n.values, c.values, v.weights, v.mesh), _parts(v.result), _parts(v.field))
+    foreach((n, c) -> _node_values!(n.values, c.values, v.weights, v.mesh), Fields.parts(v.result), Fields.parts(v.field))
     nothing
 end
-
-_parts(f::AbstractScalarField) = (f,)
-_parts(f::AbstractVectorField) = (f.x, f.y, f.z)
-_parts(f::AbstractTensorField) = (f.xx, f.xy, f.xz, f.yx, f.yy, f.yz, f.zx, f.zy, f.zz)
 
 # the owned cells' sum at each node, then the sums of other ranks and periodic partners, over the cell count; in
 # one pass when a node's cells are all local
@@ -51,10 +48,10 @@ function _node_values!(out, vals, w, mesh)
     nothing
 end
 
-_node_sums!(out, vals, mesh, scale) = launch!(_node_sums_kernel!, length(out), out, vals, mesh.node_cells_range,
+_node_sums!(out, vals, mesh, scale) = launch!(_sum_node_cells!, length(out), out, vals, mesh.node_cells_range,
     mesh.node_cells, n_owned_cells(mesh), scale)
 
-@kernel inbounds=true function _node_sums_kernel!(out, vals, cells_range, node_cells, nowned, scale)
+@kernel inbounds=true function _sum_node_cells!(out, vals, cells_range, node_cells, nowned, scale)
     n = @index(Global)
     s = zero(eltype(out))
     for j ∈ cells_range[n]
@@ -68,12 +65,12 @@ Base.@propagate_inbounds _scaled(s, scale, n) = s*scale[n]
 
 function _combine!(out, w, mesh)
     isnothing(w.shared) || _shared_sums!(out, w.shared, mesh)
-    isnothing(w.groups) || launch!(_group_sums_kernel!, length(w.groups.ptr) - 1, out, w.groups.ptr, w.groups.members)
+    isnothing(w.groups) || launch!(_group_sums!, length(w.groups.ptr) - 1, out, w.groups.ptr, w.groups.members)
     nothing
 end
 
 # periodic partners take the sum of the group, groups are disjoint
-@kernel inbounds=true function _group_sums_kernel!(out, ptr, members)
+@kernel inbounds=true function _group_sums!(out, ptr, members)
     g = @index(Global)
     s = zero(eltype(out))
     for k ∈ ptr[g]:ptr[g+1]-1

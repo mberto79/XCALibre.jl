@@ -28,9 +28,9 @@ _comm(deqn::DistributedEqn) = getfield(deqn.mesh, :comm)
 
 # seam method: below-API distributed layer. wrap_eqn builds the DistributedEqn; an Equation
 # assembles its raw eqn but solves through the wrapper
-function Solve.wrap_eqn(eqn, dmesh::DistributedMesh, setup, config;
+function Solve.wrap_eqn(eqn, dmesh::DistributedMesh, setup;
         petsc_options="", label="")
-    solver = _distributed_solver(setup.precision, eqn, dmesh, setup, config; petsc_options, label)
+    solver = _distributed_solver(setup.precision, eqn, dmesh, setup; petsc_options, label)
     DistributedEqn(eqn, solver, dmesh)
 end
 
@@ -41,7 +41,7 @@ Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown) 
 Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(deqn, φ, dir)
 Equations._finish_components(deqn::DistributedEqn, e, results) = _reduce_residuals!(deqn, results)
 
-Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component, config) =
+Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component) =
     only(_reduce_residuals!(deqn, (_solve_local!(deqn, result, component),)))
 
 # the initial residual is taken on x₀, whose ghosts are current (fields are kept synced between solves);
@@ -74,7 +74,7 @@ end
 const ALLREDUCE_COUNT = Ref(0)
 
 # owned rows only (ghost CSR rows are garbage by design); identical value on every rank
-function Solve.residual(deqn::DistributedEqn, component, config)
+function Solve.residual(deqn::DistributedEqn, component)
     red = deqn.red
     fill!(red, zero(eltype(red)))
     red[1], red[2] = _local_residual!(deqn, component)
@@ -92,15 +92,15 @@ function _local_residual!(deqn::DistributedEqn, component)
     _local_sums(deqn, R, Fx)
 end
 
-_local_sums(deqn, R, Fx) = (n = deqn.partition.n_owned; (sum(abs, view(R, 1:n)), sum(view(Fx, 1:n))))
+_local_sums(deqn, R, Fx) = (n = deqn.partition.n_owned; sum2(abs, identity, view(R, 1:n), view(Fx, 1:n)))
 
 _allreduce!(deqn) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce!(deqn.red, +, _comm(deqn)); nothing)
 
 # `cellID` is an original global cell id; only the owning rank edits its row
-function Solve.setReference!(deqn::DistributedEqn, pRef, cellID, config)
+function Solve.setReference!(deqn::DistributedEqn, pRef, cellID)
     pRef === nothing && return nothing
     lid = cellID == deqn.ref_cell ? deqn.ref_lid : _ref_local(deqn.mesh, cellID)
-    lid == 0 || setReference!(deqn.eqn, pRef, lid, config)
+    lid == 0 || setReference!(deqn.eqn, pRef, lid)
     nothing
 end
 
@@ -131,9 +131,6 @@ Solve.global_cell_index(dm::DistributedMesh, i) = getfield(dm, :orig_cells)[i]
 Solve.global_max(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, max, getfield(dm, :comm)))
 Mesh._mesh_dim(dm::DistributedMesh) = _mesh_dim(getfield(dm, :mesh))
-# LES Δ scaling dispatches on Mesh2/Mesh3; the local extent normal to Empty patches is the global
-# one, since every cell of a one-cell-thick mesh touches both Empty planes
-ModelPhysics.delta_scaling(dm::DistributedMesh, BCs) = ModelPhysics.delta_scaling(getfield(dm, :mesh), BCs)
 # bounding box over all ranks; a rank's local box (owned and ghost cells) is only part of it
 function bounding_box(dm::DistributedMesh)
     pmin, pmax = bounding_box(getfield(dm, :mesh))

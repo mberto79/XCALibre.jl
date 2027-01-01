@@ -44,9 +44,9 @@ _check_restart(region, checkpoint, r) = throw(ArgumentError("restart takes nothi
     "checkpoint directory (\"checkpoints/<step>\") or an OpenFOAM output time (its directory or its time), got $r"))
 
 _layout(sim) = _layout(sim.checkpoint, sim)
-_layout(::Nothing, sim) = FoamLayout(_mesh(sim))
+_layout(::Nothing, sim) = FoamLayout(_mesh(sim); ghosts=true)
 function _layout(ck::Checkpointing, sim)
-    ck.layout === nothing && (ck.layout = FoamLayout(_mesh(sim)))
+    ck.layout === nothing && (ck.layout = FoamLayout(_mesh(sim); ghosts=true))
     ck.layout
 end
 
@@ -94,12 +94,14 @@ function write_checkpoint(@nospecialize(sim::Simulation))
         rm(tmp; force=true, recursive=true)
         meta = mkpath(joinpath(tmp, "uniform", "xcalibre"))
         layout = _layout(sim)
+        fluxes = _fluxes(sim)
         info = map(state_fields(sim.region)) do (n, f)
             comps = map(Array, _components(f))
             cell = _on_cells(f, layout)
-            write_foam_field(joinpath(tmp, String(n)), comps, layout; cell, location=name)
+            oriented = any(x -> x === f, fluxes)
+            write_foam_field(joinpath(tmp, String(n)), comps, layout; cell, location=name, oriented)
             Dict("name" => String(n), "components" => length(comps), "type" => string(eltype(first(comps))),
-                "location" => cell ? "cell" : "face")
+                "location" => cell ? "cell" : "face", "oriented" => oriented)
         end
         bins = (dir=meta, n=Ref(0))
         open(io -> TOML.print(io, _toml(run_state(sim), bins)), joinpath(meta, "state.toml"), "w")
@@ -117,6 +119,13 @@ function write_checkpoint(@nospecialize(sim::Simulation))
         ck.last_wall = time()
     end
     joinpath(root, mine, name)
+end
+
+# the face flux (restart data `phi`) and its old levels: OpenFOAM reads them negated on the faces it orders reversed
+function _fluxes(@nospecialize(sim))
+    fluxes = Any[f for f ∈ (restart_field(sim.region, :phi),) if f isa AbstractField]
+    foreach(((φ, o),) -> any(x -> x === φ, fluxes) && push!(fluxes, o), sim.region.old_levels)
+    fluxes
 end
 
 # every part complete: renamed into place, then named in `latest`; a directory `latest` does not name is ignored
@@ -151,23 +160,22 @@ checkpoint records; `nothing` on one rank.
 global_numbers(mesh) = nothing
 
 _write_global_numbers(dir, ::Nothing, layout) = nothing
-function _write_global_numbers(dir, g, layout)
-    for (file, v) ∈ (("cellProcAddressing", g.cells), ("faceProcAddressing", g.faces))
-        open(joinpath(dir, file), "w") do io
-            write(io, _foam_header("labelList", "constant/polyMesh", file; label=64))
-            _bin_list(io, Int64.(v) .- 1)
-        end
-    end
+# cells from 0; faces from 1, signed by orientation, as OpenFOAM's procAddressing; faces only when numbered
+function _write_global_numbers(dir, g, l)
+    write_foam_labels(joinpath(dir, "cellProcAddressing"), g.cells .- 1, l)
+    faces = g.faces[l.faces]
+    all(>(0), faces) && write_foam_labels(joinpath(dir, "faceProcAddressing"), [l.flip[k] ? -f : f for (k, f) ∈ enumerate(faces)], l)
 end
 
 # `f()` on every rank: an error on one is an error on all, so no rank waits for one that failed
-function _on_ranks(f, sim, what)
+_on_ranks(f, sim::Simulation, what) = _on_ranks(f, _mesh(sim), what)
+function _on_ranks(f, mesh, what)
     res, err = try
         f(), nothing
     catch e
         nothing, e
     end
-    failed = combine_flags(_mesh(sim), UInt8(err !== nothing)) != 0
+    failed = combine_flags(mesh, UInt8(err !== nothing)) != 0
     err === nothing || throw(err)
     failed && error("$what failed on another rank")
     res
@@ -303,17 +311,36 @@ struct OutputRestart
     dir::String
 end
 
-"""
-    read_output!(mesh, dir, fields; cell)
+# of `fields` (`name => field` pairs), those the OpenFOAM time directory `dir` holds (on a decomposed mesh its rank's
+# part): cell fields, ghosts exchanged, or face fields; the pairs read, the same on every rank. A polyMesh of the case
+# beside `dir` must be this mesh
+function read_fields!(mesh, dir, fields; cell)
+    l = FoamLayout(mesh)
+    read = _on_ranks(mesh, "reading $dir") do
+        isdir(dir) || error("no directory $dir")
+        pm = joinpath(dirname(rstrip(dir, '/')), "constant", "polyMesh")
+        isdir(pm) && !_foam_mesh_matches(pm, l) && error("$pm is not the mesh of this simulation")
+        read_foam_fields!(dir, fields, l; cell)
+    end
+    names = sort!([String(n) for (n, _) ∈ read])
+    combine_flags(mesh, UInt8(rank_broadcast(mesh, names, 1) != names)) == 0 ||
+        error("$dir: the ranks hold different fields")
+    cell && foreach(((_, f),) -> exchange!(mesh, f), read)
+    read
+end
 
-Reads, of `fields` (`name => field` pairs of `state_fields`), those the OpenFOAM output time directory
-`dir` holds: cell fields (`cell=true`, ghost values exchanged) or face fields. Returns `(; step, time, dt)`
-of its `uniform/time`. Implemented for the decomposed output of a distributed mesh.
-"""
-read_output!(mesh, dir, fields; cell) = throw(ArgumentError(
-    "restart: $dir is OpenFOAM output, a restart source of a distributed run only (decomposed, binary)"))
+# the time directory `dir` of this rank's part
+rank_part(mesh, dir) = (mine = first(checkpoint_parts(mesh)); d = rstrip(normpath(dir), '/');
+    isempty(mine) ? d : joinpath(dirname(d), mine, basename(d)))
 
-# before start!: the cell fields and the clock, without time history
+# read_fields! of an output time directory, with `(; step, time, dt)` of its uniform/time and `read`, the names read
+function read_output!(mesh, dir, fields; cell)
+    read = read_fields!(mesh, dir, fields; cell)
+    cell && isempty(read) && error("restart: $dir holds none of the fields of this simulation")
+    (; _on_ranks(() -> read_foam_time(dir), mesh, "restart")..., read=Set{Symbol}(first.(read)))
+end
+
+# before start!: the cell fields and the clock, without time history; the names read
 function _put_fields!(sim, r::OutputRestart)
     t = read_output!(_mesh(sim), r.dir, state_fields(sim.region); cell=true)
     c = sim.clock
@@ -326,7 +353,7 @@ function _put_fields!(sim, r::OutputRestart)
     c.history = 0
     push!(sim.state.notes, "restart from $(r.dir) (OpenFOAM output): iteration $(t.step), time $(t.time)" *
         (sim.transient ? "; no time history, the first step is backward Euler" : ""))
-    nothing
+    t.read
 end
 
 # after start!: the written face flux replaces the one start! built; schedules continue from the clock
@@ -343,7 +370,8 @@ function _read_field(path, info, f, layout)
     target = _components(f)
     length(target) == info["components"] || throw(ArgumentError(
         "restart: $path has $(info["components"]) components, the field here $(length(target))"))
-    comps = read_foam_field(path, _FLOATS[info["type"]], info["components"], layout; cell=info["location"] == "cell")
+    comps = read_foam_field(path, _FLOATS[info["type"]], info["components"], layout; cell=info["location"] == "cell",
+        oriented=get(info, "oriented", false))
     Tuple(map((c, t) -> convert(Vector{eltype(t)}, c), comps, target))
 end
 

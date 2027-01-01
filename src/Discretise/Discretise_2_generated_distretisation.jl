@@ -6,12 +6,12 @@ _flux_of(::Nothing) = nothing
 _flux_of(t) = t.flux
 
 # `extra` sources of one solve (the pressure gradient of a momentum solve) come first
-_assembly_sources(model, extra) = map(s -> Source(s.field, s.sign), (extra..., model.sources...)) # lowers Production
+_assembly_sources(model, extra) = map(assembly_source, (extra..., model.sources...))
 
 function discretise!(mesh,
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(value_type(mesh)), extra=()
+    eqn::ModelEquation{T,M,E,S,P}, prev; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:VectorModel,M,E,S,P}
-    prev = time_level!(find_term(Time, eqn.model.terms), prev, rho_prev, clock)
+    check_clock(find_term(Time, eqn.model.terms), clock)
     step = StepData(clock)
 
     model = eqn.model
@@ -26,7 +26,7 @@ function discretise!(mesh,
     nzval0 = _nzval(A0)
     (; diag_nz, face_nz) = eqn.equation
 
-    _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0, config)
+    _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0)
 
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
     launch!(_discretise_vector_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
@@ -41,7 +41,6 @@ end
     @inbounds begin
         # Define workitem cell and extract required fields
         faces_range = cells.faces_range[i]
-        volume = cells.volume[i]
 
 
         cIndex = diag_nz[i]
@@ -66,22 +65,19 @@ end
 
 
         ac, b1 = _scheme_source!(terms, cells, i, cIndex, prev, step, rho_prev)
-
-        nzval0[cIndex] = ac_sum + ac
-
-        # Call sources generated function
-        bx2, by2, bz2 = _vector_sources!(sources, volume, i)
-        bx[i] = _add_face_source(b1[1] + bx2, bf, 1)
-        by[i] = _add_face_source(b1[2] + by2, bf, 2)
-        bz[i] = _add_face_source(b1[3] + bz2, bf, 3)
+        as, b2 = _sources!(sources, first(terms).phi, cells, i, step, zero(SVector{3,F}))
+        nzval0[cIndex] = _with_diagonal(ac_sum + ac, as)
+        bx[i] = _add_face_source(b1[1] + b2[1], bf, 1)
+        by[i] = _add_face_source(b1[2] + b2[2], bf, 2)
+        bz[i] = _add_face_source(b1[3] + b2[3], bf, 3)
     end
 end
 
 function discretise!(mesh,
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(value_type(mesh)), extra=()
+    eqn::ModelEquation{T,M,E,S,P}, prev; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:ScalarModel,M,E,S,P}
 
-    prev = time_level!(find_term(Time, eqn.model.terms), prev, rho_prev, clock)
+    check_clock(find_term(Time, eqn.model.terms), clock)
     step = StepData(clock)
 
     model = eqn.model
@@ -94,7 +90,7 @@ function discretise!(mesh,
     nzval = _nzval(A)
     (; diag_nz, face_nz) = eqn.equation
 
-    _pattern_extended(nzval, mesh) && fill_nzval!(nzval, config)
+    _pattern_extended(nzval, mesh) && fill_nzval!(nzval)
 
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
     launch!(_discretise_scalar_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
@@ -105,7 +101,7 @@ end
 # boundary condition added entries (periodic) or two faces share a cell pair; only then is a reset needed
 _pattern_extended(nzval, mesh) = length(nzval) != length(mesh.cells) + length(mesh.cell_faces)
 
-fill_nzval!(nzval, config) = begin
+fill_nzval!(nzval) = begin
     z = zero(eltype(nzval))
     foreach_cell(nzval) do i
         nzval[i] = z
@@ -121,7 +117,6 @@ end
     @inbounds begin
         # Define workitem cell and extract required fields
         faces_range = cells.faces_range[i]
-        volume = cells.volume[i]
 
         cIndex = diag_nz[i]
 
@@ -144,10 +139,8 @@ end
         
         # Call scheme source generated function
         ac, b1 = _scheme_source!(terms, cells, i, cIndex, prev, step, rho_prev)
-        nzval[cIndex] = ac_sum + ac
-
-        # Call sources generated function
-        b2 = _sources!(sources, volume, i)
+        as, b2 = _sources!(sources, first(terms).phi, cells, i, step, zero(F))
+        nzval[cIndex] = _with_diagonal(ac_sum + ac, as)
         b[i] = _add_face_source(b2 + b1, bf, 1)
     end
 end
@@ -179,33 +172,16 @@ end
 
 # a vector unknown sums SVector sources (a term without one returns a scalar zero)
 @inline _scheme_source!(terms, cells::AbstractVector{<:Cell{F}}, cID, cIndex, prev, step, rho_prev) where F =
-    _scheme_source_fold(terms, zero(F), _zero_source(prev, F), cells, cID, cIndex, prev, step, rho_prev)
+    _scheme_source_fold(terms, zero(F), _zero_source(first(terms).phi, F), cells, cID, cIndex, prev, step, rho_prev)
 @inline _scheme_source_fold(::Tuple{}, AC, B, args...) = (AC, B)
 @inline function _scheme_source_fold(terms::Tuple{Any,Vararg}, AC::F, B, cells, cID, cIndex, prev, step, rho_prev) where F
     ac, b = scheme_source!(first(terms), cells, cID, cIndex, prev, step, rho_prev)
     _scheme_source_fold(Base.tail(terms), AC + F(ac), _add_source(B, b, F), cells, cID, cIndex, prev, step, rho_prev)
 end
-@inline _zero_source(prev, F) = zero(F)
-@inline _zero_source(prev::AbstractVectorField, F) = zero(SVector{3,F})
-@inline _zero_source(prev::Tuple, F) = _zero_source(first(prev), F)
+@inline _zero_source(phi, F) = zero(F)
+@inline _zero_source(phi::AbstractVectorField, F) = zero(SVector{3,F})
 @inline _add_source(B::Number, b, F) = B + F(b)
 @inline _add_source(B::SVector, b, F) = B .+ F.(b)
-
-@inline _sources!(sources, volume::F, cID) where F = _sources_fold(sources, zero(F), volume, cID)
-@inline _sources_fold(::Tuple{}, B, volume, cID) = B
-@inline function _sources_fold(sources::Tuple{Any,Vararg}, B::F, volume, cID) where F
-    (; field, sign) = first(sources)
-    _sources_fold(Base.tail(sources), B + F(sign*field[cID]*volume), volume, cID)
-end
-
-@inline _vector_sources!(sources, volume::F, cID) where F =
-    _vector_sources_fold(sources, zero(F), zero(F), zero(F), volume, cID)
-@inline _vector_sources_fold(::Tuple{}, Bx, By, Bz, volume, cID) = (Bx, By, Bz)
-@inline function _vector_sources_fold(sources::Tuple{Any,Vararg}, Bx::F, By::F, Bz::F, volume, cID) where F
-    (; field, sign) = first(sources)
-    _vector_sources_fold(Base.tail(sources), Bx + F(sign*field.x[cID]*volume),
-        By + F(sign*field.y[cID]*volume), Bz + F(sign*field.z[cID]*volume), volume, cID)
-end
 
 @kernel function set_nzval!(nzval::AbstractArray{T}) where T
     i = @index(Global)
@@ -216,7 +192,7 @@ end
 end
 
 # Reset main equation to reuse in segregated solver
-function update_equation!(eqn::ModelEquation{T,M,E,S,P}, config) where {T<:VectorModel,M,E,S,P}
+function update_equation!(eqn::ModelEquation{T,M,E,S,P}) where {T<:VectorModel,M,E,S,P}
     # Sparse array and b accessor call
     A = _A(eqn)
     A0 = _A0(eqn)

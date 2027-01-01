@@ -14,6 +14,7 @@ function to_si(r::RobinValue, field, name)
         to_si(r.value, field === nothing ? nothing : SI.Difference(Da*field), "$name `value`"))
 end
 Adapt.@adapt_structure RobinValue
+convert_value(::Type{E}, v::RobinValue) where E = RobinValue(map(eltype(E), (v.a, v.b, v.value))...)
 
 """
     Robin <: AbstractBoundary
@@ -37,11 +38,6 @@ end
 Robin(name::Symbol; a=1.0, b=0.0, value=0.0) = begin
     iszero(a) && iszero(b) && throw(ArgumentError("Robin(:$name): `a` and `b` cannot both be zero"))
     Robin(name, RobinValue(a, b, value))
-end
-
-adapt_value(value::RobinValue, mesh) = begin
-    F = value_type(mesh)
-    RobinValue(F(value.a), F(value.b), F(value.value))
 end
 
 # φf = (value·δ + b·φP)/(a·δ + b), so ∇φ·n = (value - a·φP)/(a·δ + b)

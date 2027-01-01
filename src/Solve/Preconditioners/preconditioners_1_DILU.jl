@@ -2,7 +2,7 @@ import LinearAlgebra.ldiv!, LinearAlgebra.\
 
 export ldiv!
 
-function extract_diagonal!(D, Di, A::AbstractSparseArray, config)
+function extract_diagonal!(D, Di, A::AbstractSparseArray)
     (; nzval, n) = A
     launch!(_extract_diagonal!, n, D, Di, nzval)
 end
@@ -33,12 +33,12 @@ function diagonal_indices!(Di, A::SparseMatrixCSR{N, Tf,Ti}) where {N, Tf,Ti}
     end
 end
 
-function update_dilu_diagonal!(P, mesh, config) # must rename
+function update_dilu_diagonal!(P, mesh) # must rename
     (; storage) = P 
     A = storage.A
     (; rowptr, colval, nzval, m, n) = storage.A
     (; D, Di) = storage
-    extract_diagonal!(D, Di, A, config)
+    extract_diagonal!(D, Di, A)
     @inbounds for i ∈ 1:m
         start_index = rowptr[i]
         end_index = rowptr[i+1] - 1

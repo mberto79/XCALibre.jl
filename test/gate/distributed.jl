@@ -5,7 +5,7 @@ include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, update_time_step!
-import XCALibre.Solvers: correct_mass_flux!, SIMPLE_MRF, VOFPISO, FilmPISO, Godunov
+import XCALibre.Solvers: correct_mass_flux!, VOFPISO, FilmPISO, Godunov
 
 rank() = D.MPI.Comm_rank(TB.comm)
 nranks() = D.MPI.Comm_size(TB.comm)
@@ -219,15 +219,15 @@ if TB.name === :mpi
         gd(turbulence; domain=dm) = phys(Compressible(), gas(1e-5); turbulence, energy=TotalEnergy(), domain)
         # the check of Simulation(region, algorithm), before setup
         check(A, m) = XCALibre.Driver._check_support(A, XCALibre.Driver.Region(:main, m.domain, Clock(), (;), nothing, m), false)
-        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(Godunov, gd(nothing)),
-            check(Godunov, gd(KOmegaSST()))))
-        @testset "$A refused" for (A, m) ∈ ((CSIMPLE, inc), (CPISO, inc), (SIMPLE_MRF, inc), (VOFPISO, inc), (FilmPISO, inc),
-                (PISO, les), (SIMPLE, wc), (Godunov, gd(Smagorinsky())), (Godunov, gd(WALE())), (CSIMPLE, gd(nothing)))
+        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(CSIMPLE, wc), check(CPISO, wc),
+            check(Godunov, gd(nothing)), check(Godunov, gd(KOmegaSST()))))
+        @testset "$A refused" for (A, m) ∈ ((VOFPISO, inc), (FilmPISO, inc), (PISO, les), (Godunov, gd(Smagorinsky())),
+                (Godunov, gd(WALE())), (CSIMPLE, gd(nothing)))
             @test_throws ArgumentError check(A, m)
         end
         # the message names what is missing
-        @test all(s -> occursin(s, errmsg(() -> check(CSIMPLE, les))), ("CSIMPLE", "Smagorinsky"))
-        @test all(s -> occursin(s, errmsg(() -> check(CSIMPLE, wc))), ("WeaklyCompressible", "SensibleEnthalpy"))
+        @test all(s -> occursin(s, errmsg(() -> check(VOFPISO, les))), ("VOFPISO", "Smagorinsky"))
+        @test occursin("TotalEnergy", errmsg(() -> check(CSIMPLE, gd(nothing))))
         serial = phys(Incompressible(), Newtonian(nu=1e-3); domain=M, time=Steady())
         @test check(CSIMPLE, serial) === nothing && check(Godunov, serial) === nothing
     end
@@ -293,17 +293,25 @@ if TB.name === :mpi
         # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, flux 1.6k, Courant 272 bytes);
         # halo and solve terms scale per neighbour
         np = max(1, length(m.procs))
-        dtc = TimeStepControl((ConvectiveCo(),), model, cfg)
+        dtc = TimeStepControl((ConvectiveCo(),), model; dt=sim.region.clock.dt)
         a = (halo=alloc(() -> exchange!(m, U)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
-            flux=alloc(() -> correct_mass_flux!(mdotf, p_eqn, cfg)),
-            courant=alloc(() -> update_time_step!(dtc, model, cfg, 2)))
+            flux=alloc(() -> correct_mass_flux!(mdotf, p_eqn, cfg.boundaries.U)),
+            courant=alloc(() -> update_time_step!(dtc, model, 2)))
         rank() == 0 && println("PERF ranks=$(nranks()) threads=$(Threads.nthreads()) rounds=$rounds ", a)
         # the measured solves did Krylov work
         @test all(s -> s[1] > 0 && s[2] > 0, (ksp_state(U_eqn), ksp_state(p_eqn)))
         @test a.halo <= 768np && a.U <= 24_576 + 6_144np && a.p <= 8_192 + 4_096np
         @test a.flux <= 3_072 && a.courant <= 512
         @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{_mesh_dim(m),SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
-        @test (@inferred update_time_step!(dtc, model, cfg, 2)) isa TimeStepControl
+        @test (@inferred update_time_step!(dtc, model, 2)) isa TimeStepControl
+    end
+
+    @testset "rotating zone: the group reaches the ghosts, SIMPLE like serial" begin
+        ref = run!(bound(mrf(SERIAL; iterations=N)))
+        sim = run!(bound(mrf(TB; iterations=N)))
+        m, ms = sim.region.domain, ref.region.domain
+        @test gather_cells(TB, m, m.cell_group) == ms.cell_group && check_ghosts(m, sim[:U]) == 0
+        @test maxdiff(host_cells(TB, m, sim[:U]), host_cells(SERIAL, ms, ref[:U])) <= 1e-6*scale(host_cells(SERIAL, ms, ref[:U]))
     end
 
     # NEW SECTION: Float32 mesh (Float32 PETSc library)
@@ -344,8 +352,8 @@ if TB.name === :mpi
             if rank() == last
                 mv(addr, addr * ".orig")
                 open(addr, "w") do io # one cell short of the mesh it sits beside
-                    write(io, D._foam_header("labelList", "constant/polyMesh", "cellProcAddressing"))
-                    D._bin_list(io, Int32.(0:case[1].domain.partition.n_owned-2))
+                    write(io, XCALibre.IOFormats._foam_header("labelList", "constant/polyMesh", "cellProcAddressing"))
+                    XCALibre.IOFormats._bin_list(io, Int32.(0:case[1].domain.partition.n_owned-2))
                 end
             end
             barrier()

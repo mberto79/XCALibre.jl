@@ -29,6 +29,7 @@ Empty(patch::Symbol) = Empty(patch, 0)
 @inline face_value(::Empty, r, φP, face) = zero(φP)
 @inline normal_gradient(::Empty, r, φP, face) = nothing
 @inline explicit_flux(::TransposeStress, t, ::Empty, r, face) = nothing
+@inline explicit_flux(::CrossDiffusion, t, ::Empty, r, face) = nothing
 carries_shear(::Empty) = false
 
 foam_patch_type(::Empty) = :empty

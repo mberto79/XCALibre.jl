@@ -29,15 +29,8 @@ end
 Adapt.@adapt_structure HelmholtzFluidConstants
 
 
-
 ### Lambdas - functions that are useful for quick calculations of various properties
 
-function lambda_0_01(δ::F, τ::F, constants, fluid) where F <:Real
-    return δ * d_alpha_0_d_delta(δ, τ, constants, fluid)
-end
-function lambda_0_02(δ::F, τ::F, constants, fluid) where F <:Real
-    return (δ^2) * d2_alpha_0_d_delta2(δ, τ, constants, fluid)
-end
 
 function lambda_0_10(δ::F, τ::F, constants, fluid) where F <:Real
     return τ * d_alpha_0_d_tau(δ, τ, constants, fluid)
@@ -45,12 +38,6 @@ end
 function lambda_0_20(δ::F, τ::F, constants, fluid) where F <:Real
     return (τ^2) * d2_alpha_0_d_tau2(δ, τ, constants, fluid)
 end
-
-function lambda_0_11(δ::F, τ::F, constants, fluid) where F <:Real
-    return zero(F) # delta * tau * d2alpha_0 / ddelta*dtau
-end
-
-
 
 
 function lambda_r_01(δ::F, τ::F, constants, fluid) where F <:Real
@@ -72,24 +59,11 @@ function lambda_r_11(δ::F, τ::F, constants, fluid) where F <:Real
 end
 
 
-
-
-function lambda_total_01(δ::F, τ::F, constants, fluid) where F <:Real
-    return lambda_0_01(δ, τ, constants, fluid) + lambda_r_01(δ, τ, constants, fluid)
-end
-function lambda_total_02(δ::F, τ::F, constants, fluid) where F <:Real
-    return lambda_0_02(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
-end
-
 function lambda_total_10(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_10(δ, τ, constants, fluid) + lambda_r_10(δ, τ, constants, fluid)
 end
 function lambda_total_20(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_20(δ, τ, constants, fluid) + lambda_r_20(δ, τ, constants, fluid)
-end
-
-function lambda_total_11(δ::F, τ::F, constants, fluid) where F <:Real
-    return lambda_0_11(δ, τ, constants, fluid) + lambda_r_11(δ, τ, constants, fluid)
 end
 
 
@@ -115,8 +89,8 @@ end
 function c_p(δ::F, τ::F, constants, fluid) where F <:Real
     (; R_univ) = constants
     cv_term = c_v(δ, τ, constants, fluid)
-    numerator = (one(F) + lambda_total_01(δ, τ, constants, fluid) - lambda_total_11(δ, τ, constants, fluid))^2
-    denominator = one(F) + F(2) * lambda_total_01(δ, τ, constants, fluid) + lambda_total_02(δ, τ, constants, fluid)
+    numerator = (one(F) + lambda_r_01(δ, τ, constants, fluid) - lambda_r_11(δ, τ, constants, fluid))^2
+    denominator = one(F) + F(2) * lambda_r_01(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
     return cv_term + (R_univ * (numerator / denominator))
 end
 
@@ -128,13 +102,6 @@ function k_T(T::F, rho::F, constants, fluid) where F <:Real
     term1 = rho * R_univ * T
     term2 = one(F) + F(2) * lambda_r_01(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
     return one(F) / (term1 * term2)
-end
-
-"""Computes the ideal-gas isochoric heat capacity (Cv0) in J/(mol*K) at a given temperature."""
-function cv0_calc(T::F, constants, fluid) where F <:Real
-    (; T_c, R_univ) = constants
-    τ = T_c / T
-    return -R_univ * lambda_0_20(one(F), τ, constants, fluid)
 end
 
 """Computes the ideal-gas internal energy (u0) in J/mol at a given temperature."""
@@ -180,27 +147,6 @@ function beta_calc(T::F, δ::F, τ::F, constants, fluid) where F <:Real
     denominator = one(F) + F(2)*lambda_r_01(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
     
     return (one(F) / T) * (numerator / denominator)
-end
-
-
-
-
-"""Computes the Gibbs free energy in J/mol for a given state."""
-function gibbs_free_energy(T::F, rho::F, constants, fluid) where F <:Real
-    (; T_c, rho_c, R_univ) = constants
-
-    τ = T_c / T
-    δ = rho / rho_c
-
-    alpha_val = alpha_0(δ, τ, constants, fluid) + alpha_r(δ, τ, constants, fluid)
-    
-    p_val = compute_pressure(T, rho, constants, fluid)
-    Z = p_val / (rho * R_univ * T)
-
-    # Calculate dimensional Gibbs free energy
-    g = (alpha_val + Z) * R_univ * T
-    
-    return g
 end
 
 
@@ -251,7 +197,7 @@ function find_density_advanced(T::F, P_target::F, rho_guess::F, constants, fluid
         rho = rho_new
     end
 
-    @warn "[Density Solver] Did not converge in $max_iter iterations! T: $T, p: $P_target"
+    error("[Density Solver] Did not converge in $max_iter iterations! T: $T, p: $P_target")
 end
 
 
@@ -292,7 +238,7 @@ function dPsat_dT(T::F, p_pair::F, constants, fluid) where F <:Real
         sum_dS_dT_term += N[i] * k[i] * (θ^(k[i] - one(F)))
     end
 
-    derivative_term = ( (-T_c / (T^2.0)) * S_T ) - ( (one(F) / T) * sum_dS_dT_term )
+    derivative_term = ( (-T_c / (T^2)) * S_T ) - ( (one(F) / T) * sum_dS_dT_term )
     
     return p_pair * derivative_term # apply chain rule
 end
@@ -303,12 +249,10 @@ function find_saturation_temperature(P_target::F, constants, fluid; max_iter=100
     (; T_c, p_c, T_triple, p_triple, vapour_N) = constants
     # Newton-Raphson method, similar to density
 
-    if P_target > p_c # Check if there is such thing as saturation temperature
-        println("Pressure ($P_target Pa) is above the critical pressure ($p_c Pa). Saturation temperature is not defined!!!")
+    if P_target >= p_c # Check if there is such thing as saturation temperature
         return zero(F)
     end
     if P_target < p_triple
-         println("Pressure ($P_target Pa) is below the triple point pressure ($p_triple Pa). Saturation temperature is not defined11!")
         return zero(F)
     end
 
@@ -350,83 +294,6 @@ end
 
 
 """
-Calculates saturation properties (pressure, liquid density, vapor density) at a given temperature.
-Uses a secant solver to find the pressure where the liquid and vapor Gibbs free energies are equal.
-"""
-function find_saturation_properties(T::F, pressure::F, constants, fluid; max_iter=30, tol=1.0e-7) where F <:Real
-    (; T_c, rho_c, R_univ, liquid_multiplier) = constants
-
-    if T >= T_c # Ensure the temperature is in the valid range (below critical)
-        error("Temperature must be below the critical temperature for saturation calculation.")
-    end
-
-    p_guess = vapour_pressure_ancillary(T, constants, fluid) # This function would vary depending on fluid
-
-    # Secant method for iterative solver
-    p_sat = p_guess
-    p_prev = p_guess * 0.999 # Slightly perturb the previous pressure value for first step
-
-    g_diff_current = zero(F)
-    g_diff_prev = zero(F)
-
-    for it in 1:max_iter
-        p_ideal_gas = p_sat / (R_univ * T)
-        p_multiplied = liquid_multiplier * rho_c
-
-        rho_l = find_density_advanced(T, p_sat, p_multiplied, constants, fluid) # Higher guess for liquid
-        rho_v = find_density_advanced(T, p_sat, p_ideal_gas, constants, fluid) # Ideal gas guess for vapour
-
-        # Check if roots were found
-        if isnan(rho_l) || isnan(rho_v)
-            error("Failed to find liquid or vapor density root at T=$T K, P=$p_sat Pa...")
-        end
-
-        # Compute difference in gibbs free energy
-        g_l = gibbs_free_energy(T, rho_l, constants, fluid)
-        g_v = gibbs_free_energy(T, rho_v, constants, fluid)
-        g_diff_current = g_l - g_v
-
-        # Convergence check based on gibbs energy
-        if abs(g_diff_current / g_l) < tol
-            # println("Saturation solver converged in $it iterations.")
-
-            T_sat = zero(F)
-            T_sat = find_saturation_temperature(pressure, constants, fluid)
-
-            return (p_sat, T_sat, rho_l, rho_v)
-        end
-
-        # Secant method step
-        if it > 1
-            if abs(g_diff_current - g_diff_prev) < 1e-9 # Avoid division by zero
-                p_next = p_sat * 1.001
-            else
-                p_next = p_sat - g_diff_current * (p_sat - p_prev) / (g_diff_current - g_diff_prev)
-            end
-            
-            # Update values for next itration
-            p_prev = p_sat
-            g_diff_prev = g_diff_current
-            p_sat = p_next
-        else
-            
-            p_prev = p_sat
-            g_diff_prev = g_diff_current
-            
-            p_sat = p_guess * 1.001
-        end
-
-        if p_sat <= 0 # Check for -ve temps
-            error("Solver stepped to a -ve pressure.")
-        end
-    end
-
-    error("[Saturation Properties Solver] Did not converge in $max_iter iterations.")
-end
-
-
-
-"""
 Computes a set of key thermodynamic properties from molar density and temperature,
 and converts them from molar to mass-specific units.
 """
@@ -445,7 +312,7 @@ function params_computation(rho_mol::F, T::F, constants, fluid) where F <:Real
     enthalpy_mol = enthalpy_calc(T, δ, τ, constants, fluid)
     entropy_mol = entropy_calc(δ, τ, constants, fluid)
     
-    beta_mol = beta_calc(T, δ, τ, constants, fluid)
+    beta = beta_calc(T, δ, τ, constants, fluid)
 
     conversion_factor = one(F) / (M * F(1e3))
 
@@ -456,98 +323,31 @@ function params_computation(rho_mol::F, T::F, constants, fluid) where F <:Real
     internal_energy = internal_energy_mol*conversion_factor
     enthalpy = enthalpy_mol*conversion_factor
     entropy = entropy_mol*conversion_factor
-    beta = beta_mol*conversion_factor # NOT TESTED!!!!!
 
     return rho, cv, cp, kT, kT_ref, internal_energy, enthalpy, entropy, beta
 end
 
 
-
 """
-Main high-level wrapper. Determines the fluid phase (liquid, vapor, two-phase, or supercritical)
-and computes a comprehensive set of thermodynamic properties for the given state (T, P).
+The properties of the liquid and of the vapour at `T` and `p`, the phase that is not stable at the saturation temperature of `p`, and the latent
+heat of evaporation at `p`. Where `p` has no saturation, or above the critical temperature, both are the one phase there is, `L_vap` and `T_sat` zero.
 """
-function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) where F <:Real
-    
-    (; T_c, rho_c, R_univ, M, T_ref, p_c, liquid_multiplier) = constants
+function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, p::F, constants) where F <:Real
+    (; T_c, rho_c, R_univ, p_c, liquid_multiplier) = constants
 
-    TOL = 1e-4
-    # alpha_tol = 1e-8
-
-    rho_mol = zero(F)
-    rho_list = [zero(F), zero(F)]
-
-    latentHeat = zero(F)
-    T_sat = zero(F)
-
-    # m_lv = zero(F)
-    # m_vl = zero(F)
-
-    rho_vals = [zero(F), zero(F)]
-    cv_vals = [zero(F), zero(F)]
-    cp_vals = [zero(F), zero(F)]
-    kT_vals = [zero(F), zero(F)]
-    kT_ref_vals = [zero(F), zero(F)]
-    internal_energy_vals = [zero(F), zero(F)]
-    enthalpy_vals = [zero(F), zero(F)]
-    entropy_vals = [zero(F), zero(F)]
-    beta_vals = [zero(F), zero(F)]
-
-    if T >= T_c # Account for supercritical fluid / superheated vapour state
-        rho_guess = pressure / (R_univ * T) # Ideal gas guess
-        rho_mol = find_density_advanced(T, pressure, rho_guess, constants, fluid)
-        rho_list = [rho_mol, rho_mol] # if T > T_crit, we want to return two identical densities
-
-    else # Else it is liquid/vapour
-        (P_sat, T_sat, rho_l_sat, rho_v_sat) = find_saturation_properties(T, pressure, constants, fluid)
-
-        if ( abs(pressure - P_sat) / P_sat ) < TOL # TWO PHASE REGION, pressure matched saturation line
-            rho_mol_liquid = find_density_advanced(T, pressure, rho_l_sat, constants, fluid) #maybe T_sat is better?
-            rho_mol_vapour = find_density_advanced(T, pressure, rho_v_sat, constants, fluid) #maybe T_sat is better?
-
-            rho_list[1] = rho_mol_liquid 
-            rho_list[2] = rho_mol_vapour
-
-        elseif pressure < P_sat # VAPOUR REGION
-            rho_guess = pressure / (R_univ * T) # Ideal gas guess
-            rho_guess_ = liquid_multiplier * rho_c # Higher density guess
-            rho_mol = find_density_advanced(T, pressure, rho_guess, constants, fluid)
-            rho_liquid = find_density_advanced(T_sat, pressure, rho_guess_, constants, fluid)
-
-            rho_list[1] = rho_liquid
-            rho_list[2] = rho_mol
-
-            # m_lv = c_τ_evap * alpha * rho_liquid * ( (T - T_sat)/T_sat ) # ASSUME alpha=1 is liquid
-
-        elseif pressure > P_sat # LIQUID REGION
-            rho_guess = liquid_multiplier * rho_c # Higher density guess
-            rho_guess_ = pressure / (R_univ * T) # Ideal gas guess
-            rho_mol = find_density_advanced(T, pressure, rho_guess, constants, fluid)
-            rho_vapour = find_density_advanced(T_sat, pressure, rho_guess_, constants, fluid)
-
-            rho_list[1] = rho_mol
-            rho_list[2] = rho_vapour
-
-            # m_vl = c_τ_cond * (one(F)-alpha) * rho_vapour * ( (T_sat - T)/T_sat )# ASSUME alpha=0 is liquid vapour
-        end
-
-        if isnan(rho_mol)
-            error("Failed to find a valid density for the given state.")
-        end
+    function state(T, rho_guess)
+        rho, cv, cp, kT, kT_ref, u, h, s, beta = params_computation(find_density_advanced(T, p, rho_guess, constants, fluid), T, constants, fluid)
+        (; T, rho, cv, cp, kT, kT_ref, u, h, s, beta)
     end
+    liquid(T) = state(T, liquid_multiplier*rho_c)
+    vapour(T) = state(T, p/(R_univ*T)) # from the ideal gas
 
-    for i in eachindex(rho_list)
-        rho_vals[i], cp_vals[i], cv_vals[i], kT_vals[i], kT_ref_vals[i], 
-        internal_energy_vals[i], enthalpy_vals[i], entropy_vals[i], beta_vals[i] = params_computation(rho_list[i], T, constants, fluid)
+    T_sat = T < T_c ? find_saturation_temperature(p, constants, fluid) : zero(F)
+    if iszero(T_sat)
+        one_phase = T < T_c && p >= p_c ? liquid(T) : vapour(T)
+        return (one_phase, one_phase), zero(F), T_sat
     end
-
-    latentHeat = enthalpy_vals[2] - enthalpy_vals[1] #enthalpy_V - enthalpy_L
-
-    return rho_vals, cp_vals, cv_vals, kT_vals, 
-            kT_ref_vals, internal_energy_vals, enthalpy_vals, beta_vals, entropy_vals, latentHeat, T_sat#, m_lv, m_vl
+    saturated = liquid(T_sat), vapour(T_sat)
+    phases = T < T_sat ? (liquid(T), saturated[2]) : (saturated[1], vapour(T))
+    phases, saturated[2].h - saturated[1].h, T_sat
 end
-
-
-
-
-

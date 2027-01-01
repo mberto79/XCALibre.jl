@@ -59,12 +59,14 @@ const _DM_FIELDS = (:mesh, :partition, :procs, :orig_cells, :orig_faces, :halos,
 _with_comm(dm::DistributedMesh, comm) = DistributedMesh(getfield(dm, :mesh), getfield(dm, :partition),
     getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), comm)
 
-# each rank matches the pairs it holds: the partition keeps both cells of a pair on one rank
-Mesh.connect(dm::DistributedMesh, pairs; kw...) = DistributedMesh(Mesh.connect(getfield(dm, :mesh), pairs; kw...),
-    getfield(dm, :partition), getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), getfield(dm, :comm))
+# `mesh` in place of the part of `dm`, with the same cells
+_part_like(dm::DistributedMesh, mesh) = DistributedMesh(mesh, getfield(dm, :partition), getfield(dm, :procs), getfield(dm, :orig_cells),
+    getfield(dm, :orig_faces), getfield(dm, :comm))
 
-Mesh._with_values(dm::DistributedMesh, ::Type{T}) where T = DistributedMesh(with_value_type(getfield(dm, :mesh), T),
-    getfield(dm, :partition), getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), getfield(dm, :comm))
+# each rank matches the pairs it holds: the partition keeps both cells of a pair on one rank
+Mesh.connect(dm::DistributedMesh, pairs; kw...) = _part_like(dm, Mesh.connect(getfield(dm, :mesh), pairs; kw...))
+
+Mesh._with_values(dm::DistributedMesh, ::Type{T}) where T = _part_like(dm, with_value_type(getfield(dm, :mesh), T))
 
 Base.getproperty(dm::DistributedMesh, s::Symbol) =
     s in _DM_FIELDS ? getfield(dm, s) : getproperty(getfield(dm, :mesh), s)

@@ -32,7 +32,7 @@ The right-hand side `b` of the assembled system of `eqn` (a vector per cell for 
 cell field.
 """
 rhs(eqn::ModelEquation{<:ScalarModel}) = eqn.equation.b
-rhs(eqn::ModelEquation{<:VectorModel}) = (e = eqn.equation; RightHandSide(e.bx, e.by, e.bz))
+rhs(eqn::ModelEquation{<:VectorModel}) = _b(eqn)
 
 struct MatrixDiagonal{V,D} <: AbstractScalarField
     nzval::V
@@ -76,13 +76,3 @@ Base.@propagate_inbounds function Base.getindex(s::NeighbourSum, i::Integer)
     sum - aP*field[i]
 end
 Base.length(s::NeighbourSum) = length(s.diag)
-
-struct RightHandSide{V} <: AbstractField
-    x::V
-    y::V
-    z::V
-end
-Adapt.@adapt_structure RightHandSide
-Base.@propagate_inbounds Base.getindex(b::RightHandSide, i::Integer) = SVector(b.x[i], b.y[i], b.z[i])
-Base.length(b::RightHandSide) = length(b.x)
-Fields.arrays(b::RightHandSide) = (b.x, b.y, b.z)

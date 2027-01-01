@@ -21,41 +21,40 @@ end
 NodeView(φ; region=nothing, mesh=region_mesh(region), clock=nothing, buffer=_node_buffer(φ, mesh)) =
     NodeView(φ, buffer, NodeWeights(mesh), mesh)
 _node_buffer(::AbstractScalarField, mesh) = NodeScalarField(mesh)
+_node_buffer(φ::Formula, mesh) = value_like(φ) isa Number ? NodeScalarField(mesh) : NodeVectorField(mesh)
 _node_buffer(::AbstractVectorField, mesh) = NodeVectorField(mesh)
 _node_buffer(::AbstractTensorField, mesh) = NodeTensorField(mesh)
 _node_buffer(::SymmetricTensorField, mesh) = Fields._symmetric(ntuple(_ -> NodeScalarField(mesh), 6)...)
 Base.@propagate_inbounds Base.getindex(v::NodeView, i::Integer) = v.result[i]
+Base.length(v::NodeView) = length(v.result)
+Adapt.adapt_structure(a::KernelView, v::NodeView) = Adapt.adapt(a, v.result)
+its_values(v::NodeView) = v.result
+refresh!(v::NodeView) = interpolate!(v)
 
 """
     interpolate!(φn::NodeView)
 
 Fills the bound node values `φn` from its cell field.
 """
-function interpolate!(v::NodeView)
-    foreach((n, c) -> _node_values!(n.values, c.values, v.weights, v.mesh), Fields.parts(v.result), Fields.parts(v.field))
-    nothing
-end
-
-# the owned cells' sum at each node, then the sums of other ranks and periodic partners, over the cell count; in
-# one pass when a node's cells are all local
-function _node_values!(out, vals, w, mesh)
-    local_only = isnothing(w.shared) && isnothing(w.groups)
-    _node_sums!(out, vals, mesh, local_only ? w.inv : nothing)
+function interpolate!((; result, field, weights, mesh)::NodeView)
+    # the owned cells' sum at each node, then the sums of other ranks and periodic partners, over the cell count; in one
+    # pass when a node's cells are all local
+    local_only = isnothing(weights.shared) && isnothing(weights.groups)
+    _node_sums!(result, field, mesh, local_only ? weights.inv : nothing)
     local_only && return nothing
-    _combine!(out, w, mesh)
-    out .*= w.inv
-    nothing
+    _combine!(result, weights, mesh)
+    foreach(n -> n.values .*= weights.inv, Fields.parts(result))
 end
 
-_node_sums!(out, vals, mesh, scale) = launch!(_sum_node_cells!, length(out), out, vals, mesh.node_cells_range,
+_node_sums!(out, φ, mesh, scale) = launch!(_sum_node_cells!, length(out), out, φ, mesh.node_cells_range,
     mesh.node_cells, n_owned_cells(mesh), scale)
 
-@kernel inbounds=true function _sum_node_cells!(out, vals, cells_range, node_cells, nowned, scale)
+@kernel inbounds=true function _sum_node_cells!(out, φ, cells_range, node_cells, nowned, scale)
     n = @index(Global)
-    s = zero(eltype(out))
+    s = zero(out[n])
     for j ∈ cells_range[n]
         c = node_cells[j]
-        c <= nowned && (s += vals[c])
+        c <= nowned && (s += φ[c])
     end
     out[n] = _scaled(s, scale, n)
 end
@@ -64,30 +63,59 @@ Base.@propagate_inbounds _scaled(s, scale, n) = s*scale[n]
 
 function _combine!(out, w, mesh)
     isnothing(w.shared) || _shared_sums!(out, w.shared, mesh)
-    isnothing(w.groups) || launch!(_group_sums!, length(w.groups.ptr) - 1, out, w.groups.ptr, w.groups.members)
+    isnothing(w.groups) || launch!(_group_sums!, length(w.groups.ptr) - 1, out, w.groups.ptr, w.groups.members, w.groups.turns)
     nothing
 end
 
 # periodic partners take the sum of the group, groups are disjoint
-@kernel inbounds=true function _group_sums!(out, ptr, members)
+@kernel inbounds=true function _group_sums!(out, ptr, members, turns)
     g = @index(Global)
-    s = zero(eltype(out))
+    s = zero(out[members[ptr[g]]])
     for k ∈ ptr[g]:ptr[g+1]-1
-        s += out[members[k]]
+        s += to_root(turns, k, out[members[k]])
     end
     for k ∈ ptr[g]:ptr[g+1]-1
-        out[members[k]] = s
+        out[members[k]] = from_root(turns, k, s)
     end
 end
 
+# the value at node k of a list in the axes of the node standing for its group, and the sum of the group in those of node k
+struct NodeTurns{V}
+    to_root::V
+    quarter::V
+end
+Adapt.@adapt_structure NodeTurns
+@inline to_root(::Nothing, k, v) = v
+@inline from_root(::Nothing, k, s) = s
+@inline to_root(t::NodeTurns, k, v) = rotate(t.to_root[k], v)
+@inline function from_root(t::NodeTurns, k, s)
+    Q = t.quarter[k]
+    half = (s + rotate(Q*Q, s))/2
+    rotate(t.to_root[k]', (half + rotate(Q, half))/2)
+end
+# those of the items `list`, joined by `links` to the items `root`
+function NodeTurns(mesh, list, root, links)
+    backend = _get_backend(mesh)
+    to_root, quarter = turns_to_root(root, links)
+    NodeTurns(adapt(backend, [to_root[a] for a ∈ list]), adapt(backend, [quarter[root[a]] for a ∈ list]))
+end
+
 # nodes several ranks or both sides of a connection hold: summed in one slot each of a mesh-wide list
-function _shared_sums!(out, (; ids, slots, n), mesh)
-    buf = zeros(eltype(out), n)
-    foreach((s, v) -> buf[s] += v, slots, Array(out[ids]))
-    buf = allreduce(mesh, +, buf)
-    out[ids] = adapt(get_backend(out), buf[slots])
+function _shared_sums!(out, (; ids, slots, n, turns), mesh)
+    here = similar(ids, _value_type(out), length(ids))
+    foreach_cell(k -> here[k] = to_root(turns, k, out[ids[k]]), here)
+    buf = zeros(eltype(here), n)
+    foreach((s, v) -> buf[s] += v, slots, Array(here))
+    F = eltype(eltype(here))
+    buf = reinterpret(eltype(here), allreduce(mesh, +, collect(reinterpret(F, buf))))
+    copyto!(here, buf[slots])
+    foreach_cell(k -> out[ids[k]] = from_root(turns, k, here[k]), here)
     nothing
 end
+_value_type(a::AbstractArray) = eltype(a)
+_value_type(φ::AbstractScalarField) = value_type(φ)
+_value_type(φ::AbstractVectorField) = SVector{3,value_type(φ)}
+_value_type(φ::AbstractTensorField) = SMatrix{3,3,value_type(φ),9}
 
 # NEW SECTION: node weights
 
@@ -114,28 +142,31 @@ end
 """
     shared_nodes(mesh)
 
-The nodes of `mesh` other ranks or the far side of a connection hold too, `(; ids, slots, n)`: local node ids, their
-slot in a mesh-wide list of `n`, one slot for nodes joined by connections; `nothing` on a mesh that is not distributed.
+The nodes of `mesh` other ranks or the far side of a connection hold too, `(; ids, slots, n, turns)`: local node ids, their
+slot in a mesh-wide list of `n`, one slot for nodes joined by connections, and the rotations between them; `nothing` on a
+mesh that is not distributed.
 """
 shared_nodes(mesh) = nothing
 
-# (a, b) of the nodes the connections of `mesh` join, matched across each pair's shift
+# (a, b, R) of the nodes the connections of `mesh` join, R the rotation from the axes of a to those of b
 function connected_nodes(mesh)
     c = adapt(CPU(), mesh.connections)
     coords, ranges, face_nodes = Array(mesh.node_coords), Array(mesh.face_nodes_range), Array(mesh.face_nodes)
-    Tuple{Int,Int}[(a, argmin(b -> norm(coords[b] - coords[a] - transform.distance), face_nodes[ranges[pfID]]))
-        for (fID, pfID, transform) ∈ zip(c.face, c.partner, c.transform) for a ∈ face_nodes[ranges[fID]]]
+    R = fieldtype(eltype(c.transform), :rotation)
+    Tuple{Int,Int,R}[(a, argmin(b -> norm(coords[b] - to_partner(t, coords[a])), face_nodes[ranges[pfID]]), t.rotation)
+        for (fID, pfID, t) ∈ zip(c.face, c.partner, c.transform) for a ∈ face_nodes[ranges[fID]]]
 end
 
 # the joined nodes in groups of two or more (four on an edge of a box periodic in two directions), as (ptr, members)
 # on the backend
 function _node_groups(mesh)
     isempty(mesh.connections) && return nothing
-    groups = Dict{Int,Vector{Int}}()
-    foreach(((a, r),) -> push!(get!(groups, r, Int[]), a), enumerate(joined(length(mesh.node_coords), connected_nodes(mesh))))
-    members = [g for g ∈ values(groups) if length(g) > 1]
-    TI = _get_int(mesh)
-    ptr = TI.(cumsum([1; length.(members)]))
-    backend = _get_backend(mesh)
-    (ptr=adapt(backend, ptr), members=adapt(backend, TI.(reduce(vcat, members))))
+    links = connected_nodes(mesh)
+    root, groups = joined(length(mesh.node_coords), links), Dict{Int,Vector{Int}}()
+    foreach(((a, r),) -> push!(get!(groups, r, Int[]), a), enumerate(root))
+    on_axis = turns(mesh) ? Set(a for (a, b, _) ∈ links if a == b) : Set{Int}() # one node beside both patches
+    members = [g for g ∈ values(groups) if length(g) > 1 || only(g) ∈ on_axis]
+    list, TI, backend = reduce(vcat, members), _get_int(mesh), _get_backend(mesh)
+    (ptr=adapt(backend, TI.(cumsum([1; length.(members)]))), members=adapt(backend, TI.(list)),
+        turns=turns(mesh) ? NodeTurns(mesh, list, root, links) : nothing)
 end

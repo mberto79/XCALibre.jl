@@ -25,7 +25,6 @@ k_inf    = 1.5 * (0.01 * U_inf)^2
 ω_inf    = 1000.0
 
 model = Physics(
-    time       = Transient(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     turbulence = KOmegaSST(),
     energy     = TotalEnergy(),
@@ -79,9 +78,8 @@ BCs = (
 
 config = Configuration(
     solvers   = (
-        rho   = (convergence = 1e-15,),
-        k     = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=1.0, rtol=1e-2),
-        omega = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=1.0, rtol=1e-2),
+        k     = SolverSetup(solver=Bicgstab(), rtol=1e-2),
+        omega = SolverSetup(solver=Bicgstab(), rtol=1e-2),
     ),
     schemes   = (
         U = Schemes(gradient=Gauss()),
@@ -90,12 +88,12 @@ config = Configuration(
         k = Schemes(),
         omega = Schemes(),
     ),
-    boundaries = BCs, initial = (U = velocity, p = p_inf, T = T_inf, k = k_inf, omega = ω_inf, nut = k_inf/ω_inf), algorithm = Godunov(flux = HLLC(), time_stepping = FEuler())
+    boundaries = BCs, initial = (U = velocity, p = p_inf, T = T_inf, k = k_inf, omega = ω_inf, nut = k_inf/ω_inf), algorithm = Godunov(flux = HLLC())
 )
 
 GC.gc(true)
 
-sim = run!(Simulation(model, config; runtime = Runtime(iterations=20, dt=1e-7), output = nothing, workgroup = AutoTune(), progress = false))
+sim = run!(Simulation(model, config; time = Transient(FEuler(); dt=1e-7, iterations=20), output = nothing, workgroup = AutoTune(), progress = false))
 
 @test all(isfinite, sim.log.rho.initial_residual)
 @test all(isfinite, sim[:U].x.values)

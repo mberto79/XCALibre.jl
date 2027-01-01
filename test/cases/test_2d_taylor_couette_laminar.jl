@@ -16,14 +16,13 @@ axis = [0,0,1]
 nu = 1e-3
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
 BCs = (
         U = [
-            RotatingWall(:inner_wall, rpm=rpm, centre=centre, axis=axis),
+            RotatingWall(:inner_wall, rpm=rpm, origin=centre, axis=axis),
             Wall(:outer_wall, [0,0,0]),
         ],
         p = [
@@ -41,23 +40,18 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # ILU0GPU, Jacobi, DILU
-        convergence = 1e-7,
+        solver      = Bicgstab(),
         relax       = 0.8,
         rtol = 1e-2
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres(), Cg()
-        preconditioner = Jacobi(), # IC0GPU, Jacobi, DILU
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.2,
         rtol = 1e-3
     )
 )
 
-runtime = Runtime(
-    iterations=100)
+time = Steady(iterations=100)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0,0,0], p = 0.0))
@@ -65,10 +59,10 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = workgroup, progress = false))
 
 bc = sim.region.numerics.boundaries.U[1] # bound: vectors static, omega a float
-@test bc isa RotatingWall && bc.value.centre isa SVector && bc.value.axis isa SVector && bc.value.omega isa AbstractFloat
+@test bc isa RotatingWall && bc.value.origin isa SVector && bc.value.axis isa SVector && bc.value.omega isa AbstractFloat
 
 wall_avg = surface_average(sim, :U, :inner_wall)
 

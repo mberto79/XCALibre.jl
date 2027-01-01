@@ -1,6 +1,6 @@
 export mu_high_fidelity_H2
 
-###Refer to "Correlation for the Viscosity of Normal Hydrogen Obtained from Symbolic Regression", 2013
+###Refer to "Correlation for the Viscosity of Normal Hydrogen Obtained from Symbolic Regression", 2013, and its erratum of 2022
 
 struct constants_mu_H2{T<:Real,V<:AbstractVector}
     M::T
@@ -39,7 +39,7 @@ function beta_mu(T::F, constants::constants_mu_H2) where F <:Real # 'Second visc
         Bstar += b[i] * (Tstar^( -(i-1) )) #typo in article, fixed here
     end
     
-    return ((sigma^3)/3) * Bstar #typo in article, fixed here
+    return F(0.6022137)*sigma^3/M * Bstar # N_A σ³/M in m³/kg, σ in nm and M in g/mol (erratum)
 end
 
 
@@ -56,7 +56,7 @@ function mu_high_fidelity_H2(T::F, rho::F) where F <:Real # End result
         F(0.297),     # sigma
         F(30.41),     # epsilon_div_kb
         F(33.145),    # T_c
-        F(90.5),      # rho_sc
+        F(90.909090909), # rho_sc (erratum)
         F[0.209630, -0.455274, 0.143602, -0.0335325, 0.00276981], # a
         F[-0.1870, 2.4871, 3.7151, -11.0972, 9.0965, -3.8292, 0.5166], # b
         F[6.43449673, 4.56334068e-2, 0.232797868, 0.958326120,

@@ -1,5 +1,5 @@
-export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si, sources, ProportionalTo
-export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
+export AbstractModel, FieldSpec, work_field, face_values, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si, sources
+export AbstractSlot, BeforeFlow, AfterPhase, AfterCorrection, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
 
@@ -38,6 +38,8 @@ const heat_flux = Dimension(1, 0, -3)
 const acceleration = Dimension(0, 1, -2)
 const force = Dimension(1, 1, -2)
 const power = Dimension(1, 2, -3)
+const area = Dimension(0, 2, 0)
+const thermal_expansion = Dimension(0, 0, 0, -1)
 const heat_capacity = Dimension(1, 2, -2, -1)
 const heat_transfer_coefficient = Dimension(1, 0, -3, -1)
 
@@ -173,7 +175,7 @@ units(::Type) = (;)
 # NEW SECTION: declarations of what a component owns (the registry kinds)
 
 """
-    FieldSpec(F; solved=true, bounds=nothing, output, predicted=true, units=nothing, range=nothing)
+    FieldSpec(F; solved=true, bounds=nothing, output, predicted=true, units=nothing, range=nothing, of=nothing, restart=false)
 
 Declares a field a model or algorithm owns, in `fields(model)`: `F` is its type (`ScalarField`,
 `VectorField`, `FaceScalarField`, ...), and so its location; `solved=false` for a field derived from
@@ -181,7 +183,8 @@ the solved ones (`nut`); `bounds` as the `bounds` of its equation; `output` whet
 results, by default a field of cell or node values but not a constant or a face field; `predicted=false` saves the prediction of a field recomputed before it is read (a gradient
 buffer); `units`, the SI dimensions written with it; `range = (lo, hi)` the values a predicted scalar must lie in
 (`(-Inf, Inf)` for a signed scalar that crosses zero; by default it keeps the sign of its old level and is not zero, or
-keeps that level). The simulation allocates the field at bind.
+keeps that level); `of=:U`, a face field that holds the values of the cell field `U` at the faces, which the framework keeps
+current; `restart=true`, a field that is not solved but whose last value the next step reads (a rate, a velocity it relaxes from). The simulation allocates the field at bind.
 """
 struct FieldSpec{F,B,U,R}
     solved::Bool
@@ -190,20 +193,29 @@ struct FieldSpec{F,B,U,R}
     predicted::Bool
     units::U
     range::R
+    of::Union{Nothing,Symbol}
+    restart::Bool
 end
 FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=writable(F), predicted::Bool=true, units=nothing,
-    range=nothing) = FieldSpec{F,typeof(bounds),typeof(units),typeof(range)}(solved, bounds, output, predicted, units, range)
+    range=nothing, of=nothing, restart::Bool=false) = FieldSpec{F,typeof(bounds),typeof(units),typeof(range)}(solved, bounds, output, predicted, units, range, of, restart)
+# the values (lo, hi) of a field of a component that none of its own passes, `nothing` where it declares none
+field_range(spec, T) = nothing
+field_range(spec::FieldSpec, T) = (r = something(spec.range, admissible(spec.bounds), Some(nothing)); isnothing(r) ? nothing : map(T, r))
+admissible(bounds) = nothing
+admissible(bounds::Tuple{Number,Number}) = bounds
 # written with the results by default: the fields of cell or node values; a constant or a face field is not
 writable(F::Type) = true
 writable(::Type{<:Union{ConstantScalar,FaceScalarField,FaceVectorField}}) = false
 
 """
-    work_field(F; units=nothing)
+    work_field(F; units=nothing, restart=false)
+    face_values(F, name; units=nothing)
 
 A field a component computes and reads itself (a property, a face value, a work array): not solved, not
-written, not predicted.
+written, not predicted. `face_values`: that of the cell field `name` at the faces, `Uf=face_values(FaceVectorField, :U)`, which the framework keeps current.
 """
-work_field(F::Type; units=nothing) = FieldSpec(F; units, solved=false, output=false, predicted=false)
+work_field(F::Type; units=nothing, of=nothing, restart=false) = FieldSpec(F; units, solved=false, output=false, predicted=false, of, restart)
+face_values(F::Type, name::Symbol; units=nothing) = work_field(F; units, of=name)
 
 """
     Like{name}
@@ -215,13 +227,17 @@ struct Like{name} end
 
 """
     ScalarSpec(T=Float64)
+    ScalarSpec(start)
 
-Declares a named value a model owns that is not a field (a number, an `SVector`): the registry holds
-it by name, BCs, sources, monitors and models read it through `dependencies`, and checkpoints keep it.
-The owner writes it with `set!(m.name, value)`; kernels read it as a plain number.
+Declares a named value a model owns that is not a field, a number or an `SVector`, zero or `start` at first: the registry holds
+it by name for conditions, sources, monitors and models, and checkpoints keep it. Its owner stores into it, `T .= ...`, and
+`old(T)` is its value at the start of the time step.
 """
-struct ScalarSpec{T} end
-ScalarSpec(T::Type=Float64) = ScalarSpec{T}()
+struct ScalarSpec{T,S}
+    start::S
+end
+ScalarSpec(T::Type=Float64) = ScalarSpec{T,Nothing}(nothing)
+ScalarSpec(start) = ScalarSpec{typeof(start),typeof(start)}(start)
 
 """
     PatchFieldSpec(patch, T=Float64)
@@ -239,17 +255,21 @@ PatchFieldSpec(patch, T::Type=Float64) = PatchFieldSpec{T,typeof(patch)}(patch)
 # a named value: one number for every rank, read in kernels as the number
 mutable struct NamedValue{T}
     value::T
+    old::T # at the start of the time step
+    const track::Fields.Track
 end
+NamedValue(x) = NamedValue(x, x, Fields.Track())
+keep_old!(v::NamedValue) = (v.old = v.value; nothing)
 Base.getindex(v::NamedValue) = v.value
 """
     set!(v::NamedValue, x)
 
 Writes the named value `v` (declared with `ScalarSpec`).
 """
-set!(v::NamedValue{T}, x) where T = (v.value = convert(T, x); v)
+set!(v::NamedValue{T}, x) where T = (v.value = convert(T, x); v.track.writes += 1; v)
 Adapt.adapt_structure(to, v::NamedValue) = v.value
 checkpoint_state(v::NamedValue) = (; value=v.value)
-restore_state!(v::NamedValue, data::NamedTuple) = (v.value = data.value; nothing)
+restore_state!(v::NamedValue, data::NamedTuple) = (set!(v, data.value); nothing)
 
 """
     allocate(spec, mesh)
@@ -258,7 +278,7 @@ The storage a declaration asks for on `mesh`, in the float type of the mesh: the
 registry kind (`FieldSpec`, `ScalarSpec`, `PatchFieldSpec`).
 """
 allocate(::FieldSpec{F}, mesh) where F = F(mesh)
-allocate(::ScalarSpec{T}, mesh) where T = NamedValue(zero(_value_type(T, mesh)))
+allocate(s::ScalarSpec{T}, mesh) where T = (V = _value_type(T, mesh); NamedValue(isnothing(s.start) ? zero(V) : convert(V, s.start)))
 allocate(s::PatchFieldSpec{T}, mesh) where T = KernelAbstractions.zeros(_get_backend(mesh), _value_type(T, mesh), length(patch_ids(mesh, s.patch)))
 # Float64 and an SVector without its element type take the value type of the simulation
 _value_type(::Type{Float64}, mesh) = value_type(mesh)
@@ -274,12 +294,12 @@ Supertype of models (turbulence, energy, user models). A model is a parameter st
 and implements:
 
 - `fields(model)`: what it owns, as `name = FieldSpec(...)` (or `ScalarSpec`, `PatchFieldSpec`).
-- `dependencies(model)` (optional): the registry names it reads from other components; `grad(:φ)` gives the bound
-  gradient of φ (shared with every reader; `grad!` refreshes it).
-- `setup(model, state)` (optional): equations, operators and work arrays, built once; a `NamedTuple`.
-- `update!(model)`: once per outer iteration, at its slot; `model` is a `Bound`.
-- `derived!(model)` (optional): its derived fields from the solved ones; also at start-up. `advanced!(model)` (optional):
+- `update!(model)`: its equations, once per outer iteration at its slot: a function marked `@maths`, whose signature names what it uses.
+- `derived!(model)` (optional): its derived fields from the solved ones, after each update and at start-up. `advanced!(model)` (optional):
   the same after a midpoint step advanced the solved fields.
+- `lagged(model)` (optional): the names it reads one pass behind on purpose.
+- `linearise!(model)`, `solved!(model)` (optional): for a model whose equation an interface solves together with that of
+  another region.
 - `sources(model, physics)` (optional): the sources it gives to the equations of other components.
 - `units(::Type)`, `slot(model)`, `max_dt(model)`, `checkpoint_state`/`restore_state!`, `begin_step!(model)` and
   `residuals(model)` (optional).
@@ -287,6 +307,10 @@ and implements:
 `XCALibre.Testing.test_model` checks a model; `docs/templates/model_template.jl` is a starting point.
 """
 abstract type AbstractModel end
+contract(::Type{<:AbstractModel}) = (required=(), optional=(fields, start!, begin_step!, update!, derived!, advanced!, linearise!, solved!, residuals, sources, slot,
+    lagged, checkpoint_state, restore_state!))
+contract(::Type{<:AbstractSource}) = (required=(), optional=(source,))
+Base.broadcastable(m::AbstractModel) = Ref(m) # one for every index of a formula
 
 """
     fields(component)
@@ -296,23 +320,13 @@ The fields and named values a model or algorithm owns, as `(name = FieldSpec(...
 fields(component) = (;)
 
 """
-    dependencies(component)
+    dependencies(law)
 
-The registry names a component reads from others: `(:U, :rho)`, or `(Uf = :U, ...)` to read one under
-another name, `(gT = grad(:T),)` for the cell gradient of a field, bound once and shared with every reader (sources
-and models). Define it on the type, or on the instance when the inputs depend on parameters. Default none.
+The fields a law of a material property takes, by name and in the order of its arguments: `(:T,)`. Define it on the type, or on the instance when they
+depend on parameters. Default none.
 """
-dependencies(component) = dependencies(typeof(component))
+dependencies(law) = dependencies(typeof(law))
 dependencies(::Type) = ()
-
-"""
-    setup(component, state)
-
-Builds the equations, operators and work arrays of a component, once, and returns them as a
-`NamedTuple`. `state` holds the region and the component's own and declared fields by name.
-"""
-setup(m::AbstractModel, state) = (;)
-
 
 """
     derived!(model)
@@ -321,6 +335,23 @@ Sets the derived fields of a bound model (`nut`) from its solved ones. Called by
 start-up, by the driver. Default: nothing.
 """
 derived!(model) = nothing
+
+"""
+    linearise!(component)
+
+Brings the coefficients of the equation of a bound model or algorithm to its current unknown, before an interface assembles it
+once more, to solve it together with that of another region. Default: nothing.
+"""
+linearise!(component) = nothing
+
+"""
+    solved!(model)
+
+What follows each solve of the equation of a bound model, by itself or with that of another region: limits, the quantities its
+unknown gives (`T` from an enthalpy). Returns whether the equation, linear about the values it was assembled at, holds at the
+new ones; `false` asks for one more solve. Default: `true`.
+"""
+solved!(model) = true
 
 """
     advanced!(component)
@@ -360,22 +391,9 @@ residuals(component) = (;)
     sources(model, physics)
 
 The sources a model gives to the equations of other components, as `Physics(sources=...)` takes them:
-`sources(::MyHeater, physics) = (T=ProportionalTo(:q),)`. The user then lists the model alone. Default `(;)`.
+`sources(::MyHeater, physics) = (T=@field(:q),)`. The user then lists the model alone. Default `(;)`.
 """
 sources(model, physics) = (;)
-
-"""
-    ProportionalTo(field, c=1.0)
-
-The explicit source `c φ` of a cell scalar field `φ` of the region, by name: what a model computes, fed to an equation.
-"""
-struct ProportionalTo{name,T} <: AbstractSource
-    field::Val{name}
-    c::T
-end
-ProportionalTo(field::Symbol, c=1.0) = ProportionalTo(Val(field), c)
-dependencies(::Type{<:ProportionalTo{name}}) where name = (field=name,)
-@inline source(s::ProportionalTo, cell, data, step) = (q = data.field[cell]; (oftype(q, s.c)*q, zero(q)))
 
 """
     max_dt(model)
@@ -392,19 +410,21 @@ function max_dt end
     Bound{A}
 
 A bound model or algorithm: `.params` (the parameter struct, coefficients in the value type of the
-simulation), `.region` (mesh, clock), its own and declared fields by name and every object its `setup`
-returned, as properties.
+simulation), `.region` (mesh, clock), its own fields and what its functions name, as properties.
 """
 mutable struct Bound{A,N<:NamedTuple,R}
     const params::A
     const parts::N
     const region::R
+    const cache::IdDict{Any,Any} # what the places of its code keep: formulas, fields made with `similar`, things made `once`
 end
+Bound(params, parts, region) = Bound(params, parts, region, IdDict{Any,Any}())
 nonvalue(@nospecialize(T::Type{<:Bound})) = true
 
 @inline function Base.getproperty(b::Bound, s::Symbol)
     s === :params && return getfield(b, :params)
     s === :region && return getfield(b, :region)
+    s === :cache && return getfield(b, :cache)
     getproperty(getfield(b, :parts), s)
 end
 Base.hasproperty(b::Bound, s::Symbol) = s ∈ (:params, :region) || haskey(getfield(b, :parts), s)
@@ -431,7 +451,7 @@ function params(model, ::Type{T}) where T
     typeof(model).name.wrapper((_convert(T, getfield(model, f)) for f ∈ fieldnames(typeof(model)))...)
 end
 _convert(::Type{T}, x::AbstractFloat) where T = T(x) # integers (counts, flags) stay as they are
-_convert(::Type{T}, x::SVector{N,<:AbstractFloat}) where {T,N} = SVector{N,T}(x)
+_convert(::Type{T}, x::SVector{N,<:Real}) where {T,N} = SVector{N,T}(x)
 _convert(::Type{T}, x::Union{Tuple,NamedTuple}) where T = map(v -> _convert(T, v), x)
 _convert(::Type{T}, m::AbstractModel) where T = params(m, T)
 _convert(::Type{T}, x) where T = _coefficients(x) ? params(x, T) : x # a law's coefficients (Sutherland) too
@@ -472,13 +492,18 @@ Base.show(io::IO, d::Declared) = show(io, d.params)
 """
     AbstractSlot
 
-A point of an iteration where models are updated: `BeforeFlow()`, `AfterPhase()`,
-`AfterMomentum()`, `AfterFlow()`. An algorithm calls `update_models!(solver, slot)` at each.
+A point of an iteration where models are updated:
+
+- `BeforeFlow()`: at the start of every outer pass, before the boundary data is prepared.
+- `AfterPhase()`: once the volume fraction moved, in every pass of a two-phase algorithm.
+- `AfterCorrection()`: at the end of every pass, when the fluxes satisfy continuity and the gradients are those of the
+  corrected fields (energy, species).
+- `AfterFlow()`: at the end of a time step or steady iteration (turbulence).
 """
 abstract type AbstractSlot end
 struct BeforeFlow <: AbstractSlot end
 struct AfterPhase <: AbstractSlot end
-struct AfterMomentum <: AbstractSlot end
+struct AfterCorrection <: AbstractSlot end
 struct AfterFlow <: AbstractSlot end
 
 """
@@ -491,26 +516,16 @@ to `AfterFlow()`.
 slot(model) = AfterFlow()
 slot(algorithm, model) = slot(model)
 
-# NEW SECTION: lagged reads
-
-struct Lagged
-    name::Symbol
-end
+# NEW SECTION: what a component reads
 
 """
-    lagged(name)
+    lagged(model)
 
-A read in `dependencies` that is one pass behind on purpose (`(T = lagged(:T),)`): the model reads the
-same field, and bind does not warn that a model updated later in the pass solves it.
+The names a model reads one pass behind on purpose (`lagged(::MyModel) = (:T,)`): a model updated later in the pass solves them,
+of which binding warns otherwise. Default none.
 """
-lagged(name::Symbol) = Lagged(name)
-registry_name(n::Symbol) = n
-registry_name(l::Lagged) = l.name
+lagged(model) = ()
 
-# the dependencies of a component as `local name = registry name`
-reads(component) = _pairs(dependencies(component))
-_pairs(d::NamedTuple) = d
-_pairs(d::Tuple) = NamedTuple{map(registry_name, d)}(d)
 
 # NEW SECTION: modifiers
 
@@ -522,15 +537,16 @@ changes one thing.
 """
 abstract type AbstractModifier <: AbstractModel end
 fields(w::AbstractModifier) = fields(w.model)
-dependencies(w::AbstractModifier) = dependencies(w.model)
-setup(w::AbstractModifier, state) = setup(w.model, state)
+lagged(w::AbstractModifier) = lagged(w.model)
 slot(w::AbstractModifier) = slot(w.model)
 slot(algorithm, w::AbstractModifier) = slot(algorithm, w.model)
 local_names(w::AbstractModifier, named) = local_names(w.model, named)
-_inner(b::Bound{<:AbstractModifier}) = Bound(b.params.model, getfield(b, :parts), b.region)
+_inner(b::Bound{<:AbstractModifier}) = Bound(b.params.model, getfield(b, :parts), b.region, b.cache)
 derived!(b::Bound{<:AbstractModifier}) = derived!(_inner(b))
 advanced!(b::Bound{<:AbstractModifier}) = advanced!(_inner(b))
 update!(b::Bound{<:AbstractModifier}) = update!(_inner(b))
+linearise!(b::Bound{<:AbstractModifier}) = linearise!(_inner(b))
+solved!(b::Bound{<:AbstractModifier}) = solved!(_inner(b))
 begin_step!(b::Bound{<:AbstractModifier}) = begin_step!(_inner(b))
 start!(b::Bound{<:AbstractModifier}) = start!(_inner(b))
 residuals(b::Bound{<:AbstractModifier}) = residuals(_inner(b))
@@ -593,14 +609,11 @@ struct Scoped{M,R<:Tuple} <: AbstractModifier
 end
 Scoped(scope::Symbol, model; reads=()) = Scoped(scope, model, Tuple(reads))
 _scoped(s::Scoped, n::Symbol) = Symbol(n, :_, s.scope)
-_scoped(s::Scoped, l::Lagged) = Lagged(_scoped(s, l.name))
 fields(s::Scoped) = (f = fields(s.model); NamedTuple{map(n -> _scoped(s, n), keys(f))}(values(f)))
-dependencies(s::Scoped) = map(d -> registry_name(d) ∈ s.reads ? _scoped(s, d) : d, reads(s.model))
 local_names(s::Scoped, named) = local_names(s.model, NamedTuple{keys(fields(s.model))}(values(named)))
 
 # the region name of `n` read by a part (BC, source) of a field `owner` owns: scoped as the owner's own reads
 scoped_name(owner, n) = n
-scoped_name(owner, l::Lagged) = Lagged(scoped_name(owner, l.name))
 scoped_name(w::AbstractModifier, n::Symbol) = scoped_name(w.model, n)
 scoped_name(s::Scoped, n::Symbol) = (m = scoped_name(s.model, n); m ∈ keys(fields(s.model)) || m ∈ s.reads ? _scoped(s, m) : m)
 
@@ -610,11 +623,11 @@ function sources(s::Scoped, physics)
     NamedTuple{map(n -> scoped_name(s, n), keys(given))}(map(n -> _scoped_source(s, n, given[n]), keys(given)))
 end
 _scoped_source(s, equation, given::Tuple) = map(g -> _scoped_source(s, equation, g), given)
-_scoped_source(s, equation, p::ProportionalTo{name}) where name = ProportionalTo(scoped_name(s, name), p.c)
+_scoped_source(s, equation, formula::Formula) = scoped_name(s, formula)
 # the reads of a source are scoped by the owner of its equation: in another's it cannot follow the scope
 function _scoped_source(s, equation, given)
-    haskey(fields(s.model), equation) || all(d -> scoped_name(s, d) === d, values(reads(given))) || throw(ArgumentError(
-        "Scoped(:$(s.scope), $(model_name(s))): its source $(nameof(typeof(given))) of `$equation` reads a field the scope renames; give a ProportionalTo"))
+    haskey(fields(s.model), equation) || all(n -> scoped_name(s, n) === n, names_read(typeof(given))) || throw(ArgumentError(
+        "Scoped(:$(s.scope), $(model_name(s))): its source $(nameof(typeof(given))) of `$equation` reads a field the scope renames; give a formula, `@field(...)`"))
     given
 end
 

@@ -1,6 +1,7 @@
 # Derivatives of a run: dual numbers through a case (value_type), the transposed linear solve and the discrete adjoint,
 # each against central differences and against the other; what cannot carry them is refused.
 include(joinpath(@__DIR__, "transport_case.jl"))
+using SparseArrays
 using XCALibre.Equations: assemble_system!, product!
 
 const FLAT = on(test_mesh_2d(12, 4; lengths=(1.0, 0.3)))
@@ -16,7 +17,7 @@ const FLAT = on(test_mesh_2d(12, 4; lengths=(1.0, 0.3)))
 end
 
 @testset "an explicit integrator and a source of the parameters" begin
-    kw = (integrator=SSPRK3(), runtime=Runtime(iterations=5, dt=1e-4))
+    kw = (integrator=SSPRK3(), time=Transient(dt=1e-4, iterations=5))
     @test gradient(p -> J(p, FLAT; kw...), P0) ≈ central(p -> J(p, FLAT; kw...), P0) rtol=1e-7
 end
 
@@ -56,15 +57,15 @@ end
 
 const CAVITY = on(test_mesh_2d(8, 8; jitter=0.1))
 const WALLS = [:left, :right, :bottom]
-function cavity(p; iterations=300, time=Steady(), algorithm=nothing, solver=Cg(), kw...)
+function cavity(p; time=Steady(iterations=300, stop_when=Converged(1e-12)), algorithm=nothing, solver=Cg(), kw...)
     ν, lid = p
-    s(solver, relax) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-10, relax, rtol=1e-3, atol=1e-15)
+    s(solver, relax) = SolverSetup(; preconditioner=Jacobi(), solver, relax, rtol=1e-3, atol=1e-15)
     transient = time isa Transient
-    model = Physics(; time, flow=Incompressible(), material=Newtonian(nu=ν), domain=CAVITY)
+    model = Physics(; flow=Incompressible(), material=Newtonian(nu=ν), domain=CAVITY)
     config = Configuration(; algorithm, solvers=(U=s(Bicgstab(), transient ? 1.0 : 0.8), p=s(solver, transient ? 1.0 : 0.3)),
         schemes=(U=Schemes(), p=Schemes()), initial=(U=[0.0, 0.0, 0.0], p=0.0),
         boundaries=(U=[Wall(:top, [lid, zero(lid), zero(lid)]); Wall.(WALLS, Ref([0.0, 0.0, 0.0]))], p=Wall.([:top; WALLS])))
-    run!(Simulation(model, config; runtime=Runtime(; iterations, kw...), output=nothing, value_type=eltype(p)))
+    run!(Simulation(model, config; time, output=nothing, value_type=eltype(p)))
 end
 function kinetic(p; kw...)
     U, m = cavity(p; kw...)[:U], CAVITY
@@ -74,12 +75,16 @@ end
 @testset "a flow: $name" for (name, kw) ∈ on_device([
         ("SIMPLE", (;)),
         ("SIMPLEC", (algorithm=SIMPLEC(),)),
-        ("PISO", (time=Transient(), iterations=10, dt=0.02))], 1:1)
+        ("PISO", (time=Transient(iterations=10, dt=0.02),))], 1:1)
     p = [0.05, 1.0]
     @test gradient(q -> kinetic(q; kw...), p) ≈ central(q -> kinetic(q; kw...), p; h=1e-4) rtol=1e-5
 end
 
 # NEW SECTION: what is refused
+
+struct NonlinearDiffusion <: AbstractModel end
+MF.fields(::NonlinearDiffusion) = (phi=FieldSpec(ScalarField),)
+@maths MF.update!((; phi)::NonlinearDiffusion) = newton!(-Laplacian(1 + phi^2, phi) == 0)
 
 if TB.name === :cpu
     @testset "refused with a reason" begin
@@ -88,16 +93,19 @@ if TB.name === :cpu
             @test contains(errmsg(() -> transport(d, FLAT; setup=tight(; precision))), "full precision")
         end
         @test contains(errmsg(() -> transport(d, FLAT; output=Output())), "output=nothing")
-        @test contains(errmsg(() -> cavity(d; algorithm=Coupled(), time=Transient(), dt=0.02, solver=Bicgstab())), "Coupled() cannot carry")
+        @test contains(errmsg(() -> cavity(d; algorithm=Coupled(), time=Transient(dt=0.02, iterations=1), solver=Bicgstab())), "Coupled() cannot carry")
+        nonlinear() = run!(Simulation(Physics(domain=FLAT, models=(NonlinearDiffusion(),)), Configuration(; solvers=(phi=tight(),), schemes=(phi=Schemes(),),
+            boundaries=(phi=[Dirichlet(:left, d[2]), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],)); time=Steady(iterations=1), output=nothing, value_type=eltype(d)))
+        @test contains(errmsg(nonlinear), "newton! or FieldSplit() cannot carry")
         @test contains(errmsg(() -> transport([ForwardDiff.Dual{:p}(Float32(x), 1f0) for x ∈ P0], FLAT)), "float type of the mesh")
-        @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; integrator=SSPRK3(), runtime=Runtime(iterations=1, dt=1e-4)), energy, P0)), "steady equation")
+        @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; integrator=SSPRK3(), time=Transient(dt=1e-4, iterations=1)), energy, P0)), "steady equation")
         @test contains(errmsg(() -> adjoint_gradient(cavity, energy, [0.05, 1.0])), "of a scalar")
         @test contains(errmsg(() -> transport(d, FLAT; monitors=Probe(:phi, (0.5, 0.1, 0.0)))), "`monitors`")
         @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; setup=tight(rtol=1e-2)), energy, P0)), "converged run")
         skewed = test_mesh_2d(8, 8; jitter=0.2)
         ENZYME = Base.get_extension(XCALibre, :XCALibreEnzymeExt) # loaded by adjoint.jl in a session that ran it
-        slow = Runtime(iterations=100)
-        isnothing(ENZYME) && @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, skewed; runtime=slow, setup=tight(convergence=1e-10)), energy, P0)), "using Enzyme")
+        slow = Steady(iterations=100, stop_when=Converged(1e-10))
+        isnothing(ENZYME) && @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, skewed; time=slow), energy, P0)), "using Enzyme")
         @test contains(errmsg(() -> adjoint_gradient(1, 2)), "needs ForwardDiff")
     end
     @testset "a derivative that is only round-off is zero, and the run converges" begin
@@ -109,4 +117,42 @@ if TB.name === :cpu
         @test m.cell_volume === FLAT.cell_volume && m.face_gDiff === FLAT.face_gDiff
         @test eltype(ScalarField(m).values) === value_type(m) !== value_type(FLAT) && with_value_type(FLAT, Float64) === FLAT
     end
+end
+
+# NEW SECTION: the adjoint of a flow against dual numbers through its run
+
+const DUCT = test_mesh_2d(8, 5; lengths=(0.4, 0.1), jitter=0.1)
+ends(φ) = [Dirichlet(:left, φ), Zerogradient(:right)]
+steady_flow(q, model, solved, boundaries, initial; algorithm=nothing, tolerance=1e-10) = Simulation(Physics(; model..., domain=DUCT),
+    Configuration(; algorithm, boundaries, initial, solvers=(; (n => tight(; solver, relax) for (n, solver, relax) ∈ solved)...),
+        schemes=(; (n => Schemes(divergence=n === :p ? Linear() : Upwind()) for (n, _) ∈ solved)...));
+    time=Steady(iterations=3000, stop_when=Converged(tolerance)), output=nothing, value_type=eltype(q))
+walls(bc) = [bc(:bottom), bc(:top)]
+# water over a heated wall with wall functions: the inlet speed, viscosity and k, the wall temperature
+function heated_water((U, nu, k, T) = q; ω=100.0)
+    steady_flow([U, nu, k, T], (flow=Incompressible(gravity=(0, -9.81, 0)), material=Newtonian(; nu, cp=1000.0, kappa=1.0, beta=3e-3), turbulence=KOmegaSST(), energy=SensibleEnthalpy(Tref=300.0)),
+        [(:U, Bicgstab(), 0.7), (:p, Cg(), 0.3), (:T, Bicgstab(), 0.9), (:k, Bicgstab(), 0.6), (:omega, Bicgstab(), 0.6)],
+        (U=[ends([U, 0.0, 0.0]); walls(Wall)], p=[Zerogradient(:left); Dirichlet(:right, 0.0); walls(Wall)], T=[ends(300.0); Dirichlet(:bottom, T); Zerogradient(:top)],
+            k=[ends(k); walls(KWallFunction)], omega=[ends(ω); walls(OmegaWallFunction)], nut=[Extrapolated(:left); Extrapolated(:right); walls(NutWallFunction)]),
+        (U=[1.0, 0.0, 0.0], p=0.0, T=300.0, k=0.01, omega=ω, nut=1e-4))
+end
+function hot_gas((U, mu, T) = q)
+    steady_flow([U, mu, T], (flow=Compressible(), material=IdealGas(; cp=1005.0, gamma=1.4, mu), energy=SensibleEnthalpy(Tref=288.0)),
+        [(:U, Bicgstab(), 0.7), (:p, Bicgstab(), 0.7), (:T, Bicgstab(), 0.8)],
+        (U=[ends([U, 0.0, 0.0]); walls(Wall)], p=[Zerogradient(:left); Dirichlet(:right, 1e5); walls(Wall)], T=[ends(300.0); Dirichlet(:bottom, T); Zerogradient(:top)]),
+        (U=[50.0, 0.0, 0.0], p=1e5, T=300.0); algorithm=CSIMPLEC())
+end
+if TB.name === :cpu
+    @testset "the gradient of a flow by its adjoint is that of dual numbers: $name" for (name, case, J, q) ∈ (
+            ("the heat of a turbulent, buoyant flow over a wall function", heated_water, PatchSum(:bottom, (w, face, p) -> w.kappaf*(p[4] - w.T)/face.delta*face.area), [2.0, 1e-5, 0.02, 310.0]),
+            ("the kinetic energy and pressure of a gas", hot_gas, CellSum((w, cell, p) -> (w.rho*(w.U⋅w.U)/2 + w.p)*cell.volume), [60.0, 0.05, 350.0]))
+        @test adjoint_gradient(case, J, q) ≈ gradient(p -> J(run!(case(p)), p), q) rtol=1e-7
+    end
+    @testset "the adjoint system by factors and, without the memory for them, by iterations" begin
+        (; solve_transposed) = Base.get_extension(XCALibre, :XCALibreForwardDiffExt)
+        A, g = spdiagm(-1 => fill(-1.0, 99), 0 => fill(2.5, 100), 1 => fill(-0.5, 99)), sin.(1:100)
+        @test all(λ -> norm(A'λ - g) < 1e-8*norm(g), (solve_transposed(A, g), solve_transposed(A, g; memory=0)))
+    end
+    @test contains(errmsg(() -> adjoint_gradient(q -> (s = hot_gas(q); s.last_step = 2; s), CellSum((w, c, p) -> w.p), [60.0, 0.05, 350.0])), "needs a converged run")
+    @test contains(errmsg(() -> adjoint_gradient(hot_gas, CellSum((w, c, p) -> w.speed), [60.0, 0.05, 350.0])), "no field of the region")
 end

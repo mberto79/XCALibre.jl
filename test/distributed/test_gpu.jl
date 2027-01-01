@@ -2,6 +2,7 @@
 # ranks sharing local GPUs via bind_device!. With a CUDA PETSc (system build) the solve
 # runs natively (mpiaijcusparse); without it, run! must hard-error (no host fallback).
 using XCALibre, PETSc, MPI, Test, CUDA
+using XCALibre.Distribute: HaloExchange, halo_exchange!
 using PETSc: LibPETSc
 
 CUDA.functional() || (println("SKIP test_gpu: CUDA not functional"); exit(0))
@@ -53,27 +54,27 @@ halo_exchange!(phi_b, H_staged)
     @test all(Array(phi_a.values)[n+1:nloc] .== Float64.(orig[n+1:nloc]))
 end
 
-# NEW SECTION: device solve, or the no-host-fallback error without a CUDA PETSc
+# NEW SECTION: device solves, those of PETSc or the no-host-fallback error without a CUDA PETSc
 
 case = incompressible_case(dm_dev, cavity_bcs; iterations, pref=0.0)
+sim = run!(bound(case))
+residuals = map(k -> sim.log.series[k].initial_residual, (p=:p, Ux=:Ux))
+
+dux, duy, dp = field_errors(dm_dev, sim, Us_x, Us_y, ps)
+px = Array(sim[:U].x.values)
+
+@testset "psimple GPU cavity (rank $rank)" begin
+    @test dux < 1e-5
+    @test duy < 1e-5
+    @test dp < 1e-5
+    @test all(abs(px[i] - Us_x[orig[i]]) < 1e-5 for i ∈ n+1:nloc)
+    # early residual history retraces the serial run (residuals are taken before each solve)
+    @test residuals.p[1:6] ≈ hist_p rtol = 1e-5
+    @test residuals.Ux[1:6] ≈ hist_ux rtol = 1e-5
+end
+rank == 0 && println("PSIMPLE GPU cavity n=$(MPI.Comm_size(comm)) dux=$dux duy=$duy dp=$dp")
+
 if petsc_cuda
-    sim = run!(bound(case))
-    residuals = map(k -> sim.log.series[k].initial_residual, (p=:p, Ux=:Ux))
-
-    dux, duy, dp = field_errors(dm_dev, sim, Us_x, Us_y, ps)
-    px = Array(sim[:U].x.values)
-
-    @testset "psimple GPU cavity (rank $rank)" begin
-        @test dux < 1e-5
-        @test duy < 1e-5
-        @test dp < 1e-5
-        @test all(abs(px[i] - Us_x[orig[i]]) < 1e-5 for i ∈ n+1:nloc)
-        # early residual history retraces the serial run (residuals are taken before each solve)
-        @test residuals.p[1:6] ≈ hist_p rtol = 1e-5
-        @test residuals.Ux[1:6] ≈ hist_ux rtol = 1e-5
-    end
-    rank == 0 && println("PSIMPLE GPU cavity n=$(MPI.Comm_size(comm)) dux=$dux duy=$duy dp=$dp")
-
     # BoomerAMG on device fields: runs where hypre executes on the device, errors cleanly otherwise
     ext = Base.get_extension(XCALibre, :XCALibrePETScExt)
     hypre_dev = ext._hypre_on_device(petsclib)
@@ -89,8 +90,8 @@ if petsc_cuda
         end
     end
 else
-    @testset "GPU fields + non-CUDA PETSc errors (rank $rank)" begin
-        err = try (run!(bound(case)); nothing) catch e e end
+    @testset "a solve by a non-CUDA PETSc on GPU fields errors (rank $rank)" begin
+        err = try (run!(bound(incompressible_case(dm_dev, cavity_bcs; iterations=1, pref=0.0, p_precon=AMG()))); nothing) catch e e end
         @test err isa ErrorException
         @test occursin("not supported on a host-only PETSc", err.msg)
     end

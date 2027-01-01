@@ -11,7 +11,7 @@ points = [Point(0.0, 0.0, 0.0), Point(1e-3, 0.0, 0.0), Point(0.0, 6e-4, 0.0), Po
 edges = [line!(points, 1, 2, 100), line!(points, 3, 4, 100), line!(points, 1, 3, 60), line!(points, 2, 4, 60)]
 patches = [Patch(:left, [3]), Patch(:right, [4]), Patch(:bottom, [1]), Patch(:top, [2])]
 mesh = generate!(MeshBuilder2D(points, edges, patches, [quad(edges, [1, 2, 3, 4])]))
-mesh_dev = adapt(backend, XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64))
+mesh_dev = adapt(backend, mesh)
 
 # NEW SECTION: the physics
 
@@ -20,9 +20,8 @@ steel = Newtonian(rho=7000.0, mu=6e-3, cp=Polynomial(:T, (500.0, 0.15)), kappa=T
 argon = Newtonian(rho=1.6, mu=2.2e-5, cp=520.0, kappa=0.018)
 
 model = Physics(
-    time = Transient(),
     flow = VOF(gravity=(0.0, -9.81, 0.0)),
-    material = TwoPhaseMixture(; sigma=1.8, steel, argon),
+    material = TwoPhaseMixture(; tracked=:steel, sigma=1.8, steel, argon),
     energy = SensibleEnthalpy(Tref=300.0),
     sources = (U=MushyZoneDarcy(C=1e8),),
     models = (
@@ -34,12 +33,12 @@ model = Physics(
 
 # NEW SECTION: the numerics
 
-linear(solver) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-9, relax=1.0, rtol=1e-3, atol=1e-10)
+linear(solver) = SolverSetup(; solver, rtol=1e-3, atol=1e-10)
 walls = (:left, :right, :bottom)
 config = Configuration(
-    algorithm = VOFPISO(),
-    schemes = (U=Schemes(divergence=Upwind()), p=Schemes(), p_rgh=Schemes(), alpha=Schemes(), T=Schemes(divergence=Upwind())),
-    solvers = (U=linear(Bicgstab()), p_rgh=linear(Cg()), alpha=linear(Bicgstab()), T=linear(Bicgstab())),
+    algorithm = VOFPISO(max_interface_courant=0.2),
+    schemes = (U=Schemes(divergence=Upwind()), p_rgh=Schemes(), alpha=Schemes(), T=Schemes(divergence=Upwind())),
+    solvers = (U=linear(Bicgstab()), p_rgh=linear(Cg()), T=linear(Bicgstab())),
     boundaries = (
         U = [Wall.(walls, Ref([0.0, 0.0, 0.0]))..., Zerogradient(:top)],
         p_rgh = [Zerogradient.(walls)..., Dirichlet(:top, 0.0)],
@@ -50,6 +49,6 @@ config = Configuration(
 )
 
 sim = Simulation(model, config;
-    runtime = Runtime(end_time=6e-4, dt=Adaptive(initial=1e-8, max_courant=0.3, max_alpha_courant=0.2), outer_loops=2, report=Iterations(200)),
-    output = Output(every=TimeInterval(5e-5)))
+    time = Transient(dt=Adaptive(initial=1e-8, max_courant=0.3), end_time=6e-4, outer_loops=2),
+    output = Output(every=TimeInterval(5e-5)), report = Iterations(200))
 run!(sim)

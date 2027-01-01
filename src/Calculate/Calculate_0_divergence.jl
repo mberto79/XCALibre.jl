@@ -1,81 +1,19 @@
-export Div
 export div!
 
 """
-    Div(flux; mesh, result=ScalarField(mesh))
+    div!(divF, F, mesh)
 
-The divergence of the face field `flux` (a face flux, or face vectors dotted with the face area),
-bound to its result: `div!(d)` computes `d.result` = Σ_f flux_f / V (or Σ_f flux_f⋅S_f / V).
-`result` may be an existing cell field the caller reads.
+`divF = Σ_f s F_f / V` in the cells, the divergence of what crosses each face: `F` a number, or a vector (a force), on every face, out of the cell that owns it.
+There is no halo exchange.
 """
-struct Div{F,R,M} <: AbstractField
-    flux::F
-    result::R
-    mesh::M
-end
-Div(flux; mesh, result=ScalarField(mesh)) = Div(flux, result, mesh)
-Adapt.adapt_structure(a::KernelView, d::Div) = Adapt.adapt(a, d.result)
-Base.broadcastable(d::Div) = d.result
-Base.@propagate_inbounds Base.getindex(d::Div, i::Integer) = d.result[i]
-
-"""
-    div!(d::Div)
-
-Computes the bound divergence `d` from its face field. There is no halo exchange.
-"""
-div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
-
-# a face operation reading a divergence first gives its ghost cells their owners' values (div! fills owned cells only)
-read_ghosts!(mesh, d::Div) = exchange!(mesh, d.result)
-read_ghosts!(mesh, p::Pointwise) = foreach(a -> read_ghosts!(mesh, a), p.fields)
-read_ghosts!(mesh, x) = nothing
-
-# Σ_f s ψ_f / V over the faces of each cell (ψ_f⋅S_f for face vectors)
-function _div!(φ, ψf, mesh)
-    (; face_area, face_normal) = mesh
-    surface_sum!((f, s, i, j) -> s*surface_flux(ψf, f, face_area, face_normal), φ, mesh)
-    V = mesh.cells.volume
-    @. φ = φ/V
-end
-@inline surface_flux(ψf::FaceScalarField, f, area, normal) = ψf[f]
-@inline surface_flux(ψf::FaceVectorField, f, area, normal) = ψf[f]⋅(area[f]*normal[f])
-
-# NEW SECTION: viscous work
-
-"""
-    viscous_work!(mesh, Phi, stress, gradU, Uf, mdotf, U_BCs, time)
-
-Viscous work ∇·(τ·U) per cell as Σ_f U_f⋅F_f/V, `F_f` the face flux of `stress` without its sign, the momentum stress term as the
-momentum equation binds it (`bind_term`), and `U_f` upwinded by `mdotf`. Boundary faces use the velocity condition's
-`boundary_gradient` at `time`, periodic faces the interior-face flux of the pair; slip, symmetry and empty faces do
-no work.
-"""
-function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, time)
-    (; cells, faces, face_gDiff) = mesh
-    U, ∇U, z = stress.phi, gradU.result, zero(eltype(faces.area)) # a captured type is not isbits
-    laws = unconnected(U_BCs)
-    pair(side) = pair_work(stress, mdotf, side, cells, faces)
-    boundary(f, s, i, j) =
-        something(on_patch((bc, _) -> boundary_work(bc, stress, ∇U, Uf, faces, i, f, time), laws, f), z)
-    surface_sum!(Phi, mesh; boundary, pair) do f, s, i, j
-        o, n = s > 0 ? (i, j) : (j, i)
-        s*stress.sign*((mdotf[f] >= z ? U[o] : U[n])⋅face_flux(stress, OrientedFace(faces, cells, f, Int8(1)), face_gDiff))
+function div!(divF, F, mesh)
+    around, V = faces_around(mesh), mesh.cells.volume
+    foreach_cell(divF) do i
+        outflow = @inbounds zero(divF[i])
+        @inbounds for (f, s) ∈ around[i]
+            outflow += s*F[f]
+        end
+        @inbounds divF[i] = outflow*inv(V[i])
     end
-    V = cells.volume
-    @. Phi = Phi/V
-    nothing
-end
-
-# U_f⋅F_f A_f through boundary face f of cell c by the velocity condition of its patch;
-# slip, symmetry and empty faces do no work
-@inline boundary_work(::Union{Slip,Symmetry,Empty}, stress, ∇U, Uf, faces, c, f, time) =
-    zero(eltype(faces.area))
-@inline boundary_work(bc, stress, ∇U, Uf, faces, c, f, time) =
-    (Uf[f]⋅(stress.flux[f]*boundary_stress(bc, stress.phi[c], ∇U[c], faces, f, time)))*faces.area[f]
-# a pair: the interior-face flux, its velocity upwind by the owning face's mass flux (at zero flux the owning cell),
-# so both faces of a pair use the same velocity and opposite forces
-@inline function pair_work(stress, mdotf, s, cells, faces)
-    F = mdotf[s.face.id]
-    out = s.owning ? F >= zero(F) : -F > zero(F)
-    (out ? stress.phi[own_cell(s)] : stress.phi[other_cell(s)])⋅face_flux(stress, s, cells, faces)
+    made!(divF; ghosts=false)
 end

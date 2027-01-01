@@ -87,7 +87,6 @@ timestep = 0.01
 
 
 model = Physics(
-    time = Transient(),
     flow = Incompressible(), material = Newtonian(nu=nu),
     turbulence = WALE(; C=0.5),
     domain = mesh_dev
@@ -120,30 +119,24 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), 
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        atol = 1e-6,
-        relax=1
+        solver      = Bicgstab(),
+        atol = 1e-6
 
     ),
     p = SolverSetup(
         solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        atol = 1e-6,
-        relax=1
+        atol = 1e-6
 
     )
 )
 iters1 = round(Int, 0.28/timestep)          # 28 for dt = 0.01 (tU₀/M = 42 → 98)
 iters2 = round(Int, (0.66-0.28)/timestep)   # 38 for dt = 0.01 (tU₀/M = 98 → 171)
-runtime = Runtime(iterations=iters1 + iters2, dt=timestep)
+time = Transient(dt=timestep, iterations=iters1 + iters2)
 
-config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (p = 0.0, nut = 2*nu), time = Euler(), algorithm = PISO(pref = 0.0))
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (p = 0.0, nut = 2*nu), algorithm = PISO(pref = 0.0))
 
 GC.gc(true)
-sim = Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup)
+sim = Simulation(model, config; time = time, output = nothing, workgroup = workgroup)
 #initialise the velocity with the synthetic turbulent velocity field
 Uc, Vc, Wc = calculate_turbulent_velocity(x,Ncells,L,M, κexp, logEk)
 U = sim[:U]

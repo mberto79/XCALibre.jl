@@ -8,7 +8,6 @@ using Krylov
 using LinearOperators
 using ProgressMeter
 using KernelAbstractions
-import AcceleratedKernels as AK
 using Atomix
 using Adapt
 
@@ -16,57 +15,65 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: moving_frame, Clock, on_geometry!, cell_view!, old, restart_data!, share!, lookup, region_mesh
+using XCALibre.Simulate: Region, mesh, moving_frame, cell_view!, old, restart_data!, share!, lookup, declare!
 using XCALibre.Mesh
-using XCALibre.Mesh: refuse_derivatives
+using XCALibre.Mesh: refuse_derivatives, keeps
 using XCALibre.Fields
-using XCALibre.Fields: arrays
+using XCALibre.Fields: arrays, wrote!
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, max_dt, step_limits, params
-import XCALibre.ModelFramework: derived!, advanced!
-import XCALibre.ModelFramework: contract, units
+using XCALibre.ModelFramework: params, SI, InSI
+using XCALibre.ModelPhysics: default_flux_memory, properties!
+import XCALibre.ModelFramework: update!, derived!, advanced!, linearise!
+import XCALibre.ModelFramework: units
 using XCALibre.Discretise
-using XCALibre.Discretise: depends, reads, bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,
-    ddt_weights, OldSum, BoundaryFace, boundary_flux, unconnected, Increment, PredictedScheme
+using XCALibre.Discretise: depends
+using XCALibre.TimeIntegration
+using XCALibre.TimeIntegration: Increment, PredictedScheme, time_accurate
 using XCALibre.Solve
-using XCALibre.Solve: _index_type, FlexibleGCR, flexible_solve!, anchor!
+using XCALibre.Solve: FlexibleGCR, flexible_solve!, anchor!
 using XCALibre.Calculate
-using XCALibre.Calculate: face_work, face_term!, zero_boundary_faces!, on_patch, map_patches!, two_point_gradient,
-    convected_value
+using XCALibre.Calculate: cell_distance!
 using XCALibre.Equations
-using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory, flux_correction
+using XCALibre.Maths
+using XCALibre.Maths: made_with_geometry, conditions, refresh_reads!, define!
+using XCALibre.ModelPhysics: eddy_diffusivity
+using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, positive, sound_speed, gas_density, total_energy, primitive
+using XCALibre.ModelPhysics: dynamic_viscosity, sound_speed, density, PerfectGas, gas_state, primitive, conserved,  wall_friction, wall_share, momentum_factor
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames
 
 import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
-import XCALibre.Driver: run!, setup, start!, iterate!, predicted, constraints, built_on, accepts, writes, residuals, slots,
-    update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports,
-    output_fields, restart_flux, checkpoint_state, restore_state!
+import XCALibre.Driver: run!, start!, iterate!, built_on, accepts, writes, residuals, slots, closes_pass, update_models!, default_algorithm, supports, output_fields,
+    restart_flux, default_schemes, fields
 using XCALibre.Driver: first_pass, last_pass
-import XCALibre.Driver: courant_criteria, time_step_limits, explicit, courant_rate!, face_flux, cell_weight, target_courant,
+import XCALibre.Driver: courant_criteria, time_step_limits, pseudo_time, courant_rate!,
     max_time_step
-using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepControl, ConvectiveCo, update_time_step!,
-    landed_step, cell_time_step, terms_dt, courant_numbers
+using XCALibre.Driver: CourantCriterion, FluxCo, TimeStepLimit, ConvectiveCo, cell_time_step
 
-include("Solvers_0_functions.jl")
-include("Solvers_0_viscous_stress.jl")
 include("Solvers_1_SIMPLE.jl")
-include("Solvers_1_Coupled.jl")
-include("Solvers_1_LAPLACE.jl")
-include("Solvers_1_CSIMPLE.jl")
 include("Solvers_2_PISO.jl")
+include("Solvers_1_Coupled.jl")
+include("Solvers_1_CSIMPLE.jl")
+const Segregated = Union{SIMPLEFamily,PISO}
+const IncompressibleFamily = Union{Segregated,Coupled}
+const PressureBasedAlgorithm = Union{IncompressibleFamily,CompressibleFamily}
+include("Solvers_5_VOFPISO.jl")
+include("Solvers_5_DriftFluxPISO.jl")
+include("Solvers_5_two_phase.jl")
+include("Solvers_0_buoyancy.jl")
+include("Solvers_0_incompressible.jl")
+include("Solvers_1_HeatConduction.jl")
 include("Solvers_2_CPISO.jl")
 include("Solvers_4_Godunov.jl")
-include("Solvers_5_Multiphase.jl")
 include("Solvers_6_potential_flow.jl")
-include("Solvers_1_FilmModel.jl")
+include("Solvers_2_Film.jl")
 
 # the reference pressure of the pressure-based algorithms, in the units of the pressure each solves
-units(::Type{<:Union{SIMPLE,SIMPLEC,Coupled,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
-units(::Type{<:VOFPISO}) = (pref=SI.of(:p_rgh),)
+units(::Type{<:Union{SIMPLE,SIMPLEC,Coupled,PISO}}) = (pref=SI.of(:p),)
+units(::Type{<:CompressibleFamily}) = (pref=SI.of(:p), p_limits=SI.of(:p))
+units(::Type{<:TwoPhasePISO}) = (pref=SI.of(:p_rgh),)
 
 end

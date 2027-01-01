@@ -80,7 +80,6 @@ Re = velocity[1]*0.1/nu
 
 # Step 4. Define physics
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
@@ -110,24 +109,20 @@ schemes = (
 # Step 7. Set up linear solvers and preconditioners
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Options: Gmres()
-        preconditioner = Jacobi(), # Options: NormDiagonal()
-        convergence = 1e-7,
+        solver      = Bicgstab(),
         relax       = 0.7,
         rtol = 1e-1
     ),
     p = SolverSetup(
-        solver      = Cg(), # Options: Cg(), Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # Options: NormDiagonal()
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.7,
         rtol = 1e-2
     )
 )
 
-# Step 8. Specify runtime requirements
-runtime = Runtime(iterations=2000)
-runtime = Runtime(iterations=1) # hide
+# Step 8. Specify how the case advances
+time = Steady(iterations=2000)
+time = Steady(iterations=1) # hide
 
 # Step 9. Construct Configuration object, with the initial values (initial guess)
 config = Configuration(
@@ -136,7 +131,7 @@ config = Configuration(
 # Step 10. Run simulation (the fields are written at the end)
 output = Output() # VTK files of the final state
 output = nothing # hide
-sim = run!(Simulation(model, config; runtime, output));
+sim = run!(Simulation(model, config; time, output));
 
 # Step 11. Post-process
 sim[:U] # the velocity field; the file "results/iteration_2000.vtk" is in the active directory, pwd()

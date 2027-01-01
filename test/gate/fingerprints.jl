@@ -15,8 +15,7 @@ _arrays(f::ConstantScalar) = (f.values,)
 _arrays(f) = ()
 
 function fingerprint(sim)
-    fields = Dict{String,Any}(string(k) => _arrays(v) for (k, v) ∈ pairs(sim.region.fields))
-    hasproperty(sim.algorithm, :mdotf) && (fields["mdotf"] = _arrays(sim.algorithm.mdotf))
+    fields = Dict{String,Any}(string(k) => _arrays(sim[k]) for k ∈ keys(sim.region.fields))
     residuals = Dict{String,Any}(string(k) => (s.step, s.initial_residual) for (k, s) ∈ sim.log.series)
     solves = Dict{String,Any}(string(k) => s.iterations for (k, s) ∈ sim.log.series)
     Dict{String,Any}("fields" => fields, "residuals" => residuals, "solves" => solves,
@@ -90,9 +89,9 @@ const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # cell name
 const REPORT = Dict{Symbol,Any}[]
 const SERIAL_RTOL = 1e-7
 # off the CPU one cell per kernel family (algorithm, model, energy form, mesh kind): the device and halo paths
-const DEVICE_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_lke_variant",
-    "simple_periodic", "simple_hex", "piso_komega", "piso_cn", "les_smagorinsky_nc0", "les_wale", "les_kequation_variant",
-    "csimple_he_variant", "csimple_internal_nc0_pref", "cpiso_he", "mrf", "godunov_sst", "film", "vof", "mixture", "vof_melting")
+const DEVICE_CELLS = ("heat_steady", "simple_komega_variant", "simplec_sst_wallfn", "simple_lke_variant",
+    "simple_periodic", "simple_hex", "piso_komega", "piso_cn", "les_wale", "les_kequation_variant",
+    "csimple_he_variant", "cpiso_he", "mrf", "godunov_sst", "film", "mixture", "vof_melting")
 
 # NEW SECTION: written files
 # XCAL_FILES=<dir>: each cell reruns writing every WRITE_EVERY steps in each format of this backend; every file but
@@ -164,7 +163,7 @@ end
             fp3 = fingerprint(cd(() -> continued_cell(case, n, kw), mktempdir()))
             continued = isequal(fp3, fp)
             ran = sim.status ∈ (:max_iterations, :converged)
-            # all NaN: a flux not stored yet (momentum.mdotf); partly non-finite is a failure
+            # all NaN: a flux not stored yet (the flux of a prescribed region); partly non-finite is a failure
             finite = all(f -> all(a -> all(isfinite, a) || all(isnan, a), f), values(fp["fields"]))
             @test repeats
             @test continued

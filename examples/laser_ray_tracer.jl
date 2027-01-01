@@ -1,7 +1,7 @@
 # A laser beam traced over the surface of a melt: a model written on the public contracts, used by 2D_laser_melting.jl.
 # Every rank traces every ray over the whole surface and keeps what its own cells absorb, so no ray crosses ranks.
 using XCALibre, LinearAlgebra, StaticArrays, KernelAbstractions
-import XCALibre.ModelFramework: fields, dependencies, setup, update!, slot, sources, max_dt, set!
+import XCALibre.ModelFramework: fields, update!, slot, sources, max_dt, set!
 
 """
     LaserRayTracer(; power, spot_radius, position, direction, absorptivity, rays=1000, reflections=20)
@@ -24,9 +24,8 @@ LaserRayTracer(; power, spot_radius, position, direction, absorptivity, rays=100
     LaserRayTracer(Float64(power), Float64(spot_radius), position, normalize(SVector{3,Float64}(direction)), Float64(absorptivity), rays, reflections)
 
 fields(::LaserRayTracer) = (q_laser=FieldSpec(ScalarField; solved=false, predicted=false), escaped_power=ScalarSpec())
-dependencies(::Type{<:LaserRayTracer}) = (alpha=:alpha, grad_alpha=grad(:alpha))
 slot(::LaserRayTracer) = AfterPhase()
-sources(::LaserRayTracer, physics) = (T=ProportionalTo(:q_laser),)
+sources(::LaserRayTracer, physics) = (T=@field(:q_laser),)
 # half a spot of travel per step
 function max_dt(m::Bound{<:LaserRayTracer})
     (; position, spot_radius) = m.params
@@ -34,14 +33,15 @@ function max_dt(m::Bound{<:LaserRayTracer})
     0.5*spot_radius/max(norm(position(t + dt) .- position(t))/dt, eps())
 end
 
-function setup(laser::LaserRayTracer, state)
-    mesh = XCALibre.Simulate.mesh(state.region)
+# the rays and what each cell they meet absorbs, made once
+function traced(laser, region)
+    mesh = XCALibre.Simulate.mesh(region)
     T, backend, slots = eltype(mesh.cell_volume), get_backend(mesh.cell_volume), laser.rays*laser.reflections
     list(E, n) = KernelAbstractions.zeros(backend, E, n)
-    offsets, powers = beam(laser, _mesh_dim(mesh) == 2)
-    (; facets=interface_facets(state.region), offsets=copyto!(list(SVector{3,T}, laser.rays), SVector{3,T}.(offsets)),
+    offsets, powers = beam(laser, XCALibre.Mesh._mesh_dim(mesh) == 2)
+    (; facets=interface_facets(region), offsets=copyto!(list(SVector{3,T}, laser.rays), SVector{3,T}.(offsets)),
         powers=copyto!(list(T, laser.rays), T.(powers)), cell=list(Int32, slots), absorbed=list(T, slots), escaped=list(T, laser.rays),
-        volume=mesh.cell_volume, flat=_mesh_dim(mesh) == 2)
+        flat=XCALibre.Mesh._mesh_dim(mesh) == 2)
 end
 
 # the rays about the axis of the beam out to 1.5 radii, evenly spread, and their powers
@@ -58,22 +58,21 @@ function beam(laser, flat)
     offsets, power*w/sum(w)
 end
 
-function update!(m::Bound{<:LaserRayTracer})
-    (; facets, q_laser, cell, absorbed, volume, grad_alpha) = m
-    grad!(grad_alpha) # of the volume fraction this pass has just advanced
-    interface_facets!(m.region, facets, m.alpha, grad_alpha)
-    gather!(m.region, facets)
-    trace!(m)
-    sum_by_cell!(q_laser, cell, absorbed)
-    foreach_cell(i -> q_laser[i] /= volume[i], q_laser)
-    set!(m.escaped_power, sum(m.escaped))
+# the surface where the volume fraction this pass has just advanced puts it, every ray over it, and the power their cells absorb per volume
+@maths function update!((; q_laser, escaped_power, alpha, volume, time, self)::LaserRayTracer)
+    beam = once(traced, self.params, self.region)
+    interface_facets!(self.region, beam.facets, alpha, grad(alpha))
+    gather!(self.region, beam.facets)
+    trace!(beam, self.params, time)
+    sum_by_cell!(q_laser, beam.cell, beam.absorbed)
+    q_laser ./= volume
+    escaped_power .= $(sum(beam.escaped))
 end
 
-function trace!(m)
-    (; facets, offsets, powers, cell, absorbed, escaped, flat, params) = m
+function trace!((; facets, offsets, powers, cell, absorbed, escaped, flat), params, time)
     (; centre, normal, area) = facets
     T, surface, reflections = eltype(powers), facets.cell, params.reflections
-    start, direction = SVector{3,T}(params.position(m.region.clock.time)), SVector{3,T}(params.direction)
+    start, direction = SVector{3,T}(params.position(time[])), SVector{3,T}(params.direction)
     absorptivity = T(params.absorptivity)
     foreach_cell(escaped) do ray
         x, d, power, slots = start + offsets[ray], direction, powers[ray], (ray - 1)*reflections .+ (1:reflections)

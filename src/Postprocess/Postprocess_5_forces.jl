@@ -1,4 +1,4 @@
-export Forces, forces, SurfaceAverage, surface_average, PatchField
+export Forces, forces, SurfaceAverage, SurfaceIntegral, HeatFlow, PatchField
 
 # NEW SECTION. Forces on patches
 
@@ -10,42 +10,39 @@ const PatchNames = Union{Symbol,Tuple,AbstractVector} # one patch or several
 
 Monitor of the force on `patch`, or on the sum of a tuple of patches: pressure force `Fp`, viscous force `Fv`
 and the moment `M` of their sum about `point`, columns `Fpx … Mz`. The pressure force integrates
-`ρ (p - p_ref)` with the owner-cell pressure; `rho` scales a kinematic pressure (incompressible runs,
-default the fluid's density) and is not applied where `p` is absolute. The viscous force integrates `ρ` times the
-traction of [`wall_shear_stress`](@ref): the stress the momentum equation applies at the face, the owner-cell
-gradient of `U` with the normal gradient of its condition. Series `postProcessing/forces_<patch>.csv`; [`forces`](@ref) gives the same
+`ρ (p - p_ref)` at the faces; `rho` scales a kinematic pressure (incompressible runs,
+default the fluid's density) and is not applied where `p` is absolute. The viscous force integrates the stress the momentum
+equation applies at the face ([`ViscousTraction`](@ref)). Series `postProcessing/forces_<patch>.csv`; [`forces`](@ref) gives the same
 numbers after the run.
 """
-struct Forces{P,R,T,X,E,S,B,N,O,W} <: AbstractMonitor
+struct Forces{P,R,T,X} <: AbstractMonitor
     patch::P
     rho::R
     p_ref::T
     point::X
-    every::E
-    start::S
-    stop::B
-    name::N
-    format::O
-    state::W # the bound inputs (gradient, densities, conditions), set by setup
 end
-function Forces(patch::PatchNames; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
-        stop=nothing, name=nothing, format=CSV())
-    Forces(_patches(patch), rho, p_ref, Tuple(point), every, start, stop, name, format, nothing)
-end
+Forces(patch::PatchNames; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), schedule...) =
+    Recorded(Forces(_patches(patch), rho, p_ref, Tuple(point)); schedule...)
 units(::Type{<:Forces}) = (rho=SI.density, p_ref=SI.of(:p), point=SI.distance)
 _patches(p::Symbol) = p
 _patches(p) = Tuple(Symbol.(p))
 
-setup(m::Forces, region) = Forces(m.patch, m.rho, m.p_ref, m.point, m.every, m.start, m.stop, m.name, m.format,
-    _force_inputs(region, m.rho; bound=true))
-update!(::Forces, region) = nothing
-function row(m::Forces, region)
-    (; pressure, viscous, moment) = _forces(m.state, region, m.patch, m.p_ref, m.point)
-    (Fpx=pressure[1], Fpy=pressure[2], Fpz=pressure[3], Fvx=viscous[1], Fvy=viscous[2], Fvz=viscous[3],
-        Mx=moment[1], My=moment[2], Mz=moment[3])
+@maths function measure((; patch, rho, p_ref, point, centre, self)::Forces)
+    fₚ, fᵥ = surface_forces(self, rho, p_ref)
+    r = centre - $(SVector{3}(point))
+    (Fp=surface_integral(fₚ, patch), Fv=surface_integral(fᵥ, patch), M=surface_integral(r × (fₚ + fᵥ), patch))
 end
-row_units(::Forces, region) = (Fpx=SI.force, Fpy=SI.force, Fpz=SI.force, Fvx=SI.force, Fvy=SI.force, Fvz=SI.force,
-    Mx=SI.force*SI.distance, My=SI.force*SI.distance, Mz=SI.force*SI.distance)
+measure_units(::Bound{<:Forces}) = (Fp=SI.force, Fv=SI.force, M=SI.force*SI.distance)
+
+# what a fluid exerts on the faces of a patch per area: its pressure over `p_ref` and its viscous stress; a flow of constant density has both over its density
+@maths function surface_forces((; U, p, nu, nut, normal, self)::AbstractMonitor, given, p_ref)
+    ρ = density_of(self, given)
+    fₚ = is_kinematic(self.region) ? ρ*(p - p_ref)*normal : (p - p_ref)*normal
+    fₚ, -traction(ViscousStress(ρ*(nu + nut), U))
+end
+density_of((; region), given) = is_kinematic(region) && !isnothing(given) ? given : region.models.material.rho
+# whether momentum is per unit density, so that pressure, stress and flux are too: ρ then scales them
+is_kinematic(region) = isnothing(momentum_density(params(region.models.flow)))
 
 """
     forces(sim, patch; rho=nothing, p_ref=0, point=[0, 0, 0], units=false)
@@ -57,174 +54,99 @@ with `units=true` (`using Unitful`). Collective on a distributed mesh.
 function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), units::Bool=false)
     region, p = of_region(has_patch, sim, patch)
     p = _patches(p)
-    rho, p_ref, point = to_si(rho, SI.density, "`rho`"), to_si(p_ref, field_units(region, :p), "`p_ref`"),
-        to_si(point, SI.distance, "`point`")
-    F = _forces(_force_inputs(region, rho), region, p, p_ref, point)
+    F = measure(region, Forces(p; rho, p_ref, point))
     q(x, d) = units ? with_units(x, d) : x
-    (; patch=p, time=region.clock.time, pressure=q(F.pressure, SI.force), viscous=q(F.viscous, SI.force),
-        moment=q(F.moment, SI.force*SI.distance))
-end
-
-# today's Physics carries the fluid and turbulence models until models are bound parts
-function _force_inputs(region, rho; bound=false)
-    model, config = region.models, region.numerics
-    TF = value_type(mesh(region))
-    (; U, p) = model.flow
-    kinematic = params(model.flow) isa AbstractIncompressible
-    rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.material.rho
-    rhop = kinematic ? rhov : ConstantScalar(one(TF)) # absolute pressure is not scaled
-    nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νt
-    # a monitor's gradient follows the region (clock, mesh changes); a query's is made for the time now
-    at = bound ? (; region) : (; mesh=mesh(region), clock=Clock(TF; time=region.clock.time))
-    schemes = config.schemes
-    bcs = specialise(config.boundaries.U, U, mesh(region), :U)
-    gradU = schemes isa NamedTuple && haskey(schemes, :U) ? Grad(U, schemes.U; bcs, at...) : Grad(U; bcs, at...)
-    (; U, p, gradU, rhop, rhov, nu=model.material.nu, nut, bcs, boundary_info=boundary_map(model.domain))
-end
-
-# pressure and viscous force and moment, summed over the patches
-function _forces(s, region, patches, p_ref, point)
-    grad!(s.gradU)
-    TF = value_type(mesh(region))
-    t = TF(region.clock.time)
-    F = sum(_patches_of(patches)) do patch
-        bc = _patch_bc(s.bcs, boundary_index(s.boundary_info, patch))
-        _patch_force(region, patch, s, bc, TF(p_ref), SVector{3,TF}(point...), t)
-    end
-    (pressure=F[SVector(1, 2, 3)], viscous=F[SVector(4, 5, 6)], moment=F[SVector(7, 8, 9)])
+    (; patch=p, time=region.clock.time, pressure=q(F.Fp, SI.force), viscous=q(F.Fv, SI.force), moment=q(F.M, SI.force*SI.distance))
 end
 _patches_of(p::Symbol) = (p,)
 _patches_of(p::Tuple) = p
-
-# products in the order of today's force functions, so their results are unchanged
-function _patch_force(region, patch, s, bc, p_ref, x0, t)
-    (; U, p, rhop, rhov, nu, nut) = s
-    gradU = s.gradU.result
-    m = mesh(region)
-    (; faces, boundary_cellsID) = m
-    F = patch_sum(patch_faces(region, patch), faces.area) do fID
-        cID = boundary_cellsID[fID]
-        A = faces.area[fID]
-        Fp = rhop[cID]*(p[cID] - p_ref)*(A*faces.normal[fID])
-        Fv = rhov[cID]*A*_viscous_traction(bc, U[cID], gradU[cID], nu[cID] + nut[fID], faces, fID, t)
-        vcat(Fp, Fv, (faces.centre[fID] - x0) × (Fp + Fv))
-    end
-    allreduce_sum(region, F)
-end
-
-# kinematic force per area on face fID, -ν_eff τ_b·n/μ: the momentum boundary stress
-_viscous_traction(BC, Uc, Mc, nueff, faces, fID, time) =
-    carries_shear(BC) ? -nueff*boundary_stress(BC, Uc, Mc, faces, fID, time) : zero(Uc)
 
 # NEW SECTION. Averages on patches and volumes
 
 """
     SurfaceAverage(field, patch; weight=Area(), every=Iterations(1), start=nothing, stop=nothing, name=nothing,
         format=CSV())
+    SurfaceIntegral(field, patch; weight=Area(), ...)
 
-Monitor of the mean of `field` (a name) on `patch`, weighted by the face area or, with `weight=MassFlux()`, by
-the face flux; the boundary values its conditions give. Columns `mean` (scalar) or `x`, `y`, `z`. Series
-`postProcessing/surfaceaverage_<field>_<patch>.csv`; [`surface_average`](@ref) gives the same value.
+Monitors of the mean and the integral of `field` on `patch`, by the face area or, with `weight=MassFlux()`, by
+the face flux. `field` is a name, whose boundary values its conditions give, or a formula of names: `@field(:p + :rho*(:U⋅:U)/2)`. Columns `mean` or
+`integral` (scalar), or `x`, `y`, `z`. Series `postProcessing/surfaceaverage_<field>_<patch>.csv`; [`surface_average`](@ref) and
+[`surface_integral`](@ref) give the same values.
 """
-struct SurfaceAverage{W,E,S,B,N,O,F} <: AbstractMonitor
-    field::Symbol
+struct SurfaceAverage{F,W} <: AbstractMonitor
+    field::F
     patch::Symbol
     weight::W
-    every::E
-    start::S
-    stop::B
-    name::N
-    format::O
-    state::F # the boundary values, set by setup
 end
-SurfaceAverage(field::Symbol, patch::Symbol; weight=Area(), every=Iterations(1), start=nothing, stop=nothing,
-    name=nothing, format=CSV()) = SurfaceAverage(field, patch, weight, every, start, stop, name, format, nothing)
-
-setup(m::SurfaceAverage, region) = SurfaceAverage(m.field, m.patch, m.weight, m.every, m.start, m.stop, m.name,
-    m.format, _boundary_values(region, m.field))
-update!(::SurfaceAverage, region) = nothing
-row(m::SurfaceAverage, region) = _named(_surface_average(m.state, region, m.patch, m.weight))
-row_units(m::SurfaceAverage, region) = _units_of(region, m.field, _named)
-# `name(x)` of a sample value of field `n`, each entry the field's dimension
-_units_of(region, n, name) = (d = field_units(region, n); map(_ -> d, name(_region_field(region, n) isa VectorField ? zero(SVector{3,Float64}) : 0.0)))
-
-_named(x::Number) = (mean=x,)
-_named(x::SVector{3}) = (x=x[1], y=x[2], z=x[3])
-
-"""
-    surface_average(sim, field, patch; weight=Area())
-
-The mean of `field` (a name) on `patch` now, as [`SurfaceAverage`](@ref) computes it: a number, or an
-`SVector` for a vector field. Collective on a distributed mesh.
-"""
-function surface_average(sim, field::Symbol, patch; weight=Area())
-    region, p = of_region((r, x) -> has_patch(r, x) && has_field(r, field), sim, patch)
-    _surface_average(_boundary_values(region, field), region, p, weight)
+struct SurfaceIntegral{F,W} <: AbstractMonitor
+    field::F
+    patch::Symbol
+    weight::W
 end
+const OnSurface = Union{SurfaceAverage,SurfaceIntegral}
+SurfaceAverage(field, patch::Symbol; weight=Area(), schedule...) = Recorded(SurfaceAverage(_by_name(:SurfaceAverage, field), patch, weight); schedule...)
+SurfaceIntegral(field, patch::Symbol; weight=Area(), schedule...) = Recorded(SurfaceIntegral(_by_name(:SurfaceIntegral, field), patch, weight); schedule...)
+@doc (@doc SurfaceAverage) SurfaceIntegral
 
-# the cell field, its face field and conditions: the boundary values are set at each evaluation
-function _boundary_values(region, name::Symbol)
-    φ = _region_field(region, name)
-    (; φ, φf=φ isa VectorField ? FaceVectorField(mesh(region)) : FaceScalarField(mesh(region)),
-        bcs=getproperty(region.numerics.boundaries, name))
+@maths measure((; field, patch, weight)::SurfaceAverage) = _named(surface_average(quantity(field), patch; weight))
+@maths measure((; field, patch, weight)::SurfaceIntegral) = _named(surface_integral(quantity(field), patch; weight), :integral)
+measure_units((; region, params)::Bound{<:SurfaceAverage}) = map(_ -> units_of(region, params.field), _named(_like(region, params.field)))
+measure_units((; region, params)::Bound{<:SurfaceIntegral}) =
+    map(_ -> _times(units_of(region, params.field), params.weight isa Area ? SI.distance^2 : _flow_units(region)), _named(_like(region, params.field), :integral))
+_like(region, field) = zero(value_like(Maths.quantity_of(region, field)))
+_times(::Nothing, u) = nothing
+_times(a, b) = a*b
+
+_named(x::Number, name=:mean) = NamedTuple{(name,)}((x,))
+_named(x::StaticVector{3}, name=:mean) = (x=x[1], y=x[2], z=x[3])
+# the units of a field by its name; a formula states none
+units_of(region, name::Symbol) = field_units(region, name)
+units_of(region, formula) = nothing
+
+# those of a simulation, in the region that has the fields and patches named
+for f ∈ (:volume_integral, :volume_average)
+    @eval Calculate.$f(sim::Simulation, φ; kw...) = ((region, φ) = of_region(has_field, sim, φ); $f(region, φ; kw...))
 end
-
-function _set_boundary_values!((; φ, φf, bcs), region)
-    interpolate!(mesh(region), φf, φ)
-    correct_boundaries!(mesh(region), φf, φ, bcs, region.clock.time)
-end
-
-function _surface_average(s, region, patch, weight)
-    _set_boundary_values!(s, region)
-    φf = s.φf
-    w = surface_integral(region, patch, (fID, d) -> one(eltype(d.faces.area)); weight)
-    surface_integral(region, patch, (fID, d) -> φf[fID]; weight)/w
+for f ∈ (:surface_integral, :surface_average)
+    @eval Calculate.$f(sim::Simulation, φ, patch; kw...) =
+        ((region, p) = of_region((r, x) -> has_patch(r, x) && has_field(r, φ), sim, patch); $f(region, φ, _patches(p); kw...))
 end
 
 """
-    volume_average(sim, field)
+    HeatFlow(patch; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
 
-The volume-weighted mean of the cell field `field` (a name) over the mesh, as `volume_average(region, φ)`.
+Monitor of the heat conducted out of the region through `patch`, `∫ -κ ∂T/∂n dA`, in W: the diffusive flux of its energy equation, which that
+equation balances. Column `Q`; series `postProcessing/heatflow_<patch>.csv`.
 """
-Calculate.volume_average(sim, field::Union{Symbol,Pair{Symbol,Symbol}}) =
-    ((r, n) = of_region(has_field, sim, field); Calculate.volume_average(r, _region_field(r, n)))
-
-function _region_field(region, name)
-    haskey(region.fields, name) || throw(ArgumentError(
-        "the region has no field $name; it has $(join(keys(region.fields), ", "))"))
-    region.fields[name]
+struct HeatFlow <: AbstractMonitor
+    patch::Symbol
 end
+watches(m::HeatFlow, r) = has_field(r.region, :T) && has_patch(r.region, m.patch)
+@maths function measure((; T, patch, area, self)::HeatFlow)
+    ϕ = diffusive_flux(T) # nothing where the energy is part of a state (`Godunov`)
+    q = isnothing(ϕ) ? -$(self.region.models.energy.kappaf)*normal_gradient(T) : $(ModelPhysics.heat_scale(self.region.models))*ϕ/area
+    (; Q=surface_integral(q, patch))
+end
+measure_units(::Bound{HeatFlow}) = (Q=SI.power,)
 
 # NEW SECTION. Values on one patch
 
 """
-    PatchField(region, patch, f)
+    PatchField(region, patch, φ)
 
-The values `f(face, data)` on the faces of `patch` (see [`surface_integral`](@ref)), with the patch name,
+The values of `φ` on the faces of `patch` (a field, formula or name as [`surface_integral`](@ref) takes them), with the patch name,
 its face range in the mesh of this rank and the time: `values` is an array on the device of the region.
-On a distributed mesh each rank holds its own faces; `sum(pf)`, `surface_integral(pf)` (area-weighted
-sum) and `surface_average(pf)` combine the ranks.
+On a distributed mesh each rank holds its own faces.
 """
-struct PatchField{V,R,T,G}
+struct PatchField{V,R,T}
     patch::Symbol
     faces::R
     time::T
     values::V
-    region::G
 end
-function PatchField(region::Region, patch::Symbol, f::F) where F
-    m = mesh(region)
-    faces = patch_faces(region, patch)
-    data = (; faces=m.faces, owner=m.boundary_cellsID)
-    PatchField(patch, faces, region.clock.time, patch_values(fID -> f(fID, data), faces, m.faces.area), region)
+function PatchField(region::Region, patch::Symbol, φ)
+    φ, faces = on_faces(region, φ), patch_faces(region, patch)
+    PatchField(patch, faces, region.clock.time, patch_values(f -> φ[f], faces, mesh(region).faces.area))
 end
 Fields.location(pf::PatchField) = AtPatch(pf.patch)
 Base.show(io::IO, pf::PatchField) = print(io, "PatchField(:", pf.patch, ", ", length(pf.faces), " faces, time=", pf.time, ")")
-
-Base.sum(pf::PatchField) = allreduce_sum(pf.region, isempty(pf.values) ? zero(eltype(pf.values)) : sum(pf.values))
-function surface_integral(pf::PatchField)
-    v, A, i0 = pf.values, mesh(pf.region).faces.area, first(pf.faces) - 1
-    allreduce_sum(pf.region, patch_sum(k -> v[k]*A[k + i0], 1:length(v), v))
-end
-surface_average(pf::PatchField) = surface_integral(pf)/
-    surface_integral(pf.region, pf.patch, (fID, d) -> one(eltype(d.faces.area)))

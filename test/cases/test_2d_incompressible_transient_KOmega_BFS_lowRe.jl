@@ -20,7 +20,6 @@ k_inlet = 1
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Transient(),
     flow = Incompressible(), material = Newtonian(nu=nu),
     turbulence = KOmega(),
     domain = mesh_dev
@@ -68,47 +67,34 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
-        relax       = 1.0,
+        solver      = Bicgstab(),
         rtol = 1e-3
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
-        relax       = 1.0,
+        solver      = Cg(),
         rtol = 1e-3
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
-        relax       = 1.0,
+        solver      = Bicgstab(),
         rtol = 1e-3
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
-        relax       = 1.0,
+        solver      = Bicgstab(),
         rtol = 1e-3
     )
 )
 
-runtime = Runtime(
-    iterations=100, dt=0.01)
+time = Transient(dt=0.01, iterations=100)
 
 # backend = CUDABackend(); workgroup = 32
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet), time = Euler())
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false));
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false));
 
 inlet = surface_average(sim, :U, :inlet)
 outlet = surface_average(sim, :U, :outlet)

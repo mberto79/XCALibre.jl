@@ -17,7 +17,6 @@ nu = 1e-3
 Re = (0.2*velocity[1])/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
@@ -42,19 +41,13 @@ BCs = (
 solvers = (
     U = SolverSetup(
         # float_type = Float32,
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # Jacobi # ILU0GPU
-        # smoother=JacobiSmoother(domain=mesh_dev, loops=10, omega=2/3),
-        convergence = 1e-7,
+        solver      = Bicgstab(),
         relax       = 0.8,
         rtol = 0.1
     ),
     p = SolverSetup(
         # float_type = Float32,
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), #NormDiagonal(), IC0GPU, Jacobi
-        # smoother=JacobiSmoother(domain=mesh_dev, loops=10, omega=2/3),
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.2,
         rtol = 0.01,
         itmax = 1000
@@ -68,11 +61,11 @@ schemes = (
     p = Schemes(gradient=gradScheme)
 )
 
-runtime = Runtime(iterations=500)
+time = Steady(iterations=500)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), algorithm = SIMPLE(ncorrectors = 0))
 
 GC.gc()
 
-@time sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500), format = OpenFOAM()), workgroup = workgroup))
+@time sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(500), format = OpenFOAM()), workgroup = workgroup))

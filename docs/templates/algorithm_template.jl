@@ -2,7 +2,7 @@
 # The whole contract is in `?AbstractAlgorithm`; XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
-import XCALibre.Driver: setup, start!, iterate!, built_on, slots, update_models!
+import XCALibre.Driver: iterate!, built_on, closes_pass
 
 # heat conduction ρcₚ ∂T/∂t = ∇·(k∇T), solved `sweeps` times per outer pass
 @kwdef struct SweptConduction <: AbstractAlgorithm
@@ -10,31 +10,17 @@ import XCALibre.Driver: setup, start!, iterate!, built_on, slots, update_models!
 end
 
 built_on(::Type{<:SweptConduction}) = :energy   # the part of Physics it solves
-slots(::Type{<:SweptConduction}) = (AfterFlow(),) # where the region's models are updated (energy: Conduction)
+closes_pass(::Type{<:SweptConduction}) = true # each pass updates the region's models (Conduction: the solid's k(T))
 
-# once, at bind: equations and work arrays; everything iterate! uses is returned here
-function setup(::SweptConduction, state)
-    (; model, config) = state                   # the case's Physics and Configuration
-    (; T) = model.energy
-    (; rhocp, kf) = model.material
-    T_eqn = Equation(Time(rhocp, T) - Laplacian(kf, T) == 0;
-        name=:T, region=state.region, bcs=config.boundaries.T, schemes=config.schemes.T,
-        solver=config.solvers.T)
-    (; T_eqn)
-end
-
-# first run only, before the first step: what the first iteration reads
-start!(solver::Bound{<:SweptConduction}) = nothing
-
-# one outer pass; the driver owns the clock, the log, stops and output
-function iterate!(solver::Bound{<:SweptConduction})
-    for _ ∈ 1:solver.params.sweeps
-        solve!(solver.T_eqn)
+# one outer pass; the signature names what it uses, of the case or its own. The driver owns the clock, the log, stops and output.
+# `start!`, written the same way, gives what the first iteration reads (a flux) where the fields of the case do not
+@maths function iterate!((; T, rhocp, kappaf, sweeps)::SweptConduction)
+    for _ ∈ 1:sweeps
+        solve!(Time(rhocp, T) - Laplacian(kappaf, T) == 0)
     end
-    update_models!(solver, AfterFlow())        # each model at its slot (Conduction: the solid's k(T))
 end
 
 # bind, run, step-by-step equals run!, with one and two outer passes per time step
 test_algorithm(SweptConduction(), () -> conduction_case(transient=true); outer_loops=(1, 2))
 
-# in a case: sim = Simulation(model, Configuration(; algorithm=SweptConduction(sweeps=3), ...); runtime); run!(sim); sim.log.T
+# in a case: sim = Simulation(model, Configuration(; algorithm=SweptConduction(sweeps=3), ...); time); run!(sim); sim.log.T

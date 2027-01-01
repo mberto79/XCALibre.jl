@@ -1,7 +1,7 @@
 export Wall
 
 """
-    Wall <: AbstractDirichlet
+    Wall <: AbstractPhysicalConstraint
 
 Wall boundary condition model for no-slip  or moving walls (linear motion). It should be applied to the velocity vector, and in most cases, its scalar variant should be applied to scalars.
 
@@ -23,8 +23,8 @@ units(::Type{<:Wall}) = (value=SI.of_field,)
 Wall(name::Symbol) = Wall(name, 0)
 
 # a velocity value is a no-slip or moving wall; on a scalar the wall is zero gradient
-@inline boundary_law(bc::Wall{<:Any,<:SVector}, face, data, step) = Value(bc.value)
-@inline boundary_law(bc::Wall{<:Any,<:Number}, face, data, step) = Gradient(0)
+@maths boundary_law((; value)::Wall{<:Any,<:SVector}) = Value(value)
+@maths boundary_law(::Wall{<:Any,<:Number}) = Gradient(0)
 impermeable(::Wall) = true
 # Wall(:wall) is zero gradient on a scalar field; a non-zero value there has no meaning
 specialise(bc::Wall{<:Any,<:Number}, E::Type{<:Number}) = iszero(bc.value) ? (@set bc.value = zero(E)) :

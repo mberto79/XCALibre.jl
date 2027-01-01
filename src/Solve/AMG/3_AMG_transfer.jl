@@ -35,20 +35,19 @@ function _add_amg!(hierarchy::AbstractAMGHierarchy, x, y)
     return x
 end
 
-function _matvec!(hierarchy::AMGHierarchy, y, A::AMGMatrixCSR, x)
+function _matvec!(hierarchy::AbstractAMGHierarchy, y, A, x)
     launch!(_amg_csr_matvec!, _m(A), y, _rowptr(A), _colval(A), _nzval(A), x)
     return y
 end
 
-function _matvec!(hierarchy::AbstractAMGHierarchy, y, A::Union{SparseXCSR,SparseMatricesCSR.SparseMatrixCSR}, x)
-    launch!(_amg_csr_matvec!, _m(A), y, _rowptr(A), _colval(A), _nzval(A), x)
-    return y
-end
-
-function _residual!(hierarchy::AbstractAMGHierarchy, r, A::Union{SparseXCSR,SparseMatricesCSR.SparseMatrixCSR}, x, b)
+function _residual!(hierarchy::AbstractAMGHierarchy, r, A, x, b)
     launch!(_amg_csr_residual!, _m(A), r, _rowptr(A), _colval(A), _nzval(A), x, b)
     return r
 end
+
+# r = b - A x₀; `start` holds it when the caller has taken it
+_start_residual!(hierarchy, r, A, x, b, ::Nothing) = _residual!(hierarchy, r, A, x, b)
+_start_residual!(hierarchy, r, A, x, b, start) = _copy_amg!(hierarchy, r, start)
 
 function _restrict!(hierarchy::AMGHierarchy, coarse_rhs, R, residual)
     _matvec!(hierarchy, coarse_rhs, R, residual)

@@ -1,76 +1,69 @@
-export FieldAverage
+export FieldAverage, AbstractAccumulator, add_sample!
 
 # NEW SECTION. Accumulators: running means of the samples taken in their window, weighted by time
 
-# a monitor that averages samples: FieldAverage, FieldRMS, ReynoldsStress; the constructor records the field's name
-# and the window, the simulation allocates what it declares and setup binds (fields `nothing` until then)
+"""
+    AbstractAccumulator
+
+Supertype of the monitors that average samples (`FieldAverage`, `FieldRMS`, `ReynoldsStress`), each weighted by its time step. One of your own names
+what it samples as `field` (a name or a formula of names), declares its means in `fields`, and moves them by the weight `α` of a sample:
+
+```julia
+struct Flatness <: AbstractAccumulator
+    field::Symbol
+end
+fields(::Flatness) = (m4=FieldSpec(ScalarField), m2=FieldSpec(ScalarField)) # of a fluctuation with no mean
+@maths function add_sample!((; m4, m2, field)::Flatness, α)
+    φ = quantity(field)
+    m4 .+= α*(φ^4 - m4)
+    m2 .+= α*(φ^2 - m2)
+end
+```
+
+The window, the time weights and the checkpoint are the framework's.
+"""
 abstract type AbstractAccumulator <: AbstractMonitor end
+function add_sample! end
 
 accumulates(::Type{<:AbstractAccumulator}) = true
-
-# a new simulation starts a new average; its arrays are carried from step to step
-function setup(m::AbstractAccumulator, region)
-    φ = _monitor_field(region, m)
-    b = _bound(m, φ, region)
-    foreach(((n, f),) -> restart_data!(region, n, f), accumulated_fields(b))
-    b
-end
-checkpoint_state(m::AbstractAccumulator) = (weight=m.weight[],)
-restore_state!(m::AbstractAccumulator, data) = (m.weight[] = data.weight; nothing)
+own_state(::AbstractAccumulator) = (weight=NamedValue(0.0),)
+Driver.define!(m::Bound{<:AbstractAccumulator}) = (Maths.define!(m -> add_sample!(m, 0), m); m)
 
 # each sample weighs the step it closes (one per iteration of a steady run); W accumulates on the host in Float64
-function update!(m::AbstractAccumulator, region)
-    w = Float64(region.clock.dt)
+function update!(m::Bound{<:AbstractAccumulator})
+    w = Float64(m.region.clock.dt)
     w > 0 || return nothing # a clock without a step (dt 0) would divide 0 by 0
-    W = m.weight[] += w
-    _accumulate!(m, eltype(first(parts(m.mean)).values)(w/W))
+    W = set!(m.weight, m.weight[] + w)[]
+    add_sample!(m, float_type(mesh(m.region))(w/W))
     nothing
 end
-
-# the cell field a monitor names; the field-object form reaches setup only outside run!(model, config)
-_monitor_field(region, m) = Driver.cell_field(m, _source(m), _region_field(region, _source(m)))
-_vector_field(m, φ) = φ isa VectorField ? φ :
-    throw(ArgumentError("$(nameof(typeof(m))) reads a vector field; $(m.field) is a $(nameof(typeof(φ)))"))
 
 # the field a monitor writes: its name, or the field's name and the suffix of its kind
 _default_name(name, field, suffix) = String(name)
 _default_name(::Nothing, field::Symbol, suffix) = string(field, suffix)
-# the field a monitor reads, by name
-_by_name(M, field::Symbol) = field
+_default_name(::Nothing, formula, suffix) = throw(ArgumentError("give the `name` of the field a monitor makes of a formula"))
+# the field a monitor reads: a name, or a formula of names
+_by_name(M, field::Union{Symbol,Formula}) = field
 _by_name(M, field) = throw(Removed08("$M(field object)", "give the field by name, `$M(:U)`"))
-# the name of the field a monitor reads, which its declared fields take the type of
-_source(m) = m.field
 
 # NEW SECTION. Field average
 
-struct FieldAverage{F,T,S,N} <: AbstractAccumulator
+struct FieldAverage{F} <: AbstractAccumulator
     field::F
     name::String
-    mean::T
-    start
-    stop
-    every
-    weight::N
-    source::S
 end
 
 """
-    FieldAverage(field::Symbol; name="<field>_mean", start=nothing, stop=nothing, every=Iterations(1))
+    FieldAverage(field; name="<field>_mean", start=nothing, stop=nothing, every=Iterations(1))
 
-Time average of the field `field` (e.g. `:U`), each time step weighted by its length (each iteration by one in
+Time average of the field `field`, by name (`:U`), or of a formula of names (`@field(:U ⋅ grad(:T))`, which needs a `name`), each time step weighted by its length (each iteration by one in
 steady runs), over the window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` or `nothing`). It is written with
 the results as the field `name`; `every` sets when it is updated outside the results, and has no effect on
 the average, which takes every step of its window. Given to `Simulation(model, config; monitors=...)`.
 """
-FieldAverage(field::Union{Symbol,AbstractField}; name=nothing, start=nothing, stop=nothing, every=nothing) =
-    FieldAverage(_by_name(:FieldAverage, field), _default_name(name, field, "_mean"), nothing, start, stop, every,
-        nothing, nothing)
+FieldAverage(field::Union{Symbol,AbstractField}; name=nothing, schedule...) =
+    Recorded(FieldAverage(_by_name(:FieldAverage, field), _default_name(name, field, "_mean")); schedule...)
 
-fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{_source(m)}),))
-_bound(m::FieldAverage, φ, region) = FieldAverage(m.field, m.name, shared_field(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), φ)
-
-_accumulate!(avg::FieldAverage, α) =
-    foreach((m, x) -> (@. m.values += α*(x.values - m.values)), parts(avg.mean), parts(avg.source))
-
-outputs(avg::FieldAverage) = (avg.name => avg.mean,)
-accumulated_fields(avg::FieldAverage) = (Symbol(avg.name) => avg.mean,)
+fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{:field}),))
+roles(::FieldAverage) = (:average,)
+@maths add_sample!((; average, field)::FieldAverage, α) = average .+= α*(quantity(field) - average)

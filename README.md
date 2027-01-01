@@ -48,43 +48,55 @@ To install XCALibre.jl directly from Github enter the following command (for the
 pkg> add XCALibre https://github.com/mberto79/XCALibre.jl.git
 ```
 
-A specific branch can be installed by providing the branch name precided by a `#`, for example, to install the `dev-0.3-main` branch enter
+A specific branch can be installed by providing the branch name preceded by a `#`, for example, to install the `main` branch enter
 
 ```julia
-pkg> add XCALibre https://github.com/mberto79/XCALibre.jl.git#dev-0.3-main
+pkg> add XCALibre https://github.com/mberto79/XCALibre.jl.git#main
 ```
 
 ## Main features
 
 
-* Multithreaded or GPU execution with support for multiple GPU backends  (NVidia, AMD and Intel) - as supported by [KernelAbstractions.jl](https://juliagpu.github.io/KernelAbstractions.jl/stable/) (except Apple hardware)
-* Ability to import *.unv* and OpenFOAM grids. Simulation results written in `VTK` or `OpenFOAM` file formats, allowing postprocessing in [ParaView](https://www.paraview.org/)
-* Incompressible and (weakly) compressible flow solvers
-* RANS and LES turbulence modelling (`KOmega` and `KOmegaLKE` for RANS and `Smagorinsky` for LES, for now!)
-* Energy modelling using Sensible Energy model
-* Classic boundary conditions, including Dirichlet, Neumann, Wall, Symmetry, etc.
-* User-defined boundary conditions as neural networks or user-defined functions (source/sink terms soon)
-* Easy to link with Julia ecosystem - making it easy to embed custom machine learning models, perform optimisation runs, etc. (see examples in the [documentation](https://mberto79.github.io/XCALibre.jl/stable/))
-* A good selection of discretisation schemes available e.g. Euler, Upwind, LUST, etc.
-* Simple API for defining new transport equations or solvers
+* Runs on CPU threads or GPUs (NVIDIA, AMD and Intel, through [KernelAbstractions.jl](https://juliagpu.github.io/KernelAbstractions.jl/stable/)), and on several nodes with MPI
+* Reads `.unv` and OpenFOAM meshes; writes `VTK` or `OpenFOAM` files for [ParaView](https://www.paraview.org/)
+* Incompressible, weakly compressible and compressible flows, pressure-based or density-based; two-phase flows, thin films, heat conduction and conjugate heat transfer
+* RANS (`KOmega`, `KOmegaSST`, `KOmegaLKE`) and LES (`Smagorinsky`, `WALE`, `KEquation`)
+* Time schemes up to fourth order with adaptive steps; exact restarts; monitors for forces, probes and averages
+* Derivatives of a run, and neural networks as models or boundary conditions
+* New models, equations, schemes and boundary conditions in a few lines, from a script or another package
 
-Code example
+A case:
 
 ```julia
-U_eqn = (
-          Time{schemes.U.time}(U)
-        + Divergence{schemes.U.divergence}(mdotf, U) 
-        - Laplacian{schemes.U.laplacian}(nueff, U) 
-        == 
-        -Source(∇p.result)
+using XCALibre
 
-      ) → VectorEquation(mesh)
+mesh = UNV2D_mesh("cylinder.unv", scale=0.001)
+model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=mesh)
+config = Configuration(
+    boundaries = (
+        U = [Dirichlet(:inlet, [0.5, 0.0, 0.0]), Zerogradient(:outlet), Wall(:cylinder, [0.0, 0.0, 0.0]), Symmetry(:bottom), Symmetry(:top)],
+        p = [Zerogradient(:inlet), Dirichlet(:outlet, 0.0), Wall(:cylinder), Symmetry(:bottom), Symmetry(:top)]),
+    schemes = (default = Schemes(),),
+    solvers = (default = SolverSetup(),),
+    initial = (U = [0.5, 0.0, 0.0], p = 0.0))
+sim = run!(Simulation(model, config; time=Transient(BDF2(); dt=5e-3, end_time=5.0)))
+```
+
+An equation of your own, a model like the ones of the package:
+
+```julia
+struct DiffusionDecay{T} <: AbstractModel
+    D::T
+    k::T
+end
+fields(::DiffusionDecay) = (φ = FieldSpec(ScalarField),)
+@maths update!((; φ, D, k)::DiffusionDecay) = solve!(Time(φ) - Laplacian(D, φ) + Si(k, φ) == 0)
 ```
 
 ## Main dependencies
 
 
-XCALibre.jl relies on the functionality provided by other packages from the Julia ecosystem. For a full list of direct dependencies please refer to the Project.toml file included with this repository. We are thankful to the teams that have helped develop and maintain every single of our dependencies. Major functionally is provided by the following:
+XCALibre.jl relies on the functionality provided by other packages from the Julia ecosystem. For a full list of direct dependencies please refer to the Project.toml file included with this repository. We are thankful to the teams that have helped develop and maintain every single of our dependencies. Major functionality is provided by the following:
 
 * KernelAbstractions.jl - provides a unified parallel programming framework for CPUs and GPUs
 * Krylov.jl - provides solvers for linear systems at the heart of XCALibre.jl

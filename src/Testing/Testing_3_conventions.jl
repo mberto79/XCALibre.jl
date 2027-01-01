@@ -13,8 +13,10 @@ const CONVENTION_RULES = (
     untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
     nested_index = "`@index` inside an expression or assigned into an array: bind it alone (`i = @index(Global)`); KernelAbstractions below 0.9.45 rejects the rest",
     periodic = "periodic name in solver or model code (src/Solvers, src/ModelPhysics): reach face pairs through the connection loop (Calculate_7_connections.jl)",
-    solver_kernel = "`@kernel` or `launch!` in solver or model code: write the maths with framework operations (`Equation` terms, field broadcast, `foreach_cell`/`foreach_face`); add the missing generic operation to the framework",
+    solver_kernel = "`@kernel` or `launch!` in solver or model code: write the maths, formulas and equations in a function marked `@maths`; add the missing generic operation to the framework",
+    loop_formula = "a loop (`@cells`, `@faces`, `foreach_cell`, `foreach_face`, `face_term!`) or a function over fields (`Formula(f, ...)`) in solver, model or monitor code: write the formula in a function marked `@maths`, a long or branching one with a function of numbers used with a dot; where one pass gives several results or iterates in a cell, say so in a comment above the loop, `# loop: ...`",
     mesh_traversal = "mesh connectivity (`ownerCells`, `cell_faces`, `cell_neighbours`, boundary cell tables) in solver or model code: use a framework operation over faces or cells",
+    unbound_interpolation = "`interpolate!` given its fields, scheme or mesh in solver or model code: name the face values in a function marked `@maths`, `mean(φ)`, `upwind(φ, ϕ)` or `convected(φ, ϕ)`",
     case_name = "function named after a case (`_internal`, `_boundary`, `kernel`, `2D`, `3D`): one generic operation that dispatches on the kind",
     matrix_leak = "sparse-matrix internals (`nzval`, `rowval`, `rowptr`, `colval`) outside src/Solve, src/Discretise, src/Equations, src/ModelFramework: use or add a matrix operation there",
     io_leak = "file-system call (`open`, `mkpath`, `isfile`, `readdir`, ...) outside src/IOFormats, src/Driver and the mesh readers: use or add an IO operation there",
@@ -25,14 +27,14 @@ const CONVENTION_RULES = (
 
 # rules checked only in files under one of these directories
 const _SOLVER_DIRS = ("Solvers", "ModelPhysics")
-const _RULE_DIRS = (periodic = _SOLVER_DIRS, solver_kernel = _SOLVER_DIRS, mesh_traversal = _SOLVER_DIRS)
+const _RULE_DIRS = (periodic = _SOLVER_DIRS, solver_kernel = _SOLVER_DIRS, loop_formula = (_SOLVER_DIRS..., "Postprocess"), mesh_traversal = _SOLVER_DIRS, unbound_interpolation = (_SOLVER_DIRS..., "Postprocess", "Driver", "Preprocess"))
 # rules checked only outside the home of their concern
 const _RULE_HOMES = (matrix_leak = ("Solve", "Discretise", "Equations", "ModelFramework"),
     io_leak = ("IOFormats", "Driver", "FoamMesh", "UNV2", "UNV3"), geometry_leak = ("Mesh",))
 const _MATRIX_INTERNALS = (:nzval, :rowval, :rowptr, :colval)
 const _FILE_CALLS = (:open, :mkpath, :mkdir, :isfile, :isdir, :readdir, :readlines, :rm, :mv, :cp)
 const _CONNECTIVITY = (:ownerCells, :face_ownerCells, :cell_faces, :cell_faces_range, :cell_neighbours, :cell_nsign,
-    :boundary_cells, :boundary_cellsID, :boundary_cell_faces, :boundary_cell_faces_range)
+    :boundary_cells, :boundary_cellsID, :boundary_cell_faces, :boundary_cell_faces_range, :cell_sides)
 const _CASE_NAME = r"_internal|_boundary|kernel|2D|3D"
 _in_scope(rule, file) = (!haskey(_RULE_DIRS, rule) || any(∈(splitpath(file)), _RULE_DIRS[rule])) &&
     (!haskey(_RULE_HOMES, rule) || !any(∈(splitpath(file)), _RULE_HOMES[rule]))
@@ -53,7 +55,8 @@ function check_conventions(path::AbstractString; exclude=())
         [joinpath(d, f) for (d, _, fs) ∈ walkdir(path) for f ∈ fs if endswith(f, ".jl")] : [path]
     for file ∈ sort(files)
         basename(file) ∈ exclude && continue
-        ex = Meta.parseall(read(file, String); filename=file)
+        text = read(file, String)
+        ex, lines = Meta.parseall(text; filename=file), split(text, '\n')
         signatures = IdDict{Expr,Nothing}() # a definition's own signature is not a call
         _walk(ex, 0) do e, line
             haskey(signatures, e) && return
@@ -63,12 +66,13 @@ function check_conventions(path::AbstractString; exclude=())
                 isnothing(call) || _duplicate!(hits, bodies, call, e, file, line)
             end
             rule = _rule(e)
-            isnothing(rule) || !_in_scope(rule, file) || push!(hits[rule], (file, line))
+            isnothing(rule) || !_in_scope(rule, file) || rule === :loop_formula && _has_reason(lines, line) || push!(hits[rule], (file, line))
         end
     end
     hits
 end
 
+_has_reason(lines, line) = line > 1 && startswith(lstrip(lines[line-1]), "# loop:")
 # a one-line body of some size (a formula, not a forward or a constant) that another function name already has
 function _duplicate!(hits, bodies, call, e, file, line)
     e.head === :(=) && call.args[1] isa Symbol || return
@@ -100,6 +104,7 @@ function _rule(e::Expr)
     e.head === :<: && last(e.args) === :AbstractFloat && return :abstractfloat_bound
     e.head === :macrocall && e.args[1] === Symbol("@generated") && return :generated
     e.head === :macrocall && e.args[1] === Symbol("@kernel") && return :solver_kernel
+    e.head === :macrocall && e.args[1] ∈ (Symbol("@cells"), Symbol("@faces")) && return :loop_formula
     e.head === :call && e.args[1] === :launch! && return :solver_kernel
     if e.head ∈ (:function, :(=)) && length(e.args) == 2
         call = _signature_call(e.args[1])
@@ -120,6 +125,8 @@ function _rule(e::Expr)
         e.args[1] === :Dict && length(e.args) == 1 && return :untyped_lookup
         e.args[1] ∈ _FILE_CALLS && return :io_leak
         e.args[1] === :cross && return :geometry_leak
+        e.args[1] === :interpolate! && length(e.args) > 2 && return :unbound_interpolation
+        e.args[1] ∈ (:foreach_cell, :foreach_face, :face_term!, :Formula) && return :loop_formula
     end
     e.head === :. && length(e.args) == 2 && e.args[2] isa QuoteNode && e.args[2].value ∈ _MATRIX_INTERNALS && return :matrix_leak
     e.head === :. && length(e.args) == 2 && e.args[2] == QuoteNode(:mesh) && return :mesh_read
@@ -131,6 +138,7 @@ function _rule(e::Expr)
     nothing
 end
 
+_is_mesh(a) = a ∈ (:mesh, :domain) || a isa Expr && (a.head === :. ? a.args[2] ∈ (QuoteNode(:mesh), QuoteNode(:domain)) : a.head === :call && a.args[1] === :mesh)
 _is_index(a) = a isa Expr && a.head === :macrocall && a.args[1] === Symbol("@index")
 _index_bound_alone(e) = e.head === :(=) && _is_index(e.args[2]) &&
     (e.args[1] isa Symbol || e.args[1] isa Expr && e.args[1].head === :tuple && all(a -> a isa Symbol, e.args[1].args))

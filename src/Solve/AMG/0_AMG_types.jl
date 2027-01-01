@@ -88,19 +88,23 @@ struct Pairwise <: AbstractAMGCoarsening
 end
 
 """
-    SmoothedAggregation(; threshold=0.0, weight=4/3, near_nullspace=nothing)
+    SmoothedAggregation(; threshold=0.0, weight=nothing, near_nullspace=nothing)
 
 Smoothed-aggregation AMG: aggregates of strongly coupled cells (`|aᵢⱼ|² ≥ threshold²·|aᵢᵢ aⱼⱼ|`) with
-a Jacobi-smoothed interpolation (`weight` scaled by the largest eigenvalue of D⁻¹A). Fewer
-iterations than `Pairwise` on hard symmetric problems, at a higher setup and memory cost.
+a Jacobi-smoothed interpolation (`weight` scaled by the largest eigenvalue of D⁻¹A, 0 for none). Fewer
+iterations than `Pairwise` on hard symmetric problems, at a higher setup and memory cost. By default `weight` is 4/3 for a
+symmetric matrix and 0 for one with convection: smoothing lowers the energy of the interpolation, which only a symmetric matrix has.
 """
 struct SmoothedAggregation{F,C} <: AbstractAMGCoarsening
     threshold::F
-    weight::F
+    weight::Union{Nothing,F}
     near_nullspace::C
 end
-SmoothedAggregation(; threshold=0.0, weight=4/3, near_nullspace=nothing) =
-    SmoothedAggregation(promote(float(threshold), float(weight))..., near_nullspace)
+function SmoothedAggregation(; threshold=0.0, weight=nothing, near_nullspace=nothing)
+    θ = float(threshold)
+    SmoothedAggregation(θ, isnothing(weight) ? nothing : oftype(θ, weight), near_nullspace)
+end
+smoothing_weight(c::SmoothedAggregation) = something(c.weight, oftype(c.threshold, 4/3))
 
 """
     RugeStuben(; threshold=0.25)
@@ -127,7 +131,7 @@ Adapt.@adapt_structure RugeStuben
     Chebyshev(; degree=3, eig_ratio=10.0, lambda_scale=1.1)
 
 Chebyshev polynomial smoother of the given `degree` on Jacobi-scaled levels, targeting the spectrum
-`[λmax/eig_ratio, λmax]` (λmax estimated per level, inflated by `lambda_scale`). Runs on CPU and GPU.
+`[λmax/eig_ratio, λmax]` (λmax bounded per level by the row sums of |D⁻¹A|, inflated by `lambda_scale`). Runs on CPU and GPU.
 """
 struct Chebyshev{F} <: AbstractAMGSmoother
     degree::Int
@@ -228,28 +232,35 @@ _post_sweeps(s::Sweeps, level) = min(s.post + s.grow * (level - 1), s.max)
 # NEW SECTION: AMG
 
 """
-    NativeAMG(; coarse=Direct(), scale_correction=true, fuse=0)
+    NativeAMG(; coarse=Direct(), scale_correction=nothing, near_null=nothing, fuse=0)
 
 Settings of XCALibre's own AMG (serial meshes) that have no PETSc counterpart:
 
 - `coarse`: coarsest-level solve, `Direct()`, `Smoothed(...)` or `Iterative(...)`
-- `scale_correction`: scale each coarse correction by the energy-optimal factor `(r·c)/(c·Ac)`
+- `scale_correction`: scale each coarse correction by the energy-optimal factor `(r·c)/(c·Ac)`; by default for a symmetric matrix
+  with every solver but `Bicgstab()`, whose recursion needs a linear preconditioner
+- `near_null`: sweeps of `Aw = 0` from `w = 1`; the coarse levels are those of `A⋅diag(w)`, so that the interpolation reproduces `w`, which varies
+  from cell to cell where convection compresses the flow. By default 5 for a matrix with convection and 0 for a symmetric one
 - `fuse`: with `Pairwise()`, the number of coarse levels below the finest that are not stored but
   applied through the finer matrix; saves memory at the cost of extra matrix products per V-cycle.
   Needs `Jacobi()` or `Chebyshev()`
 """
 struct NativeAMG{CS}
     coarse::CS
-    scale_correction::Bool
+    scale_correction::Union{Nothing,Bool}
+    near_null::Union{Nothing,Int}
     fuse::Int
 end
+scales_correction(n::NativeAMG) = something(n.scale_correction, true)
+const FOR_CONVECTION = (scale_correction=false, near_null=5) # what `nothing` is for a matrix that is not symmetric
 
-function NativeAMG(; coarse=Direct(), scale_correction=true, fuse=0)
+function NativeAMG(; coarse=Direct(), scale_correction=nothing, near_null=nothing, fuse=0)
     coarse isa AbstractAMGCoarseSolve ||
         throw(ArgumentError("NativeAMG coarse must be Direct(), Smoothed(...) or Iterative(...)"))
     coarse isa Smoothed && _check_smoothed_coarse(coarse)
     fuse >= 0 || throw(ArgumentError("NativeAMG fuse must be non-negative"))
-    return NativeAMG(coarse, Bool(scale_correction), Int(fuse))
+    something(near_null, 0) >= 0 || throw(ArgumentError("NativeAMG near_null must be non-negative"))
+    return NativeAMG(coarse, scale_correction, near_null, Int(fuse))
 end
 
 Smoothed(smoother=Chebyshev(degree=10); sweeps=1) =
@@ -270,8 +281,9 @@ momentum), `solver=Richardson()` for plain V-cycles.
 - `smoother`: `Jacobi()`, `Chebyshev()`, `GaussSeidel()`, `SymGaussSeidel()`, `SOR(ω)`, `SSOR(ω)`
 - `sweeps`: `n`, `(pre, post)` or [`Sweeps`](@ref); defaults to 2 for `Jacobi()`, 1 otherwise
 - `coarsest`: stop coarsening once a level has at most this many rows
-- `refresh`: the coarse levels are recomputed from the current matrix every `refresh` solves; the
-  aggregates and interpolation are kept while the sparsity pattern is unchanged
+- `refresh`: the coarse levels are recomputed from the current matrix every `refresh` solves, those of
+  one stage of a time step of an equation of diffusion alone (a pressure) counting once;
+  the aggregates and interpolation are kept while the sparsity pattern is unchanged
 - `native`: [`NativeAMG`](@ref) settings used on serial meshes only
 
 A serial mesh runs XCALibre's own AMG; a distributed mesh runs PETSc's GAMG with the same coarsening
@@ -307,6 +319,17 @@ end
 Adapt.adapt_structure(to, a::AMG) = _with_storage(AMG(adapt(to, a.coarsening); smoother=adapt(to, a.smoother),
     sweeps=a.sweeps, coarsest=a.coarsest, refresh=a.refresh, native=adapt(to, a.native)), _amg_storage(a))
 
+# the energy that a scaled correction and a smoothed interpolation minimise exists for a symmetric matrix alone; the recursion of Bicgstab needs a linear cycle
+function _for_matrix(a::A, solver, symmetric) where A<:AMG
+    (; coarse, scale_correction, near_null, fuse) = a.native
+    linear = !symmetric || solver isa Bicgstab
+    native = NativeAMG(coarse, linear ? something(scale_correction, FOR_CONVECTION.scale_correction) : scale_correction,
+        symmetric || solver isa Cg ? near_null : something(near_null, FOR_CONVECTION.near_null), fuse)
+    A(symmetric ? a.coarsening : _unsmoothed(a.coarsening), a.smoother, a.sweeps, a.coarsest, a.refresh, native)
+end
+_unsmoothed(c) = c
+_unsmoothed(c::SmoothedAggregation) = SmoothedAggregation(c.threshold, something(c.weight, zero(c.threshold)), c.near_nullspace)
+
 # storage precision of the coarse levels (Float64 = that of the equation); MixedF32 sets Float32
 _amg_storage(::AMG{C,S,N,TS}) where {C,S,N,TS} = TS
 _with_storage(a::AMG{C,S,N}, ::Type{TS}) where {C,S,N,TS} =
@@ -323,17 +346,15 @@ _coarse_direct_eltype(::Type{Float32}) = Float64
 _coarse_direct_eltype(::Type{T}) where {T} = T
 
 # an iterative coarse solve depends on the rhs, which breaks the fixed preconditioner Krylov needs
-_check_amg_solver(a::AMG, solver) = _check_amg_solver(a.native.coarse, solver)
+function _check_amg_solver(a::AMG, solver)
+    solver isa Cg && something(a.native.near_null, 0) > 0 && throw(ArgumentError("NativeAMG(near_null=...) shapes the coarse levels of a " *
+        "matrix that is not symmetric: use solver=Bicgstab() or Richardson()"))
+    _check_amg_solver(a.native.coarse, solver)
+end
 _check_amg_solver(::Iterative, ::Union{Cg,Bicgstab}) = throw(ArgumentError(
     "NativeAMG(coarse=Iterative(...)) needs solver=Richardson(): an iterative coarse solve depends on the " *
     "right-hand side, which a Krylov preconditioner must not"))
 _check_amg_solver(coarse, solver) = solver
-
-_amg_solver_name(::Richardson) = "richardson"
-_amg_solver_name(::Cg) = "cg"
-_amg_solver_name(::Bicgstab) = "bicgstab"
-
-
 
 struct AMGMatrixCSR{RP,CV,NZ}
     rowptr::RP
@@ -353,12 +374,6 @@ _n(A::AMGMatrixCSR) = A.n
 _rowptr(A::AMGMatrixCSR) = A.rowptr
 _colval(A::AMGMatrixCSR) = A.colval
 _nzval(A::AMGMatrixCSR) = A.nzval
-_rowptr(A::SparseXCSR) = parent(A).rowptr
-_colval(A::SparseXCSR) = parent(A).colval
-_nzval(A::SparseXCSR) = parent(A).nzval
-_rowptr(A::SparseMatricesCSR.SparseMatrixCSR) = A.rowptr
-_colval(A::SparseMatricesCSR.SparseMatrixCSR) = A.colval
-_nzval(A::SparseMatricesCSR.SparseMatrixCSR) = A.nzval
 
 struct AMGGalerkinCache{I,W}
     targets::Vector{I}
@@ -387,6 +402,7 @@ mutable struct AMGLevel{MA,MP,MR,VD,VI,VX,T}
     x::VX
     tmp::VX
     direction::VX
+    product::VX
     aggregate_ids::VI
     lambda_max::T
     level_id::Int
@@ -395,15 +411,14 @@ end
 
 Adapt.@adapt_structure AMGLevel
 
-mutable struct AMGCPUCoarseLevel{MA,MC,MI,VX,LUF,QRF}
+mutable struct AMGCPUCoarseLevel{MA,MC,MI,VX,LUF}
     A::MA
     Acsc::MC
     csc_nzval_index::MI
     rhs::VX
     x::VX
     lu_factor::LUF
-    qr_factor::QRF
-    use_qr::Bool
+    shift::Float64 # added to the diagonal of `Acsc`, see `_coarse_lu!`
 end
 
 mutable struct AMGHierarchy{LD,LH,CC,B,RP,CP} <: AbstractAMGHierarchy
@@ -430,7 +445,6 @@ end
 mutable struct AMGWorkspace{H,V,T,RH} <: AbstractAMGWorkspace
     hierarchy::H
     refresh_count::Int
-    solution::V
     residual::V
     correction::V
     search::V
@@ -438,10 +452,13 @@ mutable struct AMGWorkspace{H,V,T,RH} <: AbstractAMGWorkspace
     q::V
     # BiCGStab only, zero-length in other modes (see `_workspace`). None may alias:
     # `shadow` is held fixed for the whole solve, `t = A*M^-1*s` is a second matvec
-    # target, and `svec` must not be `solution`, which `solve_system!` solves in place.
+    # target.
     shadow::V
     t::V
     svec::V
+    # w and the values of A⋅diag(w), see `_shaped!`; empty while the interpolation is of constants
+    near_null::V
+    shaped::V
     iterations::Int
     converged::Bool
     last_relative_residual::T
@@ -470,24 +487,19 @@ function _empty_amg_level(backend, ::Type{T}, ::Type{TI}=Int) where {T,TI}
     x = KernelAbstractions.zeros(backend, T, 0)
     tmp = KernelAbstractions.zeros(backend, T, 0)
     direction = KernelAbstractions.zeros(backend, T, 0)
+    product = KernelAbstractions.zeros(backend, T, 0)
     aggregate_ids = KernelAbstractions.zeros(backend, TI, 0)
-    return AMGLevel(A, P, R, diag, invdiag, diag_index, rhs, x, tmp, direction, aggregate_ids, zero(T), 0, false)
-end
-
-function _placeholder_lu_qr(::Type{T}) where {T}
-    A = sparse([1], [1], [one(T)], 1, 1)
-    return lu(A), qr(A)
+    return AMGLevel(A, P, R, diag, invdiag, diag_index, rhs, x, tmp, direction, product, aggregate_ids, zero(T), 0, false)
 end
 
 function _empty_cpu_coarse_level(::Type{T}, ::Type{TI}=Int) where {T,TI}
     TC = _coarse_direct_eltype(T)
-    lu_factor, qr_factor = _placeholder_lu_qr(TC)
     A = AMGMatrixCSR(TI[1, 1], TI[], T[], 1, 1)
     Acsc = sparse([1], [1], [one(TC)], 1, 1)
     csc_nzval_index = Int[]
     rhs = zeros(TC, 1)
     x = zeros(TC, 1)
-    return AMGCPUCoarseLevel(A, Acsc, csc_nzval_index, rhs, x, lu_factor, qr_factor, false)
+    return AMGCPUCoarseLevel(A, Acsc, csc_nzval_index, rhs, x, lu(Acsc), 0.0)
 end
 
 function _empty_hierarchy(backend, ::Type{T}, ::Type{TS}=T, ::Type{TI}=Int) where {T,TS,TI}
@@ -541,14 +553,15 @@ function _workspace(amg::AMG, b, ::Type{TI}=Int; solver=Cg()) where {TI<:Integer
         _amg_empty_hierarchy(amg_hierarchy_kind(amg, backend), backend, T, TS, TI, amg.smoother),
         0,
         similar(x),
-        similar(x),
-        similar(x),
+        solver isa Cg ? similar(x, 0) : similar(x), # correction
         similar(x),
         similar(x),
         similar(x),
         bicg_vec(),   # shadow (BiCGStab)
         bicg_vec(),   # t      (BiCGStab)
         bicg_vec(),   # svec   (BiCGStab)
+        similar(x, 0),
+        similar(x, 0),
         0,
         false,
         zero(T),

@@ -30,7 +30,6 @@ noflow = [0.0, 0.0, 0.0]
 
 function run_transient_cylinder(energy, he_inlet; tscheme=Euler)
     model = Physics(
-        time = Transient(),
         flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
         energy = energy,
         domain = mesh_dev
@@ -51,7 +50,7 @@ function run_transient_cylinder(energy, he_inlet; tscheme=Euler)
                 Zerogradient(:top),
                 Zerogradient(:bottom)
             ],
-            he = [
+            T = [
                 he_inlet,
                 Zerogradient(:outlet),
                 Zerogradient(:cylinder),
@@ -61,32 +60,32 @@ function run_transient_cylinder(energy, he_inlet; tscheme=Euler)
         )
 
     solvers = (
-        U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.8, rtol=1e-2),
-        p = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.3, limit=(0.1*p_inf, 10*p_inf), rtol=1e-2),
-        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.5, rtol=1e-2)
+        U = SolverSetup(solver=Bicgstab(), relax=0.8, rtol=1e-2),
+        p = SolverSetup(solver=Bicgstab(), relax=0.3, rtol=1e-2),
+        T = SolverSetup(solver=Bicgstab(), relax=0.5, rtol=1e-2)
     )
 
     schemes = (
         U = Schemes(divergence=Upwind(), gradient=Gauss()),
         p = Schemes(gradient=Gauss()),
-        he = Schemes(divergence=Upwind(), gradient=Gauss())
+        T = Schemes(divergence=Upwind(), gradient=Gauss())
     )
 
-    runtime = Runtime(iterations=30, dt=1e-6)
-    config = Configuration(; solvers, schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), time = tscheme())
+    time = Transient(tscheme(); dt=1e-6, iterations=30)
+    config = Configuration(; algorithm=CPISO(p_limits=(0.1*p_inf, 10*p_inf)), solvers, schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf))
 
     GC.gc()
 
-    run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(31)), workgroup = workgroup, progress = false, overwrite = true))
+    run!(Simulation(model, config; time = time, output = Output(every = Iterations(31)), workgroup = workgroup, progress = false, overwrite = true))
 end
 
 simSE = run_transient_cylinder(
     SensibleEnthalpy(Tref=Tref, T_limits=(100.0, 3000.0)),
-    FixedTemperature(:inlet, T_inf)
+    Dirichlet(:inlet, T_inf)
 )
 simIE = run_transient_cylinder(
     InternalEnergy(Tref=Tref, T_limits=(100.0, 3000.0)),
-    FixedTemperature(:inlet, T_inf)
+    Dirichlet(:inlet, T_inf)
 )
 
 @testset "physical" begin
@@ -115,7 +114,7 @@ end
     # like Euler, so correct_mass_flux! must remain correct with it).
     simCN = run_transient_cylinder(
         SensibleEnthalpy(Tref=Tref, T_limits=(100.0, 3000.0)),
-        FixedTemperature(:inlet, T_inf),
+        Dirichlet(:inlet, T_inf),
         tscheme = CrankNicolson
     )
     @test all(isfinite, simCN.log.Ux.initial_residual)

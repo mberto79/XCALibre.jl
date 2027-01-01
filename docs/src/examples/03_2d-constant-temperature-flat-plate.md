@@ -22,7 +22,7 @@ The correlation is valid for Prandtl numbers greater than 0.6.
 | -------  | ---------- |
 | ``U``   |  Dirichlet ([0.2, 0.0, 0.0] m/s)   |
 | ``p``   |  Extrapolated (Zero-gradient)      |
-| ``T ``  |  FixedTemperature (300.0 K)    |
+| ``T ``  |  Dirichlet (300.0 K)    |
 
 ### Wall
 
@@ -31,7 +31,7 @@ The correlation is valid for Prandtl numbers greater than 0.6.
 | -------  | ---------- |
 | ``U``   |  No-slip wall   |
 | ``p``   |  Extrapolated (Zero-gradient)      |
-| ``T ``  |  FixedTemperature (310.0 K)    |
+| ``T ``  |  Dirichlet (310.0 K)    |
 
 ### Outlet
 
@@ -95,7 +95,6 @@ gamma = 1.4
 Pr = 0.7
 
 model = Physics(
-    time = Steady(),
     flow = WeaklyCompressible(), material = IdealGas(
         nu = nu,
         cp = cp,
@@ -119,46 +118,40 @@ BCs = (
             Wall(:wall),
             Symmetry(:top)
         ],
-        he = [
-            FixedTemperature(:inlet, 300.0),
+        T = [
+            Dirichlet(:inlet, 300.0),
             Extrapolated(:outlet),
-            FixedTemperature(:wall, 310.0),
+            Dirichlet(:wall, 310.0),
             Symmetry(:top)
         ],
     )
 
 schemes = (
     U = Schemes(divergence=Linear()),
-    p = Schemes(divergence=Linear()),
-    he = Schemes(divergence=Linear())
+    p = Schemes(),
+    T = Schemes(divergence=Linear())
 )
 
 solvers = (
     U = SolverSetup(
         solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 1e-1
     ),
     p = SolverSetup(
         solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.3,
         rtol = 1e-1
     ),
-    he = SolverSetup(
+    T = SolverSetup(
         solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 1e-1
     )
 )
 
-runtime = Runtime(iterations=1000)
-runtime = Runtime(iterations=1) # hide
+time = Steady(iterations=1000)
+time = Steady(iterations=1) # hide
 
 
 config = Configuration(
@@ -169,7 +162,7 @@ GC.gc()
 
 output = Output(every = Iterations(1000))
 output = nothing # hide
-sim = run!(Simulation(model, config; runtime, output))
+sim = run!(Simulation(model, config; time, output))
 HTML("") # hide
 ```
 

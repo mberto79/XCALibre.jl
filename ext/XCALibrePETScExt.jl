@@ -3,8 +3,8 @@ module XCALibrePETScExt
 using XCALibre, MPI, PETSc
 using PETSc: LibPETSc
 using XCALibre.Distribute
-import XCALibre.Distribute: PETScSolver, passemble!, prhs!, psolve!, psolve_transpose!, piterations, pconverged,
-    _parallel_partition
+import XCALibre.Distribute: PETScSolver, passemble!, owe_renewal!, prhs!, psolve!, psolve_transpose!, piterations, pconverged,
+    _parallel_partition, _options_for
 import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, checkpoint_state, restore_state!
 using XCALibre.ModelFramework: BinaryState
 import XCALibre.Multithread: value_type
@@ -119,6 +119,7 @@ struct XPETScSolver{PL,TM,TV,TK,SY,FI,NZ} <: Distribute.AbstractDistributedSolve
     bptr::Base.RefValue{Ptr{Cvoid}} # b's array, set by passemble! and placed by the next solve
     setup_every::Int   # rebuild the PC every N solves (1 = every solve, PETSc default)
     nsolve::Base.RefValue{Int}
+    owed::Base.RefValue{Bool} # a renewal of the PC was asked for and no assembly has made it
     assembled::Base.RefValue{NZ} # the values passemble! last set
     pc_nzval::NZ       # the values the PC was last built from (empty when it is built every solve)
     name::String       # equation label and method, for reporting unconverged solves
@@ -161,11 +162,6 @@ function _check_gamg_ids(version, ::Type{TR}, opts, N) where TR
         "FullPrecision() on a Float64 mesh, use another preconditioner (e.g. Jacobi()), or use " *
         "a PETSc development build (3.26.99 or later), which keeps the ids as integers.")
 end
-
-# a String reaches every solve; a NamedTuple keyed by equation name (checked when the simulation binds) adds
-# per-equation options after `all`
-_options_for(o::AbstractString, label) = String(o)
-_options_for(o::NamedTuple, label) = strip(string(get(o, :all, ""), " ", isempty(label) ? "" : get(o, Symbol(label), "")))
 
 # hypre's memory-location query reports device memory on every build (a CPU-only hypre maps device
 # memory to the host), so the execution policy (HYPRE_EXEC_DEVICE = 1) is the real answer. Querying
@@ -384,7 +380,7 @@ function _petsc_solver(A, dmesh::DistributedMesh, setup; comm, block=1, petsc_op
         (isempty(extra) ? "" : " " * join(("$k=$v" for (k, v) ∈ pairs(extra)), " "))
     setup_every = _pc_refresh(pc)
     XPETScSolver(petsclib, Amat, b, x, ksp, n, sync, fill, _petsc_sym(petsclib, vec.place),
-        _petsc_sym(petsclib, vec.reset), Ref(C_NULL), setup_every, Ref(0), Ref(nzval),
+        _petsc_sym(petsclib, vec.reset), Ref(C_NULL), setup_every, Ref(0), Ref(true), Ref(nzval),
         similar(nzval, setup_every > 1 ? length(nzval) : 0),
         XCALibre.Solve._solve_name(setup, _in_region(label)), (atol=Float64(atol), rtol=Float64(rtol)), report,
         MPI.Comm_rank(comm) == 0, Ref(0.0), Ref(0), stop)
@@ -751,14 +747,17 @@ function _set_values!(petsclib, A, nzval::Vector{T}, sync, f::_SplitFill) where 
     LibPETSc.MatAssemblyEnd(petsclib, A, LibPETSc.MAT_FINAL_ASSEMBLY)
 end
 
-passemble!(s::XPETScSolver, eqn, partition; component=nothing) =
-    passemble!(s, _nzval(_A(eqn)), _b(eqn, component))
+passemble!(s::XPETScSolver, eqn, partition; component=nothing, renew=true) =
+    passemble!(s, _nzval(_A(eqn)), _b(eqn, component); renew)
 
-function passemble!(s::XPETScSolver, nzval::AbstractVector, b::AbstractVector)
+function passemble!(s::XPETScSolver, nzval::AbstractVector, b::AbstractVector; renew=true)
     _set_matrix!(s, nzval)
-    _maybe_freeze_pc!(s)
+    renew |= s.owed[] || !(s.stop.explicit || s.stop.rowscale) # the stopping norm is that of the PC
+    s.owed[] = false
+    _reuse_pc!(s, !(renew && _pc_due!(s)))
     prhs!(s, b)
 end
+owe_renewal!(s::XPETScSolver) = s.owed[] = true
 prhs!(s::XPETScSolver, b) = (s.bptr[] = _raw_ptr(b); s)
 
 function _set_matrix!(s::XPETScSolver, nzval)
@@ -815,26 +814,27 @@ function _with_placed(f, s::XPETScSolver, x)
     x
 end
 
-# rebuild the PC every `setup_every` matrices; apply the frozen (cheap-to-apply) hierarchy in between.
-# Krylov still uses the updated matrix, so it converges to the current system's solution.
-function _maybe_freeze_pc!(s::XPETScSolver)
-    s.setup_every <= 1 && return
+# the PC is rebuilt every `setup_every` renewals and applied as it is in between; Krylov still uses the updated matrix,
+# so it converges to the current system's solution
+function _pc_due!(s::XPETScSolver)
+    s.setup_every <= 1 && return true
     n = s.nsolve[]; s.nsolve[] = n + 1
-    rebuild = n % s.setup_every == 0
-    rebuild && copyto!(s.pc_nzval, s.assembled[])
-    LibPETSc.KSPSetReusePreconditioner(s.petsclib, s.ksp, rebuild ? LibPETSc.PETSC_FALSE : LibPETSc.PETSC_TRUE)
+    due = n % s.setup_every == 0
+    due && copyto!(s.pc_nzval, s.assembled[])
+    due
 end
+_reuse_pc!(s, reuse) = LibPETSc.KSPSetReusePreconditioner(s.petsclib, s.ksp, reuse ? LibPETSc.PETSC_TRUE : LibPETSc.PETSC_FALSE)
 
 # a frozen PC lags the matrix by up to `setup_every` solves: restored, it is built again from the values it was built from
 checkpoint_state(s::XPETScSolver) = s.setup_every > 1 ? (; nsolve=s.nsolve[], pc_nzval=BinaryState(copy(s.pc_nzval))) : nothing
 function restore_state!(s::XPETScSolver, data::NamedTuple)
-    s.nsolve[] = data.nsolve
+    s.nsolve[] = data.nsolve; s.owed[] = true
     data.nsolve % s.setup_every == 0 && return nothing # the next solve builds it
     copyto!(s.pc_nzval, data.pc_nzval[])
     _set_matrix!(s, s.pc_nzval)
     pc = Ref(C_NULL)
     _ptr_call(_petsc_sym(s.petsclib, :KSPGetPC), s.ksp.ptr, pc) == 0 || error("PETSc: KSPGetPC failed")
-    LibPETSc.KSPSetReusePreconditioner(s.petsclib, s.ksp, LibPETSc.PETSC_FALSE)
+    _reuse_pc!(s, false)
     _sync(s.sync)
     GC.@preserve(s, ccall(_petsc_sym(s.petsclib, :PCSetUp), Cint, (Ptr{Cvoid},), pc[])) == 0 || error("PETSc: PCSetUp failed")
     nothing

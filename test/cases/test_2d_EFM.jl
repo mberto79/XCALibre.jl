@@ -84,7 +84,6 @@ model = Physics(
         beta=β,
         theta_m=θm,
         gravity=gravity_vector,),
-    time = Transient(),
     material = Newtonian(; nu = nu, rho = rho_l),
     domain = mesh_dev
 );
@@ -120,18 +119,12 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Options: Gmres()
-        preconditioner = Jacobi(), # Options: NormDiagonal()
-        convergence = 1e-11,
-        relax       = 1.0,
+        solver      = Bicgstab(),
         rtol = 0.0,
         atol = 1e-8
     ),
     h = SolverSetup(
-        solver      = Bicgstab(), # Options: Cg(), Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # Options: NormDiagonal()
-        convergence = 1e-11,
-        relax       = 1.0,
+        solver      = Bicgstab(),
         rtol = 0.0,
         atol = 1e-8
     )
@@ -148,18 +141,15 @@ else
     Δt
 end
 
-runtime = Runtime(
-    iterations=EFM_ITERS,
-    dt=time_stepping,
-)
+time = Transient(dt=time_stepping, iterations=EFM_ITERS)
 
 h_init = 0.0;
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0,0,0], h = h_init), time = Euler(), algorithm = FilmPISO(inner_loops = 2));
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0,0,0], h = h_init), algorithm = FilmPISO(inner_loops = 2));
 
 GC.gc(true)
 
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, progress = false));
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = workgroup, progress = false));
 
 h = sim[:h].values
 @test all(isfinite, h)

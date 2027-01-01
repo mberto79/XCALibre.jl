@@ -12,7 +12,6 @@ velocity = [1.0, 0.0, 0.0]
 nu = 1e-3
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=nu),
     domain = mesh_dev
     )
@@ -39,24 +38,18 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax = 0.7
     ),
     p = SolverSetup(
-        solver = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax = 0.3
     )
 )
 
-runtime = Runtime(iterations=100)
+time = Steady(iterations=100)
 
 # Start from a divergence-free potential-flow field (from rest by default; from_rest=false
 # projects the initial guess). The potential boundary conditions are inferred from those of p.
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = PotentialFlow(ncorrectors=5), p = 0.0))
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup))

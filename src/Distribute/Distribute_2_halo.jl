@@ -1,6 +1,6 @@
 export HaloExchange, halo_exchange!
 
-# halo schedule with one buffer pair per neighbour (width: the component arrays of a message) and
+# halo schedule with one buffer pair per neighbour (width: the numbers an entry of a message holds) and
 # persistent MPI requests bound to them, so repeat exchanges only start and wait
 struct HaloExchange{TF,VI,VB}
     comm::MPI.Comm
@@ -18,8 +18,8 @@ struct HaloExchange{TF,VI,VB}
 end
 
 # index and buffer arrays follow the mesh's own arrays, so a mesh fixes its halo type before any exchange
-_halo_index(mesh, n) = similar(mesh.cell_nodes, n)
-_halo_buffer(mesh, n) = similar(mesh.cell_volume, value_type(mesh), n)
+_halo_index(mesh, n) = similar(mesh.boundary_cellsID, n)
+_halo_buffer(mesh, n) = similar(mesh.faces.area, value_type(mesh), n)
 _halo_type(mesh) = HaloExchange{value_type(mesh), typeof(_halo_index(mesh, 0)), typeof(_halo_buffer(mesh, 0))}
 
 # cuda_aware=false forces host staging on a GPU mesh (path comparison / non-aware MPI); the
@@ -54,19 +54,38 @@ end
 
 # NEW SECTION: pack/unpack kernels
 
-Base.@propagate_inbounds _load!(buf, a::Tuple, c, o) = (buf[o + 1] = first(a)[c]; _load!(buf, Base.tail(a), c, o + 1))
+# numbers an entry of the arrays of a message holds: an array may be of static vectors
+_width(x) = _numbers(arrays(x))
+_numbers(a::Tuple) = _numbers(eltype(first(a))) + _numbers(Base.tail(a))
+_numbers(::Tuple{}) = 0
+_numbers(::Type{<:Number}) = 1
+_numbers(::Type{E}) where E<:SVector = length(E)
+
+Base.@propagate_inbounds function _load!(buf, a::Tuple, c, o)
+    v = first(a)[c]
+    for k ∈ 1:length(v)
+        buf[o + k] = v[k]
+    end
+    _load!(buf, Base.tail(a), c, o + length(v))
+end
 _load!(buf, ::Tuple{}, c, o) = nothing
-Base.@propagate_inbounds _store!(a::Tuple, buf, c, o) = (first(a)[c] = buf[o + 1]; _store!(Base.tail(a), buf, c, o + 1))
+Base.@propagate_inbounds function _store!(a::Tuple, buf, c, o)
+    E = eltype(first(a))
+    first(a)[c] = _entry(E, buf, o)
+    _store!(Base.tail(a), buf, c, o + _numbers(E))
+end
 _store!(::Tuple{}, buf, c, o) = nothing
+Base.@propagate_inbounds _entry(::Type{<:Number}, buf, o) = buf[o + 1]
+Base.@propagate_inbounds _entry(::Type{E}, buf, o) where E<:SVector = E(ntuple(k -> buf[o + k], Val(length(E))))
 
 @kernel function _pack!(buf, arrays, idx)
     i = @index(Global)
-    @inbounds _load!(buf, arrays, idx[i], length(arrays)*(i - 1))
+    @inbounds _load!(buf, arrays, idx[i], _numbers(arrays)*(i - 1))
 end
 
 @kernel function _unpack!(arrays, buf, idx)
     i = @index(Global)
-    @inbounds _store!(arrays, buf, idx[i], length(arrays)*(i - 1))
+    @inbounds _store!(arrays, buf, idx[i], _numbers(arrays)*(i - 1))
 end
 
 # adjoint scatter: same owned cell may receive from several neighbours concurrently

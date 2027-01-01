@@ -9,23 +9,6 @@ Smagorinsky LES model: `nut = (CΔ)²|S|√2`. Owns `nut` and `nutf` (derived).
     C::T = 0.15
 end
 
-fields(::Smagorinsky) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false))
+fields(::Smagorinsky) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = face_values(FaceScalarField, :nut; units=SI.kinematic_viscosity))
 
-dependencies(::Type{<:Smagorinsky}) = (:U,)
-
-function setup(model::Smagorinsky, state)
-    (; U, nut, nutf, region) = state
-    Δ = _filter_width2(region, model.C)
-    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
-end
-
-update!(model::Bound{<:Smagorinsky}) = derived!(model)
-
-function derived!(model::Bound{<:Smagorinsky})
-    (; nut, nutf, Δ, ∇U, region) = model
-    ∇Ur = ∇U.result
-    foreach_cell(nut) do i
-        nut[i] = Δ[i]*sqrt(_S2(∇Ur[i])) # Δ is (CΔ)²
-    end
-    interpolate!(model.nutface)
-end
+@maths derived!((; nut, U, C, filter_width)::Smagorinsky) = nut .= (C*filter_width)^2*sqrt(2*magsqr(symm(grad(U))))

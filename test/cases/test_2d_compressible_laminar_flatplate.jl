@@ -19,7 +19,6 @@ Twall = 310.0
 
 function run_variant(viscosity; iterations=50)
     model = Physics(
-        time = Steady(),
         flow = WeaklyCompressible(), material = IdealGas(; viscosity..., cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
         energy = SensibleEnthalpy(Tref=288.15),
         domain = mesh_dev
@@ -37,31 +36,31 @@ function run_variant(viscosity; iterations=50)
                 Wall(:wall),
                 Symmetry(:top)
             ],
-            he = [
-                FixedTemperature(:inlet, Tin),
+            T = [
+                Dirichlet(:inlet, Tin),
                 Extrapolated(:outlet),
-                FixedTemperature(:wall, Twall),
+                Dirichlet(:wall, Twall),
                 Symmetry(:top)
             ],
         )
     schemes = (
         U = Schemes(divergence=Linear()),
-        p = Schemes(divergence=Linear()),
-        he = Schemes(divergence=Linear())
+        p = Schemes(),
+        T = Schemes(divergence=Linear())
     )
     solvers = (
-        U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.7, rtol=1e-1),
-        p = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-7, relax=0.3, rtol=1e-2),
-        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.7, rtol=1e-1)
+        U = SolverSetup(solver=Bicgstab(), relax=0.7, rtol=1e-1),
+        p = SolverSetup(solver=Cg(), relax=0.3, rtol=1e-2),
+        T = SolverSetup(solver=Bicgstab(), relax=0.7, rtol=1e-1)
     )
-    runtime = Runtime(iterations=iterations)
+    time = Steady(iterations=iterations)
     config = Configuration(
         solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 100000.0, T = Tin))
 
     GC.gc()
 
 
-    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(iterations)), workgroup = workgroup, progress = false, overwrite = true))
+    sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(iterations)), workgroup = workgroup, progress = false, overwrite = true))
 
     inlet = surface_average(sim, :U, :inlet)
     outlet = surface_average(sim, :U, :outlet)

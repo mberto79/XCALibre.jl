@@ -1,40 +1,47 @@
-using XCALibre
+_mu_high_fidelity(fluid::Union{H2,H2_para}, T, rho) = mu_high_fidelity_H2(T, rho)
+_mu_high_fidelity(fluid::N2, T, rho) = mu_high_fidelity_N2(T, rho)
 
-#= 
-    Current logic works in a way that when we are outside of saturation region - solver returns one physical density,
-    and the other one is a reference at saturation. Lee model is required to bring it back to physical state. 
-=#
+_thermal_conductivity(fluid::Union{H2,H2_para}, args...) = thermal_conductivity_H2(fluid, args...)
+_thermal_conductivity(fluid::N2, args...) = thermal_conductivity_N2(args...)
 
+"""
+    HelmholtzEnergy(name=N2())(T, p)
 
-_eos_wrapper(fluid::Union{H2,H2_para}, T, P) = XCALibre.ModelPhysics.EOS_wrapper_H2(fluid, T, P)
-_eos_wrapper(fluid::N2, T, P) = XCALibre.ModelPhysics.EOS_wrapper_N2(fluid, T, P)
-
-_mu_high_fidelity(fluid::Union{H2,H2_para}, T, rho) = XCALibre.ModelPhysics.mu_high_fidelity_H2(T, rho)
-_mu_high_fidelity(fluid::N2, T, rho) = XCALibre.ModelPhysics.mu_high_fidelity_N2(T, rho)
-
-_thermal_conductivity(fluid::Union{H2,H2_para}, args...) = XCALibre.ModelPhysics.thermal_conductivity_H2(fluid, args...)
-_thermal_conductivity(fluid::N2, args...) = XCALibre.ModelPhysics.thermal_conductivity_N2(args...)
-
-
-# This function is called per cell by kernel
-(eos::HelmholtzEnergy)(T_input, P_input) = begin # beta0 value is not tested
-    rho0, cv0, cp0, kT0, kT_ref, internal_energy0, 
-            enthalpy0, entropy0, beta0, latentHeat0, T_sat0 = _eos_wrapper(eos.name, T_input, P_input) #m_qp, m_pq
-        
-    nu_bar_vals = [0.0, 0.0]
-    k0_vals = [0.0, 0.0]
-
-    for i in eachindex(rho0)
-        nu_bar_vals[i] = _mu_high_fidelity(eos.name, T_input, rho0[i])
-        k0_vals[i] = _thermal_conductivity(eos.name, rho0[i], T_input, cp0[i], cv0[i], kT0[i], kT_ref[i], nu_bar_vals[i])
-    end
-
-    surface_tension = calculate_surface_tension(eos.name, T_input)
-
-    @. nu_bar_vals = nu_bar_vals * 1.0e-6 # convert to SI
-
-    return (rho=rho0, cv=cv0, cp=cp0, u=internal_energy0, h=enthalpy0, s=entropy0, beta=beta0,
-            mu=nu_bar_vals, k=k0_vals, sigma=surface_tension, L_vap=latentHeat0, T_sat=T_sat0) #m_lv=m_lv, m_vl=m_vl
+The properties of a real fluid (`N2()`, `H2()` or `H2_para()`) at `T` and `p`, in SI units: `rho`, `cv`, `cp`, `u`, `h`, `s`,
+`beta`, `mu` and `k`, each of the liquid and of the vapour, and `sigma`, `L_vap` and `T_sat`, in the precision of `T` and `p`. The phase
+that is not stable is that of saturation at `p`, and `L_vap` the latent heat there. Above the critical temperature or pressure, or below the
+pressure of the triple point, both are the same and `L_vap` and `T_sat` are zero.
+"""
+function (eos::HelmholtzEnergy)(T, p)
+    F = float(promote_type(typeof(T), typeof(p)))
+    # the pressure of a liquid is a small difference of large terms: at least double precision
+    T, p = convert.(promote_type(F, Float64), (T, p))
+    phases, L_vap, T_sat = EOS_wrapper(eos.name, T, p, helmholtz_constants(eos.name, typeof(T)))
+    of(f) = F[f(s) for s ∈ phases]
+    viscosity(s) = 1e-6*_mu_high_fidelity(eos.name, s.T, s.rho)
+    # specific energies in kJ from the equation of state
+    (; rho=of(s -> s.rho), cv=of(s -> 1000s.cv), cp=of(s -> 1000s.cp), u=of(s -> 1000s.u), h=of(s -> 1000s.h), s=of(s -> 1000s.s), beta=of(s -> s.beta),
+        mu=of(viscosity), k=of(s -> _thermal_conductivity(eos.name, s.rho, s.T, 1000s.cp, 1000s.cv, s.kT, s.kT_ref, viscosity(s))),
+        sigma=F(calculate_surface_tension(eos.name, T)), L_vap=F(1000L_vap), T_sat=F(T_sat))
 end
 
+"""
+    TwoPhaseMixture(fluid; p, sigma)
 
+The `liquid` and `vapour` of a real fluid (`N2()`, `H2()` or `H2_para()`) at saturation at the pressure `p` (Pa), with their
+surface tension unless `sigma` is given (0 for a `DriftFlux` flow). `HelmholtzEnergy(name=fluid)(T, p)` gives the boiling temperature `T_sat` and the latent heat `L_vap` that
+`Evaporation` takes.
+
+# Example
+    material = TwoPhaseMixture(N2(); p=101325.0)
+"""
+function TwoPhaseMixture(fluid::HelmholtzEnergyFluid; p, sigma=nothing)
+    eos = HelmholtzEnergy(name=fluid)
+    (; T_c, p_triple, p_c) = helmholtz_constants(fluid, Float64)
+    p_triple < p < p_c || throw(ArgumentError("TwoPhaseMixture($(nameof(typeof(fluid)))()): no saturation at p = $p Pa, " *
+        "outside the pressures of its triple and critical points, $p_triple and $p_c Pa"))
+    (; T_sat) = eos(0.98T_c, p)
+    s = eos(T_sat, p)
+    liquid, vapour = map(i -> Newtonian(; rho=s.rho[i], mu=s.mu[i], cp=s.cp[i], kappa=s.k[i]), (1, 2))
+    TwoPhaseMixture(; tracked=:liquid, sigma=something(sigma, s.sigma), liquid, vapour)
+end

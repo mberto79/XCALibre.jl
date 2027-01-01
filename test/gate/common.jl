@@ -41,6 +41,23 @@ end
 # family shows the device or distributed path matches)
 on_device(rows, keep) = TB.name === :cpu ? rows : [rows[i] for i ∈ keep]
 
+# the `time` of a run: steady without `dt`
+run_time(; iterations, dt=nothing, scheme=Euler(), outer_loops=1, tolerance=4e-10, stop_when=Converged(tolerance)) =
+    isnothing(dt) ? Steady(; iterations, stop_when) : Transient(scheme; dt, iterations, outer_loops)
+
 # one boundary condition per patch of the host mesh, made by bc(patch name)
 patch_bcs(mesh, bc) = [bc(b.name) for b ∈ mesh.boundaries]
 
+# the bound equation of an unknown of the first region
+solved(sim, name) = XCALibre.Driver.solved_equation(sim.runs[1], name)
+# the flux of the flow
+flux_of(sim) = sim[haskey(sim.region.fields, :mdotf) ? :mdotf : :phif]
+# a case with other conditions for some of its fields
+with_boundaries(c; extra...) = Configuration(; c.algorithm, c.schemes, c.solvers, boundaries=(; c.boundaries..., extra...), c.initial)
+
+# the flux of the terms of equation `e` through every face at the present values, out of the owner
+function own_fluxes!(F, e, terms=filter(!XCALibre.Equations._is_time, e.eqn.model.terms))
+    foreach(XCALibre.Calculate.refresh!, e.gradients)
+    XCALibre.Equations.face_fluxes!(F, e.unknown, map(XCALibre.Equations.unmarked, terms), e.bcs, e.mesh, XCALibre.Equations.StepData(e.clock))
+    F
+end

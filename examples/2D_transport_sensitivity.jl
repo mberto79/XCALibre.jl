@@ -1,6 +1,6 @@
 using XCALibre, ForwardDiff
 using LinearAlgebra, StaticArrays
-import XCALibre.ModelFramework: fields, units, setup, update!
+import XCALibre.ModelFramework: fields, units, update!
 import XCALibre.Simulate: mesh
 
 # How the steady distribution of a scalar carried by a uniform stream depends on its diffusivity and on its value at
@@ -12,19 +12,10 @@ struct ScalarTransport{T,V} <: AbstractModel
     U::V
 end
 
-fields(::ScalarTransport) = (phi=FieldSpec(ScalarField), mdotf=FieldSpec(FaceScalarField))
+fields(::ScalarTransport) = (phi=FieldSpec(ScalarField),)
 units(::Type{<:ScalarTransport}) = (D=SI.kinematic_viscosity, U=SI.velocity)
 
-function setup(m::ScalarTransport, state)
-    (; phi, mdotf, region) = state
-    (; face_normal, face_area) = mesh(region)
-    U = m.U
-    foreach_face(f -> mdotf[f] = (U ⋅ face_normal[f])*face_area[f], mdotf)
-    eqn = Equation(Divergence(mdotf, phi) - Laplacian(ConstantScalar(m.D), phi) == 0; region)
-    (; eqn)
-end
-
-update!(m::Bound{<:ScalarTransport}) = solve!(m.eqn)
+@maths update!((; phi, U, D, normal, area)::ScalarTransport) = solve!(Divergence((U ⋅ normal)*area, phi) - Laplacian(D, phi) == 0)
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 domain = adapt(CPU(), UNV2D_mesh(joinpath(grids_dir, "laplace_2d_mesh.unv"), scale=0.001))
@@ -32,12 +23,12 @@ domain = adapt(CPU(), UNV2D_mesh(joinpath(grids_dir, "laplace_2d_mesh.unv"), sca
 # the case as a function of its parameters; `value_type` is their number type, so dual numbers go through the run
 function transport(p)
     D, φ_inlet = p
-    model = Physics(time=Steady(), models=(ScalarTransport(D, SVector(1.0, 0.0, 0.0)),); domain)
+    model = Physics(models=(ScalarTransport(D, SVector(1.0, 0.0, 0.0)),); domain)
     config = Configuration(
-        solvers=(phi=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-14),),
+        solvers=(phi=SolverSetup(solver=Bicgstab(), rtol=1e-12, atol=1e-14),),
         schemes=(phi=Schemes(divergence=Upwind(), laplacian=Orthogonal()),),
         boundaries=(phi=[Dirichlet(:left_wall, φ_inlet), Dirichlet(:right_wall, 0.0), Zerogradient(:bottom_wall), Zerogradient(:upper_wall)],))
-    Simulation(model, config; runtime=Runtime(iterations=2), output=nothing, value_type=eltype(p))
+    Simulation(model, config; time=Steady(iterations=2, stop_when=Converged(1e-12)), output=nothing, value_type=eltype(p))
 end
 
 # J = ∫ φ² dV, and as a function of one cell for the adjoint

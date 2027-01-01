@@ -5,7 +5,7 @@
     @inbounds for p in rowptr[i]:(rowptr[i + 1] - 1)
         if colval[p] == i
             aii = nzval[p]
-            value = abs(aii) > eps(T) ? b[i] / aii : zero(T)
+            value = iszero(aii) ? zero(T) : b[i] / aii
             break
         end
     end
@@ -41,12 +41,7 @@ end
 
 function _coarse_solve!(coarse_cpu::AMGCPUCoarseLevel, b)
     b === coarse_cpu.rhs || copyto!(coarse_cpu.rhs, b)
-    if coarse_cpu.use_qr
-        copyto!(coarse_cpu.x, coarse_cpu.qr_factor \ coarse_cpu.rhs)
-    else
-        ldiv!(coarse_cpu.x, coarse_cpu.lu_factor, coarse_cpu.rhs)
-    end
-    return coarse_cpu.x
+    ldiv!(coarse_cpu.x, coarse_cpu.lu_factor, coarse_cpu.rhs)
 end
 
 _apply_coarse_direct!(x, F::Factorization, b) = (copyto!(x, b); ldiv!(F, x); x)
@@ -103,55 +98,16 @@ end
 
 function _build_coarse_inverse!(hierarchy::AMGHierarchy, cs::Direct)
     (hierarchy.backend isa CPU || cs.max_rows == 0) && return (hierarchy.coarse_inv[] = nothing; hierarchy)
-    # Mixed: inverse computed in FP64 (no FP32 pivot fragility) but stored at TS for device GEMV
-    _amg_mixed_precision(hierarchy) && return _build_mixed_coarse_inverse!(hierarchy, cs.max_rows)
+    _amg_mixed_precision(hierarchy) && return _build_host_coarse_inverse!(hierarchy, cs.max_rows)
     return _build_coarse_inverse!(hierarchy.backend, hierarchy, cs)
-end
-
-function _build_mixed_coarse_inverse!(hierarchy::AMGHierarchy, max_rows)
-    Acsc = hierarchy.coarse_cpu.Acsc
-    n = size(Acsc, 1)
-    if n == 0 || n > max_rows
-        hierarchy.coarse_inv[] = nothing
-        return hierarchy
-    end
-    Adense = Matrix(Acsc)
-    Minv = try
-        inv(Adense)
-    catch err
-        err isa LinearAlgebra.SingularException || rethrow(err)
-        pinv(Adense)
-    end
-    TS = eltype(_nzval(hierarchy.levels[end].A))
-    hierarchy.coarse_inv[] = adapt(hierarchy.backend, TS.(Minv))
-    return hierarchy
 end
 
 _build_coarse_inverse!(::Any, hierarchy::AMGHierarchy, cs::Direct) =
     _build_host_coarse_inverse!(hierarchy, cs.max_rows)
 
 function _build_host_coarse_inverse!(hierarchy::AMGHierarchy, max_rows)
-    coarse_cpu = hierarchy.coarse_cpu
-    Acsc = coarse_cpu.Acsc
-    n = size(Acsc, 1)
-    if n == 0 || n > max_rows
-        hierarchy.coarse_inv[] = nothing
-        return hierarchy
-    end
-    Adense = Matrix(Acsc)
-    Minv = if coarse_cpu.use_qr
-        pinv(Adense)
-    else
-        try
-            inv(Adense)
-        catch err
-            err isa LinearAlgebra.SingularException || rethrow(err)
-            pinv(Adense)
-        end
-    end
-    # Store at TS so on-device GEMV matches the cycle storage type
     TS = eltype(_nzval(hierarchy.levels[end].A))
-    hierarchy.coarse_inv[] = adapt(hierarchy.backend, TS === eltype(Minv) ? Minv : TS.(Minv))
+    hierarchy.coarse_inv[] = _build_coarse_dense_inv(hierarchy.coarse_cpu.Acsc, hierarchy.backend, TS, max_rows)
     return hierarchy
 end
 
@@ -166,7 +122,7 @@ function _build_coarse_inverse!(hierarchy::AMGHierarchy, cs::Iterative)
         hierarchy.coarse_inv[] = nothing
         return hierarchy
     end
-    _refresh_diag_device!(hierarchy, level)
+    _refresh_diag!(level)
     existing = hierarchy.coarse_inv[]
     if existing isa AMGKrylovCoarse && existing.nzval === _nzval(level.A)
         return hierarchy
@@ -192,7 +148,7 @@ end
 function _apply_coarse_direct!(x, sc::AMGSmootherCoarse, b)
     level = sc.hierarchy.levels[end]
     _fill_amg!(sc.hierarchy, level.x, zero(eltype(level.x)))  # x init 0 => residual-form smoother is a fixed linear operator
-    _apply_level_smoother_impl!(sc.hierarchy, sc.smoother, level, b, sc.loops)
+    _apply_level_smoother_impl!(sc.hierarchy, sc.smoother, level, b, sc.loops, b)
     sc.calls += 1
     return level.x
 end
@@ -208,7 +164,7 @@ function _build_coarse_inverse!(hierarchy::AMGHierarchy, cs::Smoothed)
         hierarchy.coarse_inv[] = nothing
         return hierarchy
     end
-    _refresh_level_device!(hierarchy, level)
+    _refresh_level!(level)
     existing = hierarchy.coarse_inv[]
     existing isa AMGSmootherCoarse && existing.nzval === _nzval(level.A) && return hierarchy
     hierarchy.coarse_inv[] = AMGSmootherCoarse(cs.smoother, cs.sweeps, hierarchy, _nzval(level.A), 0)
@@ -240,32 +196,29 @@ function _cycle!(hierarchy::AMGHierarchy, solver::AMG, level_index, rhs)
         return _coarse_solve!(hierarchy, solver, level, rhs)
     end
 
-    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _pre_sweeps(solver.sweeps, level_index))
-    _residual!(hierarchy, level.rhs, level.A, level.x, rhs)
+    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _pre_sweeps(solver.sweeps, level_index), rhs)
+    _residual!(hierarchy, level.tmp, level.A, level.x, rhs) # not into level.rhs, which is `rhs` below the finest level
 
     coarse_level = levels[level_index + 1]
-    _restrict!(hierarchy, coarse_level.rhs, level.R, level.rhs)
+    _restrict!(hierarchy, coarse_level.rhs, level.R, level.tmp)
     _cycle!(hierarchy, solver, level_index + 1, coarse_level.rhs)
 
-    _apply_coarse_correction!(hierarchy, solver, level, coarse_level)
-    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _post_sweeps(solver.sweeps, level_index))
+    residual = _apply_coarse_correction!(hierarchy, solver, level, coarse_level)
+    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _post_sweeps(solver.sweeps, level_index), residual)
     return level.x
 end
 
-# scale_correction makes preconditioner nonlinear; amg_cg_solve! uses flexible PR+ beta to handle it
+# scale_correction makes preconditioner nonlinear; amg_cg_solve! uses flexible PR+ beta to handle it. The residual of the corrected x, which
+# the step gives, else nothing
 function _apply_coarse_correction!(hierarchy::AMGHierarchy, solver::AMG, level::AMGLevel, coarse_level::AMGLevel)
-    if !solver.native.scale_correction
+    if !scales_correction(solver.native)
         _prolongate_add!(hierarchy, level.x, level.P, coarse_level.x, level.tmp)
-        return level.x
+        return nothing
     end
-    c = level.tmp
-    Ac = level.direction
+    r, c, Ac = level.tmp, level.direction, level.product
     _matvec!(hierarchy, c, level.P, coarse_level.x)
-    _matvec!(hierarchy, Ac, level.A, c)
-    T = eltype(level.x)
-    sf = _amg_scale_factor(T(dot(level.rhs, c)), T(dot(c, Ac)))
-    _amg_axpy!(hierarchy, level.x, sf, c)
-    return level.x
+    launch!(_amg_correct!, length(c), level.x, r, _scaled_step!(Ac, level.A, c, r), c, Ac)
+    return r
 end
 
 _amg_cycle_input(hierarchy::AMGHierarchy, r) =
@@ -300,9 +253,9 @@ function _push_residual_norm_history!(workspace::AMGWorkspace, residual_norm)
     return workspace
 end
 
-function amg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing)
+function amg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing, start=nothing)
     T = eltype(x)
-    _residual!(hierarchy, workspace.residual, A, x, b)
+    _start_residual!(hierarchy, workspace.residual, A, x, b, start)
     _reset_residual_history!(workspace)
     rnorm = _scaled_norm(workspace.residual, dscale)
     r0 = max(rnorm, floatmin(T)) # rel is relative to ‖D⁻¹r₀‖, in the stopping norm
@@ -316,7 +269,7 @@ function amg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, so
     it = 0
     while it < itmax && rnorm > ε
         it += 1
-        amg_apply_preconditioner!(workspace.correction, hierarchy, solver, workspace.residual)
+        _precondition!(workspace.correction, workspace, hierarchy, solver, workspace.residual)
         _add_amg!(hierarchy, x, workspace.correction)
         _residual!(hierarchy, workspace.residual, A, x, b)
         rnorm = _scaled_norm(workspace.residual, dscale)

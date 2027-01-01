@@ -19,45 +19,13 @@ fields(::KOmega) = (
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
     omega = FieldSpec(ScalarField; units=SI.frequency, bounds=NeighbourAverage()),
     nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
-    nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false),
+    nutf = face_values(FaceScalarField, :nut; units=SI.kinematic_viscosity),
 )
 
-dependencies(::Type{<:KOmega}) = (:U, :rho, :rhof, :nuf, :mdotf)
-
-function setup(model::KOmega, state)
-    (; k, omega, nut, nutf, rho, mdotf, U, region) = state
-    (; beta1, alpha1, sigma_k, sigma_omega) = model
-    (; rhof, nuf) = state
-    Pk, Dk = ScalarField(mesh(region)), ScalarField(mesh(region)) # stored: wall functions set Pk; Dk reads ω before its solve
-    ∇U = bind!(region, grad(U))
-    Pω = Pointwise((ρ, G) -> ρ*alpha1*_S2(G), rho, ∇U.result)
-    Dω = Pointwise((ρ, ω) -> ρ*beta1*ω, rho, omega)
-    μk = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_k*νt), rhof, nuf, nutf)
-    μω = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_omega*νt), rhof, nuf, nutf)
-    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
-    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
-    (; k_eqn, ω_eqn, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+@maths function update!((; k, omega, nut, U, rho, nu, mdotf, beta_plus, alpha1, beta1, sigma_k, sigma_omega)::KOmega)
+    S2 = 2*magsqr(symm(grad(U)))
+    solve!(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(rho*(nu + sigma_omega*nut), omega) + Si(rho*beta1*omega, omega) == rho*alpha1*S2)
+    solve!(Time(rho, k) + Divergence(mdotf, k) - Laplacian(rho*(nu + sigma_k*nut), k) + Si(rho*beta_plus*omega, k) == Production(rho, nut*S2))
 end
 
-function update!(model::Bound{<:KOmega})
-    (; omega, nut, rho, k_eqn, ω_eqn, ∇U, Pk, Dk) = model
-    (; beta_plus) = model.params
-    ∇Ur = ∇U.result
-    foreach_cell(Pk) do i
-        @inbounds begin
-            Pk[i] = rho[i]*nut[i]*_S2(∇Ur[i])
-            Dk[i] = rho[i]*beta_plus*omega[i]
-        end
-    end
-    solve!(ω_eqn)
-    solve!(k_eqn)
-    derived!(model)
-end
-
-function derived!(model::Bound{<:KOmega})
-    (; k, omega, nut, nutface) = model
-    foreach_cell(nut) do i
-        @inbounds nut[i] = k[i]/omega[i]
-    end
-    interpolate!(nutface)
-end
+@maths derived!((; k, omega, nut)::KOmega) = nut .= k/omega

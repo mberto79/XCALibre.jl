@@ -10,14 +10,6 @@ function alpha_0(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Re
     return log(δ) + ( (a_coeffs[1] - one(F)) * log(τ) ) + a_coeffs[2] + ( a_coeffs[3] * τ ) + sum_val
 end
 
-function d_alpha_0_d_delta(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
-    return one(F) / δ
-end
-
-function d2_alpha_0_d_delta2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
-    return -one(F) / (δ^2)
-end
-
 function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; T_c, a_coeffs, k_coeffs) = constants
     sum_val = zero(F)
@@ -31,7 +23,7 @@ function d2_alpha_0_d_tau2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) wh
     (; T_c, a_coeffs, k_coeffs) = constants
     sum_val = zero(F)
     for i in 4:lastindex(a_coeffs)
-        sum_val += (a_coeffs[i] * ( k_coeffs[i]/T_c )^2) * (exp( (k_coeffs[i]*τ)/T_c )/((exp( (k_coeffs[i]*τ)/T_c ) - one(F))^2))
+        sum_val += a_coeffs[i] * (k_coeffs[i]/T_c)^2 / (4*sinh((k_coeffs[i]*τ)/(2*T_c))^2) # eˣ/(eˣ - 1)², finite at any temperature
     end
     return -((a_coeffs[1] - one(F))/(τ^2)) - sum_val
 end
@@ -207,8 +199,7 @@ end
 
 ### NORMAL HYDROGEN
 
-function EOS_wrapper_H2(fluid::H2, T::F, pressure::F) where F <:Real
-    constants = HelmholtzFluidConstants(
+helmholtz_constants(::H2, ::Type{F}) where F<:Real = HelmholtzFluidConstants(
         F(33.145), # T_c (K)
         F(15.508e3), # rho_c (mol/m^3)
         F(8.314472), # R_univ (J/mol K)
@@ -241,7 +232,7 @@ function EOS_wrapper_H2(fluid::H2, T::F, pressure::F) where F <:Real
         F(-0.171), F(-0.2245), F(-0.1304), F(-0.2785), F(-0.3967)], # β
 
         [zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F),
-        (0.7164), F(1.3444), F(1.4517), F(0.7204), F(1.5445)], # γ
+        F(0.7164), F(1.3444), F(1.4517), F(0.7204), F(1.5445)], # γ
 
         [zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F), zero(F),
         F(1.506), F(0.156), F(1.736), F(0.67), F(1.662)], # D
@@ -261,22 +252,16 @@ function EOS_wrapper_H2(fluid::H2, T::F, pressure::F) where F <:Real
         F(2.5) # Fluid dependent density guess multiplier to get liquid function
     )
 
-    EOS_wrapper(fluid, T, pressure, constants)
-    
-end
-
 
 
 ### PARAHYDROGEN
 
-function EOS_wrapper_H2(fluid::H2_para, T::F, pressure::F) where F <:Real
-
-    constants = HelmholtzFluidConstants(
+helmholtz_constants(::H2_para, ::Type{F}) where F<:Real = HelmholtzFluidConstants(
         F(32.938),      # T_c
         F(15.538e3),    # rho_c, multiplied by e3 for convenience
         F(8.314472),    # R_univ
         F(2.01588e-3),  # M_H2, multiplied by e-3 for convenience
-        F(49.7175),     # T_ref
+        F(49.407),      # T_ref = 1.5 T_c
         
         F[2.5, -1.4485891134, 1.884521239, 4.30256, 13.0289,
         -47.7365, 50.0013, -18.6261, 0.993973, 0.536078], # a_coeffs
@@ -315,7 +300,3 @@ function EOS_wrapper_H2(fluid::H2_para, T::F, pressure::F) where F <:Real
         F(7042.0),  # p_triple
         F(2.5)      # Fluid dependent density guess multiplier to get liquid function
     )
-
-    EOS_wrapper(fluid, T, pressure, constants)
-    
-end

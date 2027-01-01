@@ -1,7 +1,7 @@
 # Distributed (MPI) simulations
 
 XCALibre.jl can run a simulation across several MPI ranks (multi-core, multi-node or multi-GPU),
-using PETSc for the distributed linear solves. The physics setup, boundary conditions, schemes and
+using its own linear solvers with `Jacobi()` and PETSc with every other preconditioner. The physics setup, boundary conditions, schemes and
 `run!` call are the same as in a serial script. Only the mesh is partitioned and distributed, so
 you do not write a solver, model or boundary condition any differently for parallel execution.
 
@@ -13,9 +13,9 @@ preferences file and no shell configuration. Two cases need more:
 
 - `BoomerAMG()` needs a PETSc built with hypre. The stock `Float64` libraries include hypre, so it
   works out of the box at the default precision. `Float32` builds do not include it.
-- GPU runs need an NVIDIA GPU and a CUDA-enabled PETSc, which `PETSc_jll` does not ship. The
-  matrix, right-hand side and solution then stay on the device. Without a CUDA-enabled PETSc, a
-  GPU run stops with an error; it is never moved onto the host. A prebuilt CUDA-enabled PETSc can
+- GPU runs need an NVIDIA GPU and, for every solve that goes through PETSc, a CUDA-enabled PETSc,
+  which `PETSc_jll` does not ship. The matrix, right-hand side and solution then stay on the device.
+  Without it such a solve stops with an error; it is never moved onto the host. A prebuilt CUDA-enabled PETSc can
   be installed without compiling, see [GPU runs without compiling PETSc](@ref).
 
 To use a system MPI or your own PETSc build, see [Setting up MPI and PETSc](@ref).
@@ -166,10 +166,10 @@ An explicit `-use_gpu_aware_mpi` in `petsc_options` overrides PETSc's choice.
 
 ### What a CUDA-aware MPI alone gives
 
-Nothing for the linear solves. PETSc's CUDA support is fixed when PETSc is compiled, and
+Nothing for the linear solves of PETSc. Its CUDA support is fixed when PETSc is compiled, and
 `PETSc_jll` has none in any variant. A CUDA-aware MPI with the stock `PETSc_jll` can exchange
-device buffers, but XCALibre still refuses a GPU run because the solves would have to move to the
-host. A GPU run needs a CUDA-enabled PETSc; a CUDA-aware MPI then removes the host staging of
+device buffers, but XCALibre still refuses a GPU run with such solves, because they would have to move to the
+host. That run needs a CUDA-enabled PETSc; a CUDA-aware MPI then removes the host staging of
 messages.
 
 ### Troubleshooting
@@ -225,7 +225,7 @@ compared, so another mesh's parts left in `dir` would be reused. Parts cut from 
 mixed in one directory are refused at load.
 [`partition_mesh`](@ref) writes the same layout from a standalone process if you want to decompose
 ahead of time, and `distribute(dir; comm)` loads it. Each part is a binary `rank_<r>.xdm` file, with the mesh's
-cell groups, that survives Julia upgrades and XCALibre upgrades that keep its format (0.8.3 added the
+cell groups, that survives Julia upgrades and XCALibre upgrades that keep its format (0.8.0 added the
 groups); [`mesh_info`](@ref) reads its header (kind, rank count, integer
 and float types, cell counts), and loading a part written for another rank count or format errors
 with the call that fixes it.
@@ -300,7 +300,6 @@ velocity = [0.5, 0.0, 0.0]
 nu = 1e-3
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh
     )
@@ -315,7 +314,7 @@ BCs = (
         p = [
             Extrapolated(:inlet),
             Dirichlet(:outlet, 0.0),
-            Extrapolated(:wall),
+            Wall(:wall),
             Symmetry(:top)
         ]
     )
@@ -323,15 +322,12 @@ BCs = (
 solvers = (
     U = SolverSetup(
         solver = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax = 0.7,
         rtol = 1e-1
     ),
     p = SolverSetup(
         solver = Cg(),
         preconditioner = AMG(SmoothedAggregation()),
-        convergence = 1e-7,
         relax = 0.3,
         rtol = 1e-2
     )
@@ -342,13 +338,13 @@ schemes = (
     p = Schemes()
 )
 
-runtime = Runtime(iterations = 5)
+time = Steady(iterations=5)
 
 config = Configuration(
     solvers = solvers, schemes = schemes, boundaries = BCs, initial = (U = velocity, p = 0.0))
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true))
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = 1024, overwrite = true))
 
 is_root() && println("final pressure residual ", sim.log.p.initial_residual[end])
 HTML("") # hide
@@ -385,7 +381,7 @@ of ranks, in the same directory, with `restart` set to a written iteration (stea
 
 ```julia
 output = Output(format = OpenFOAM(), every = Iterations(500))
-sim = run!(Simulation(model, config; runtime, output, restart = 500))   # resumes after iteration 500
+sim = run!(Simulation(model, config; time, output, restart = 500))   # resumes after iteration 500
 ```
 
 The resumed run reads every field of the run that was written (velocity, pressure, turbulence
@@ -424,17 +420,20 @@ physical core, for example `mpiexecjl -n 4 --bind-to core --map-by core julia ..
 ## PETSc solvers in a single process
 
 The same script runs without `mpiexecjl`. Started with plain `julia your_case.jl`, `distribute`
-initialises MPI with a single rank and every linear solve goes through PETSc. This is how you use
+initialises MPI with a single rank and the linear solves are those of a distributed run. This is how you use
 PETSc's solvers and preconditioners, such as `BoomerAMG()`, in an ordinary serial run, as an alternative
-to the Krylov.jl solvers used on a serial mesh. Your script does not need `using MPI`, since
+to the solvers used on a serial mesh. Your script does not need `using MPI`, since
 XCALibre depends on it already.
 
-On a GPU backend, the fields stay on the device and the linear solves need a GPU-enabled PETSc.
+On a GPU backend, the fields stay on the device and the solves by PETSc need a GPU-enabled build of it.
 
 ## Configuring the linear solvers
 
-On a distributed mesh the solves go through PETSc. The `SolverSetup` fields keep their serial
-meaning:
+On a distributed mesh `Cg()` and `Bicgstab()` with `Jacobi()` are the solvers of a serial run: the components of a
+vector are solved together, and the products of an iteration are summed over the ranks in 2 messages for `Cg()` and 3 for
+`Bicgstab()`, whatever the number of components. All other solves go through PETSc, and so do
+these where `petsc_options` are given for the equation, where the setup has a `smoother`, or in mixed precision. The `SolverSetup` fields keep
+their serial meaning:
 
 - `solver`: `Cg()` → `cg`, `Cgs()` → `cgs`, `Bicgstab()` → `bcgs`, `Gmres()` → `gmres`,
   `Richardson()` → `richardson` (PETSc `KSP` type).
@@ -446,13 +445,14 @@ meaning:
   that it is a substitute. The full table is in the
   preconditioners section of the numerical setup page.
 - `atol`, `rtol`, `itmax`: the stopping tolerances and iteration limit of each linear solve, as in
-  serial. A solve that stops without meeting them warns, as in serial, with the equation label,
+  serial. A solve that stops without meeting them warns, as in serial; for one by PETSc with the equation label,
   the `KSPConvergedReason`, the iteration count and PETSc's residual norm (see the linear solvers
   section of the numerical setup page).
-- `convergence`: the residual target that stops the outer iteration, as in serial. It does not
-  affect the linear solver, and the residual, taken before each linear solve, matches serial.
 
-When each solver is built, rank 0 prints the configuration PETSc received:
+The residuals that end a steady run, `Steady(stop_when=Converged(1e-7))`, are taken before each linear solve and match
+those of a serial run.
+
+When each solver of PETSc is built, rank 0 prints the configuration PETSc received:
 
 ```
 [ Info: PETSc solve [p]: KSP=cg PC=gamg atol=1.0e-6 rtol=0.01 itmax=1000 pc_gamg_agg_nsmooths=1 mg_levels_ksp_type=richardson ...
@@ -463,7 +463,7 @@ solve. Use it for anything the list above does not cover. It overrides the mappe
 also names a type for a solver or preconditioner that has no mapping:
 
 ```julia
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, petsc_options = "-pc_type sor -ksp_monitor"))
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = 1024, overwrite = true, petsc_options = "-pc_type sor -ksp_monitor"))
 ```
 
 To configure one equation differently, pass a named tuple keyed by the equation's label instead:
@@ -471,7 +471,7 @@ To configure one equation differently, pass a named tuple keyed by the equation'
 equation only, after `all`:
 
 ```julia
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, petsc_options = (all = "-log_view", U = "-pc_type asm -sub_pc_type ilu")))
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = 1024, overwrite = true, petsc_options = (all = "-log_view", U = "-pc_type asm -sub_pc_type ilu")))
 ```
 
 PETSc also reads these options at start-up, so options that must be set before PETSc initialises,
@@ -508,8 +508,7 @@ distributed mesh:
   Float64 libraries include it.
 
 ```julia
-p = SolverSetup(solver = Cg(), preconditioner = AMG(SmoothedAggregation()),
-    convergence = 1e-7, relax = 0.3, rtol = 0.01)
+p = SolverSetup(solver = Cg(), preconditioner = AMG(SmoothedAggregation()), relax = 0.3, rtol = 0.01)
 ```
 
 **Prefer `AMG()` when you want AMG.** It needs no special build, and on the cases measured so
@@ -643,8 +642,11 @@ again after any of those.
 
 In SIMPLE, the pressure matrix keeps a fixed sparsity pattern while its coefficients change
 slightly from one outer iteration to the next. Rebuilding the whole AMG hierarchy for every solve
-is expensive, so both preconditioners avoid it, in different ways:
+is expensive, so it is avoided in different ways:
 
+- Within a time step the matrix of an equation of diffusion alone, such as the pressure of `PISO`, changes little: a
+  multigrid preconditioner is made at the first solve of the step (of each stage of `TRBDF2` and `ESDIRK`) and kept for the
+  others, which count as one below.
 - `AMG(refresh = N)` builds the aggregation and interpolation once (the sparsity pattern never
   changes), holds the preconditioner for `N` solves and then recomputes its coarse operators and
   smoothers from the current matrix (default `5`; `1` updates every solve).
@@ -731,7 +733,7 @@ automatically when the mesh is distributed, and your script needs nothing extra.
 Every algorithm, model and monitor runs on a distributed mesh, and a run matches the serial one to
 round-off, or to the linear-solver tolerance where an equation is solved: the SIMPLE, PISO and
 pressure-based compressible families, `Godunov`, `HeatConduction`, the film (`FilmPISO`) and
-multiphase (`VOFPISO`: `VOF` and `DriftFlux`) solvers, every RANS and LES turbulence model, every
+two-phase (`VOFPISO`, `DriftFluxPISO`) solvers, every RANS and LES turbulence model, every
 energy model, rotating zones, sources and `PotentialFlow()`. CPU and GPU backends, periodic patches,
 results in OpenFOAM's decomposed layout that the usual tools reconstruct, and checkpoints that
 restart on another number of ranks.
@@ -743,7 +745,7 @@ distributed code of its own.
 Not supported:
 
 - Float32 with `BoomerAMG`, because the stock PETSc libraries include hypre at Float64 only.
-- GPU runs without a CUDA-enabled PETSc build (see [Setting up MPI and PETSc](@ref)).
+- On a GPU, solves through PETSc without a CUDA-enabled build of it (see [Setting up MPI and PETSc](@ref)).
 - AMD GPUs, because PETSc.jl cannot yet hand PETSc's HIP vectors back as device arrays.
 
 ## What to expect from parallel performance

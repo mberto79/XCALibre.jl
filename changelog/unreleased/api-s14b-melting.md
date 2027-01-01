@@ -13,6 +13,6 @@
 * added: `MushyZoneDarcy(C=...)`, a source of `U` that holds the solid of a melting phase still.
 * added: `Evaporation(phase; T_boiling, L, molar_mass)`: mass, latent heat and recoil pressure of a liquid that evaporates in a `VOF` flow.
 * added: `sources = (interface_pressure = ...,)`: a pressure on the surface of the first phase of a `VOF` flow.
-* added: `sources(model, physics)`: a model feeds the equations of other components; `ProportionalTo(field, c)` is the source `c φ`.
+* added: `sources(model, physics)`: a model feeds the equations of other components.
 * added: `interface_facets!`, `gather!` and `sum_by_cell!` for models that work on the surface of a two-phase flow; `examples/2D_laser_melting.jl` traces a laser with them.
-* fixed: Named values of a model (`ScalarSpec`) are read by name, as `sim[:name]` and in `dependencies`.
+* fixed: Named values of a model (`ScalarSpec`) are read by name, as `sim[:name]` and in signatures.

@@ -13,9 +13,8 @@ noSlipVelocity = [0.0, 0.0, 0.0]
 gravity = [0.0, -9.81, 0.0]
 
 model = Physics(
-    time = Transient(),
     flow = DriftFlux(diameter=2.0e-4, gravity=gravity),
-    material = TwoPhaseMixture(phase1=Newtonian(rho=1000.0, mu=1.0e-3), phase2=Newtonian(rho=2500.0, mu=1.8e-5)),
+    material = TwoPhaseMixture(tracked=:phase1, phase1=Newtonian(rho=1000.0, mu=1.0e-3), phase2=Newtonian(rho=2500.0, mu=1.8e-5)),
     domain = mesh_dev
 )
 
@@ -42,28 +41,22 @@ BCs = (
 
 schemes = (
     U =     Schemes(divergence=Upwind(), laplacian=Corrected()),
-    p =     Schemes(gradient=Gauss(),    laplacian=Corrected()),
     p_rgh = Schemes(gradient=Gauss(),    laplacian=Corrected()),
-    alpha = Schemes(divergence=Upwind(), laplacian=Corrected()),
+    alpha = Schemes(),
 )
 
 solvers = (
     U = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(),
-        convergence=1e-7, relax=1.0, rtol=0.0, atol=1.0e-5),
+        solver=Bicgstab(), rtol=0.0, atol=1.0e-5),
     p_rgh = SolverSetup(
-        solver=Cg(), preconditioner=Jacobi(),
-        convergence=1e-7, relax=1.0, rtol=0.0, atol=1.0e-5),
-    alpha = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(),
-        convergence=1e-7, relax=1.0, rtol=0.0, atol=1.0e-5),
+        solver=Cg(), rtol=0.0, atol=1.0e-5)
 )
 
-runtime = Runtime(iterations=5, dt=1.0e-4)
-config  = Configuration(algorithm=VOFPISO(cAlpha=0.0), solvers=solvers, schemes=schemes, boundaries=BCs,
-    initial = (p = 0.0, U = noSlipVelocity, alpha = Box([0.0, 0.0, -0.5], [0.3, 0.4, 0.5]; inside=1.0)), time = Euler())
+time = Transient(dt=1.0e-4, iterations=5)
+config  = Configuration(algorithm=DriftFluxPISO(), solvers=solvers, schemes=schemes, boundaries=BCs,
+    initial = (p = 0.0, U = noSlipVelocity, alpha = Box([0.0, 0.0, -0.5], [0.3, 0.4, 0.5]; inside=1.0)))
 
-sim = Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, progress = false)
+sim = Simulation(model, config; time = time, output = nothing, workgroup = workgroup, progress = false)
 cell_volumes = [c.volume for c ∈ mesh.cells]
 initial_volume = sum(sim[:alpha].values .* cell_volumes)
 run!(sim)

@@ -1,7 +1,4 @@
-export XCALibreUserFunctor
 export DirichletFunction
-
-abstract type XCALibreUserFunctor end
 
 """
     DirichletFunction(patch, value) <: AbstractDirichlet
@@ -30,4 +27,5 @@ struct DirichletFunction{P,V} <: AbstractDirichlet
 end
 units(::Type{<:DirichletFunction}) = (value=SI.of_field,)
 
-@inline boundary_law(bc::DirichletFunction, face, data, step) = Value(bc.value(face.centre, step.time, face.patch_index))
+@maths boundary_law((; value, here)::DirichletFunction) = Value(at_face(value, here))
+# a value given as it is, or as a function of place, time and the index of the face on its patch

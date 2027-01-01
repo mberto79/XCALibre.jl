@@ -2,6 +2,8 @@
 # in-memory test meshes; test_scheme passes every built-in scheme and catches broken ones; the docs templates run as a
 # user runs them; components() against subtypes and describe(T) on every built-in kind. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.ModelFramework: ModelEquation, VectorEquation, get_sparse_fields
+using XCALibre.Discretise: discretise!, apply_boundary_conditions!
 import XCALibre.Discretise: ConvectionScheme, face_weights, face_correction, has_correction
 import XCALibre.Driver: ConvectiveCo
 import InteractiveUtils
@@ -14,23 +16,29 @@ const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 const OLD_FORMS = ("deprecations.jl",)
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
-    abstractfloat_bound = 25, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
+    abstractfloat_bound = 19, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 61,
-    mesh_read = 63, # from stage 2: no new reads
+    hardware_argument = 58,
+    mesh_read = 27,
     hardware_unpack = 0,
-    untyped_lookup = 11,
+    untyped_lookup = 10,
     nested_index = 0,
     periodic = 0,
-    solver_kernel = 0, # solvers and models as maths (stage 9b)
+    solver_kernel = 0, # solvers and models as maths
+    loop_formula = 0,
     mesh_traversal = 0,
-    case_name = 51, # all of src/ from stage 6 step 3; the rest name boundary conditions, mesh readers and the launch layer
-    matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
+    unbound_interpolation = 0,
+    case_name = 47, # all of src/; the rest name boundary conditions, mesh readers and the launch layer
+    matrix_leak = 10, # concern leaks and duplicates: one home per concern
     io_leak = 14,
     geometry_leak = 0,
     duplicate_definition = 0,
     detached_docstring = 0,
 )
+
+@testset "no exported name hides one of Base, which a user would then have to qualify" begin
+    @test filter(n -> !isdefined(XCALibre, n), names(XCALibre)) == []
+end
 
 CPU_RUN && @testset "coding rules" begin
     hits = check_conventions(pkgdir(XCALibre, "src"); exclude=OLD_FORMS)
@@ -81,11 +89,15 @@ CPU_RUN && @testset "coding rules" begin
             t(A) = A.nzval
             u(f) = isfile(f)
             v(a, b) = cross(a, b)
+            x!(mesh, φf, φ) = interpolate!(mesh, φf, φ)
             w1(a, b) = a*b + a/b - b
             w2(a, b) = a*b + a/b - b
             "doc"
             # c
             y(a) = a
+            z(φ) = foreach_cell(φ, φ)
+            # loop: two results of one pass
+            @cells i (a[i] = b[i])
             """)
         hits = check_conventions(bad)
         @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))
@@ -120,7 +132,7 @@ end
 # NEW SECTION: test_scheme contract
 # each wrapper once on a corrected and once on a nested scheme; Bounded(QUICK) of the template is a third
 CPU_RUN && @testset "built-in schemes pass test_scheme" begin
-    for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), Limited(LinearUpwind()),
+    for s ∈ (Upwind(), Linear(), SkewCorrected(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), Limited(LinearUpwind()),
              Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())),
              TVD(VanLeer()), TVD(MinMod()), TVD(Superbee()))
         test_scheme(s)
@@ -164,9 +176,9 @@ end
 
 # NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
 # the learned-model template runs in models.jl, on every backend (test_model on 2 ranks)
-scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template, component_template =
+scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, coupled_pde_template, source_template, component_template =
     Module(:scheme_template), Module(:algorithm_template), Module(:monitor_template), Module(:bc_template),
-    Module(:model_template), Module(:pde_template), Module(:source_template), Module(:component_template)
+    Module(:model_template), Module(:pde_template), Module(:coupled_pde_template), Module(:source_template), Module(:component_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end
@@ -183,9 +195,9 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
     U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
     function matrix(s)
-        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh)
+        eqn = ModelEquation(Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh)), VectorEquation(mesh))
         discretise!(mesh, eqn, (U,))
-        apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
+        apply_boundary_conditions!(mesh, eqn, BCs.U, 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
     @test matrix(QUICK()) == matrix(Upwind())
@@ -212,6 +224,9 @@ CPU_RUN && @testset "PDE template runs" begin
     Base.include(pde_template, joinpath(TEMPLATES, "pde_template.jl"))
 end
 
+CPU_RUN && @testset "coupled PDE template runs" begin
+    Base.include(coupled_pde_template, joinpath(TEMPLATES, "coupled_pde_template.jl"))
+end
 CPU_RUN && @testset "source template runs" begin
     Base.include(source_template, joinpath(TEMPLATES, "source_template.jl"))
 end
@@ -252,7 +267,7 @@ CPU_RUN && @testset "components() lists the kinds of every extension point; ever
             d.contract === nothing || T === CrankNicolson || @test all(r -> r.defined, d.contract.required)
         end
     end
-    @test describe(AbstractAlgorithm).contract.required == [:setup, :iterate!, :built_on]
+    @test describe(AbstractAlgorithm).contract.required == [:iterate!, :built_on]
     @test SIMPLE ∈ describe(AbstractAlgorithm).kinds && describe(SIMPLE).defaults.ncorrectors == SIMPLE().ncorrectors
     @test [r.name for r ∈ describe(ConvectiveCo).contract.required if r.defined] == [:courant_rate!]
     d = describe(algorithm_template.SweptConduction) # a kind outside the package

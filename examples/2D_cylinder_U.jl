@@ -19,7 +19,6 @@ nu = 1e-3
 Re = (0.2*velocity[1])/nu
 
 model = Physics(
-    time = Transient(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
@@ -43,18 +42,10 @@ BCs = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1.0,
         rtol = 0.0,
         atol = 1e-6
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # Jacobi(), #NormDiagonal(), # DILU()
-        convergence = 1e-7,
-        relax       = 1.0,
         rtol = 0.0,
         atol = 1e-6,
         itmax = 2000
@@ -68,14 +59,13 @@ schemes = (
 )
 
 
-runtime = Runtime(
-    iterations=1000, dt=0.0025) # uncomment to save files
+time = Transient(timeScheme; dt=0.0025, iterations=1000) # uncomment to save files
     # iterations=1000, dt=0.005) # used to run only
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(50)), workgroup = workgroup))

@@ -84,7 +84,7 @@ function MixedWorkspace(p::MixedF32, solver::AbstractLinearSolver, preconditione
     nzval = similar(_nzval(A), Float32)
     nzval .= _nzval(A)
     r = _krylov_vector(similar(b, Float32))
-    opA = _lowprecision_operator(A, nzval)
+    opA = ModelFramework.with_values(A, nzval)
     P = Preconditioner{typeof(preconditioner)}(opA, dptr)
     krylov = _workspace(solver, r)
     MixedWorkspace(p, krylov, opA, nzval, r, similar(r), P, nothing, nothing, dptr,
@@ -119,34 +119,6 @@ function _correction_broke_down(ws, itmax)
     return true
 end
 
-function _diagonal_positions(A)
-    rowptr = _rowptr(A)
-    n = Int(_m(A))
-    dptr = similar(rowptr, n)
-    launch!(_diagonal_positions!, n, dptr, rowptr, _colval(A))
-    dptr
-end
-
-@kernel function _diagonal_positions!(dptr, @Const(rowptr), @Const(colval))
-    i = @index(Global)
-    @inbounds for nzi ∈ rowptr[i]:(rowptr[i + 1] - 1)
-        colval[nzi] == i && (dptr[i] = nzi)
-    end
-end
-
-
-_lowprecision_operator(A::SparseXCSR, nzval) = ModelFramework.with_values(A, nzval)
-# backends whose sparse libraries lack T use a KernelAbstractions SpMV
-_lowprecision_operator(A, nzval) = csr_operator(_rowptr(A), _colval(A), nzval, Int(_m(A)))
-
-function csr_operator(rowptr, colval, nzval::AbstractVector{T}, n) where T
-    apply! = (res, v, α, β) -> begin
-        launch!(_csr_mul!, n, res, rowptr, colval, nzval, v, α, β)
-        res
-    end
-    LinearOperator{T,typeof(nzval)}(n, n, false, false, apply!, apply!, apply!)
-end
-
 # off-diagonals in nzval (zero on the diagonal) plus a separate diagonal, on vectors like proto
 function csr_operator(rowptr, colval, nzval, diag, proto::AbstractVector{T}, n) where T
     apply! = (res, v, α, β) -> begin
@@ -154,19 +126,6 @@ function csr_operator(rowptr, colval, nzval, diag, proto::AbstractVector{T}, n) 
         res
     end
     LinearOperator{T,typeof(proto)}(n, n, false, false, apply!, apply!, apply!)
-end
-
-@kernel function _csr_mul!(res, @Const(rowptr), @Const(colval), @Const(nzval), @Const(v), α, β)
-    i = @index(Global)
-    TA = _acc_type(eltype(res))
-    acc = zero(TA)
-    @inbounds begin
-        for nzi ∈ rowptr[i]:(rowptr[i + 1] - 1)
-            acc += TA(nzval[nzi])*TA(v[colval[nzi]])
-        end
-        # res may hold garbage when β is zero, so the two cases cannot be merged
-        res[i] = iszero(β) ? convert(eltype(res), α*acc) : convert(eltype(res), α*acc + β*res[i])
-    end
 end
 
 @kernel function _csr_diag_mul!(
@@ -178,6 +137,7 @@ end
         for nzi ∈ rowptr[i]:(rowptr[i + 1] - 1)
             acc += TA(nzval[nzi])*TA(v[colval[nzi]])
         end
+        # res may hold garbage when β is zero, so the two cases cannot be merged
         res[i] = iszero(β) ? convert(eltype(res), α*acc) : convert(eltype(res), α*acc + β*res[i])
     end
 end
@@ -280,8 +240,8 @@ end
 function _step_length(ws, A, d)
     (; ad) = ws.comp
     launch!(_correction_product!, length(ad), ad, _rowptr(A), _colval(A), _nzval(A), ws.s, d)
-    den = dot(ad, ad)
-    iszero(den) ? zero(den) : dot(ws.rfull, ad)/den
+    den, num = dot2(ad, ad, ws.rfull)
+    iszero(den) ? den : num/den
 end
 
 mixed_solve!(ws, A, b, values, setup, mesh) =

@@ -4,7 +4,7 @@
 ## Physics model definition
 ---
 
-A `Physics` object describes what is modelled in a region: the time model, the flow, the material, the turbulence
+A `Physics` object describes what is modelled in a region: the flow, the material, the turbulence
 and energy models, sources and any other models, and the mesh (the `domain`). It holds parameters only; the
 `Simulation` creates the fields when it binds the case, so a `Physics` can be built, inspected and reused freely.
 
@@ -23,7 +23,6 @@ describe(KOmegaSST).defaults
 
 The rest of this page gives the models available for each keyword:
 
-* [Time models](@ref)
 * [Flows and materials](@ref)
 * [Turbulence models](@ref)
 * [Energy models](@ref)
@@ -34,19 +33,6 @@ The rest of this page gives the models available for each keyword:
     The mesh given as `domain` must already be on the backend the case runs on, `adapt(backend, mesh)`. See
     [Backend selection](@ref).
 
-## Time models
----
-
-`time = Steady()` solves for a steady state; `time = Transient()` advances in time with the time step of
-`Runtime(dt=...)` and the time scheme of `Configuration(time=...)` (`Euler()` by default).
-
-```julia
-Physics(
-    time = Steady(),
-    ...
-)
-```
-
 ## Flows and materials
 ---
 
@@ -55,27 +41,33 @@ has a material and no flow, or a `PrescribedMotion`.
 
 Flows:
 
-- `Incompressible()`: constant density; the pressure is kinematic (`p/ρ`).
-- `WeaklyCompressible()`: density from the state equation at the reference pressure, for low-Mach flows with
+- `Incompressible(; gravity=nothing)`: constant density; the pressure is kinematic (`p/ρ`). With an energy model it carries
+  heat, and with `gravity` it is buoyant ([Heat and buoyancy](@ref)).
+- `WeaklyCompressible(; gravity=nothing)`: density from the state equation at the reference pressure, for low-Mach flows with
   heat transfer.
-- `Compressible()`: density from the local pressure and temperature; with `energy = TotalEnergy()` and
+- `Compressible(; gravity=nothing)`: density from the local pressure and temperature; with `energy = TotalEnergy()` and
   `algorithm = Godunov(...)` it covers supersonic flows with shocks.
-- `VOF(; gravity)`: two immiscible phases captured by the volume fraction `alpha`; solves `p_rgh`.
-- `DriftFlux(; diameter, gravity)`: two phases with one mixture velocity and the slip of the dispersed phase.
-- `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface mesh.
+- `VOF(; gravity)`: two immiscible phases with a sharp interface, captured by the volume fraction `alpha`; solves `p_rgh`
+  with `VOFPISO(...)`.
+- `DriftFlux(; diameter, gravity, Sc_t=0.7, alpha_min=1e-3)`: two phases with one velocity `U`, that of the mass of the mixture, and the slip of the dispersed
+  phase (particles, drops or bubbles much smaller than a cell), which turbulence disperses with the Schmidt number `Sc_t`;
+  solves `p_rgh` with `DriftFluxPISO(...)`. The slip follows drag, buoyancy, the acceleration of the flow and the response time of
+  the grains. The volume flux `phif`, which has no divergence, differs from the flux of `U` by the slip. The material takes no `sigma`.
+- `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface, alone or under a gas ([Thin films](@ref)).
 - `PrescribedMotion(RigidRotation(omega, axis; origin=(0, 0, 0)))`: a body moving with a given velocity, here
-  `Ω × (x - origin)`. It solves nothing: it sets `U` and the face flux `mdotf`, by which `Conduction()` convects `T`
+  `Ω × (x - origin)`. It solves nothing: it sets `U` and the volume flux `phif`, by which `Conduction()` convects `T`
   (`ρcₚ ∂T/∂t + ∇·(ρcₚ U T) = ∇·(κ∇T)`), so a spinning disc runs `HeatConduction()`. Give `T` a divergence scheme.
 
 Materials:
 
-- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity. As a phase of a two-phase flow with an
-  energy equation it also takes `cp`, `kappa` and `melting` ([Heat, melting and evaporation in two-phase flows](@ref)).
+- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity. With an energy equation it also takes `cp` and
+  `kappa`, for buoyancy the thermal expansion coefficient `beta`, and as a phase of a two-phase flow `melting`
+  ([Heat, melting and evaporation in two-phase flows](@ref)).
 - `IdealGas(; cp, gamma or R, nu or mu, kappa=PrandtlNumber(Pr))`: `nu` or `mu` a number or a law of `T`
   (`Sutherland(; mu_ref, T_ref, S)`, `Polynomial`, ...). A law of `cp` makes a thermally perfect gas: give `R`, and
   `γ = cₚ/(cₚ - R)` follows per cell; the energy is `∫cₚ dT` from `Tref`, inverted by Newton for `T`.
-- `TwoPhaseMixture(; sigma=0.0, water=Newtonian(...), air=Newtonian(...))`: two named phases of `VOF` and
-  `DriftFlux`, `alpha` the fraction of the first, with surface tension `sigma`. The material blends
+- `TwoPhaseMixture(; tracked=:water, sigma=0.0, water=Newtonian(...), air=Newtonian(...))`: two named phases of `VOF` and
+  `DriftFlux`, `alpha` the fraction of the `tracked` one (required), with the surface tension `sigma` of a `VOF` flow. The material blends
   `ρ = ρ₁α + ρ₂(1 - α)` and `ν = (μ₁α + μ₂(1 - α))/ρ` in cells and faces.
 - `ConductingSolid(; rho, cp, kappa)`: each a number or a law of `T`; `kappa` may also be
   `Orthotropic(kx, ky, kz; axes)`, principal conductivities along `Cartesian(e1, e2)` axes fixed in space or
@@ -99,13 +91,11 @@ For example, an incompressible flow and a weakly compressible gas with Sutherlan
 
 ```julia
 Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=1e-5),
     ...
 )
 
 Physics(
-    time = Steady(),
     flow = WeaklyCompressible(),
     material = IdealGas(cp=1005.0, gamma=1.4, mu=Sutherland(mu_ref=1.8e-5, T_ref=288.15, S=110.4)),
     energy = SensibleEnthalpy(Tref=288.15),
@@ -152,7 +142,6 @@ KOmegaLKE(Tu=0.01, wall_distance=Poisson(iterations=2000))
 For example, a steady, incompressible simulation using the `KOmega` model:
 ```julia
 Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=1e-5),
     turbulence = KOmega(),
     ...
@@ -161,7 +150,7 @@ Physics(
 
 ### LES models
 
-LES models resolve unsteady eddies, so they need `time = Transient()`; `Physics` throws an `ArgumentError` when an LES model is combined with `Steady()`. A transient case without `turbulence` resolves all scales (DNS, or quasi-DNS on general meshes).
+LES models resolve unsteady eddies, so they need a transient run; an LES model with `time = Steady(...)` is an error. A transient case without `turbulence` resolves all scales (DNS, or quasi-DNS on general meshes).
 
 - `Smagorinsky(; C=0.15)`: the classic sub-grid scale model. `nut` takes boundary conditions; zero gradient generally works well.
 - `WALE(; C=0.325)`: the Wall-Adapting Local Eddy-viscosity model (Nicoud & Ducros, 1999); the eddy viscosity vanishes in pure shear and scales correctly near walls without damping functions.
@@ -172,7 +161,6 @@ With an LES model the faces keep no memory of their old flux, which would drain 
 For example, an incompressible LES simulation with the `Smagorinsky` model:
 ```julia
 Physics(
-    time = Transient(),
     flow = Incompressible(), material = Newtonian(nu=1e-5),
     turbulence = Smagorinsky(),
     ...
@@ -188,20 +176,23 @@ XCALibre.components().physics.energy
 ```
 
 - `Isothermal()`: no energy equation (the default).
-- `SensibleEnthalpy(; Tref, T_limits=nothing)`: solves the sensible enthalpy `he` and derives the temperature
-  `T`; for `WeaklyCompressible` and `Compressible` flows with the pressure-based algorithms. In a two-phase flow it solves
-  the temperature of the mixture ([Heat, melting and evaporation in two-phase flows](@ref)).
-- `InternalEnergy(; Tref, T_limits=nothing)`: the same with the internal energy.
-- `TotalEnergy()`: the total energy of the density-based `Godunov` algorithm.
+- `SensibleEnthalpy(; Tref, T_limits=nothing, Pr_t=0.85)`: solves the sensible enthalpy and gives the temperature
+  `T`; for `WeaklyCompressible` and `Compressible` flows with the pressure-based algorithms. In an `Incompressible` flow it solves the
+  temperature ([Heat and buoyancy](@ref)), in a two-phase flow that of the mixture ([Heat, melting and evaporation in two-phase flows](@ref)).
+- `InternalEnergy(; Tref, T_limits=nothing, Pr_t=0.85)`: the same with the internal energy of a gas.
+- `TotalEnergy(; Pr_t=0.85)`: the total energy of the density-based `Godunov` algorithm.
 - `Conduction()`: heat conduction in a `ConductingSolid`, solving `T`.
 
-Boundary and initial values are given for the temperature `T` in every case: `FixedTemperature(:wall, 310.0)`,
-`initial = (T = 300.0,)`.
+A turbulent flow carries heat with the eddy diffusivity `ν_t/Pr_t`, `Pr_t` the turbulent Prandtl number. At a wall whose `nut` has a wall
+function (`NutWallFunction`, `NutMixingLengthWallFunction`) the heat flux follows the thermal log law ``T^+ = Pr_t(u^+ + P)``, ``P`` the resistance of
+the sublayer (Jayatilleke 1969), for every energy model and with `ConjugateHeat`, `ExternalWall` or a given temperature alike; nothing more is given.
+
+Everything about the energy equation is given for the temperature `T`, whatever the model solves for: boundary conditions
+(`Dirichlet(:wall, 310.0)`), initial values (`initial = (T = 300.0,)`), schemes, solver settings and its residuals in the log.
 
 For example, a steady compressible RANS simulation with the `KOmegaLKE` model:
 ```julia
 Physics(
-    time = Steady(),
     flow = WeaklyCompressible(),
     material = IdealGas(nu=1e-5, cp=1005.0, gamma=1.4, kappa=PrandtlNumber(0.7)),
     turbulence = KOmegaLKE(Tu=0.01),
@@ -210,17 +201,37 @@ Physics(
 )
 ```
 
+### Heat and buoyancy
+
+An incompressible flow with an energy model solves ``\rho c_p(\partial_t T + \nabla\cdot(U T)) = \nabla\cdot(\kappa_{eff}\nabla T) + S``, in every algorithm of the flow. With `gravity`
+the force on a unit mass is ``\beta(T_{ref} - T)\mathbf{g}`` (Boussinesq), and `p` is the pressure less its hydrostatic part at `Tref`:
+
+```julia
+Physics(
+    flow = Incompressible(gravity=(0, -9.81, 0)),
+    material = Newtonian(nu=1e-6, rho=1000.0, cp=4180.0, kappa=0.6, beta=2.1e-4),
+    energy = SensibleEnthalpy(Tref=293.0),
+    domain = mesh_dev
+)
+```
+
+`WeaklyCompressible(gravity=...)` and `Compressible(gravity=...)` give a gas its whole weight `ρg`; `p` is then the static pressure, so an outlet of some height
+takes a hydrostatic one. In both the weight is balanced with the pressure on the faces of the cells: a fluid at rest stays at rest on any mesh.
+
 ## Sources
 ---
 
 `sources` gives, per solved field, a tuple of sources `S = Su + Sp·φ` (per unit volume), added to that field's
 equation. `Sp ≤ 0` keeps the matrix diagonally dominant; a positive `Sp` is an error. A source is
 
+- a formula of the fields by their names, [`@field`](@ref), explicit, or `LinearSource(Su, Sp)` with a part `Sp φ` solved with the field;
 - a function of the cell centre and the time, `(x, t) -> Su`, explicit;
-- a pointwise source, a type with `source(src, cell, data, step)` returning `(Su, Sp)`, evaluated inside the
-  assembly; it names the fields it reads (`dependencies`);
-- a field source (`AbstractFieldSource`), which fills a whole cell field before each assembly (batched work such
-  as the inference of a neural network).
+- a type of your own, a subtype of `AbstractSource` with its parameters and one function,
+  `@maths source((; hv, T_inf)::Cooling) = (hv*T_inf, -hv)`, which gives `(Su, Sp)` or `Su` alone
+  ([Implementing new sources](@ref)).
+
+A source computed for all cells at once, such as the inference of a neural network, is a model that stores it in a field and gives it to the
+equation ([Models that act on other equations](@ref)).
 
 ```julia
 Physics(
@@ -228,15 +239,25 @@ Physics(
     sources = (
         T = ((x, t) -> 1e4*exp(-norm(x)^2/0.01),),   # a heat source W/m³ round the origin
         k = (MySink(:wake; rate=0.1),),             # in the cell group :wake only
+        # a porous plug (Darcy and Forchheimer) in the cell group :plug, per unit mass (incompressible)
+        U = LinearSource(0, @field(-(:nu/1e-8 + 0.5e4*norm(:U))); group=:plug),
     ),
 )
+```
+
+A formula names any field of the region (`:rho`, `:nut`, `grad(:T)`) and the cell geometry (`:centre`, `:volume`). It is a term of the equation as that
+is solved: per unit mass in the momentum of an `Incompressible` flow, per unit volume in every other. A number or a vector, `U = (0.1, 0, 0)`, is the same source in every cell.
+
+```@docs; canonical=false
+LinearSource
 ```
 
 A source with a field `group` acts in that cell group only ([Cell groups](@ref)); by convention its constructor
 takes the group's name first. Besides the solved fields, the key `continuity` gives a mass source of the continuity
 equation (kg/(m³ s), or 1/s in incompressible flow), and `alpha` one of the volume fraction of a two-phase flow,
-which MULES takes as `Su + Sp α`; `interface_pressure` is a pressure (Pa) on the first phase of a `VOF` flow at its
-surface, balanced with the surface tension. Writing a new source is described in the contributor guide
+taken as `Su + Sp α` by its bounded transport; `interface_pressure` is a pressure (Pa) on the first phase of a `VOF` flow at its
+surface, balanced with the surface tension. The density-based solver takes the sources of its conserved quantities,
+`rhoU` and `rhoE`. Writing a new source is described in the contributor guide
 ([Implementing new sources](@ref)).
 
 ### Rotating zones
@@ -252,7 +273,6 @@ writes the velocity in radial, tangential and axial components ([Post-processing
 ```julia
 add_cellgroup!(mesh, :rotor, Circle([0, 0], 0.1)) # before adapting or distributing the mesh
 Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=1e-5),
     sources = (U = (RotatingZone(:rotor; omega=100.0, axis=[0, 0, 1], origin=[0, 0, 0]),),),
     domain = mesh_dev
@@ -282,9 +302,8 @@ steel = Newtonian(rho=7000.0, mu=6e-3, cp=Polynomial(:T, (500.0, 0.15)), kappa=3
     melting=Melting(T_solidus=1650.0, T_liquidus=1700.0, L=2.7e5))
 argon = Newtonian(rho=1.6, mu=2.2e-5, cp=520.0, kappa=0.018)
 Physics(
-    time = Transient(),
     flow = VOF(gravity=(0.0, -9.81, 0.0)),
-    material = TwoPhaseMixture(; sigma=1.8, steel, argon),
+    material = TwoPhaseMixture(; tracked=:steel, sigma=1.8, steel, argon),
     energy = SensibleEnthalpy(Tref=300.0),
     sources = (U=MushyZoneDarcy(C=1e8),),
     models = (Evaporation(:steel; T_boiling=3100.0, L=6.1e6, molar_mass=0.056),),
@@ -306,24 +325,22 @@ Evaporation
 
 A trained network (Flux, Lux, ONNX: any callable on arrays on the device of the mesh) enters a case where its
 output belongs: a boundary condition on a patch (a `prepare!` that calls it, as the inlet of the `Flux.jl` example
-does), a field source on
-cells, a model's `update!` (a learned eddy viscosity) or a material law. They share one feature layer:
+does), a model's `update!` (a learned eddy viscosity, or a source for the cells that the model gives to an equation) or
+a material law. They share one list of features, by name:
 
-- `FeatureBuffer(region, names; location=AtCell())`, made once in a `setup`: the features `names`, one row each and
-  one column per owned cell, in the mesh float type on the device. A name is a field of the region (a vector or
-  tensor gives a row per component: `Ux`, `Uy`, `Uz`), `:wall_distance`, `:cell_volume` or `invariants(:gradU)` (the
-  rows `S:S` and `W:W` of the strain-rate and rotation tensors). `location=AtPatch(:inlet)` takes a column per face
-  of the patch with the values of its cell; in a boundary condition's `setup`, `FeatureBuffer(patch, names)` takes
-  fields of the region and `:cell_volume` (the derived features are bound after the conditions).
-- `pack!(X)` gathers them into `X.data` in one pass on the device; the network reads `X.data`.
-- `owned(region, φ) .= vec(net(X.data))` writes the result into the owned cells of a field, and
-  `exchange!(region, φ)` fills its ghost cells on a distributed mesh.
+- a field of the region (a vector or tensor gives a row per component: `Ux`, `Uy`, `Uz`), `grad(:U)`, its invariants
+  `invariants(grad(:U))` (the rows `S:S` and `W:W` of the strain-rate and rotation tensors), `:wall_distance`,
+  `:cell_volume`, or a formula with a label, `:speed => @field(norm(:U))`.
+- A model takes them with `feature_matrix(names)`: a row for each and a column per owned cell, in the mesh float type on
+  the device, of the present fields.
+- A boundary condition declares `FeatureBuffer(patch, names)` in its `fields(bc, patch)`, a column per face of the patch
+  with the values of its cell, and gathers it with `pack!` in `prepare!`. It takes fields of the region and `:cell_volume`.
 
-The buffer holds physical values: a network scales its own inputs (a first layer), so the same trained network works
+The features are physical values: a network scales its own inputs (a first layer), so the same trained network works
 in every case. Training data come from a run with the monitor `Sample`, given the same list of features:
 
 ```julia
-features = (invariants(:gradU), :wall_distance)
+features = (invariants(grad(:U)), :wall_distance)
 monitors = (Sample(features; targets=(:nut,), every=Iterations(100)),)
 ```
 
@@ -331,16 +348,38 @@ Each due step writes `postProcessing/sample/<step>.csv`: a header of the labels 
 order of the undecomposed mesh. Writing a learned model is described in the contributor guide
 ([A learned model](@ref)).
 
+## Equations of your own
+---
+
+A model of a few lines solves equations XCALibre does not have, alone or beside a flow. It declares its fields and writes its equations in a function marked
+[`@maths`](@ref), with terms such as `Time`, `Divergence`, `Laplacian`, `Si` and `ElasticStress` and with formulas of the fields:
+
+```julia
+import XCALibre.ModelFramework: fields, update!
+
+struct DiffusionDecay{F} <: AbstractModel
+    D::F
+    λ::F
+end
+fields(::DiffusionDecay) = (phi=FieldSpec(ScalarField),)
+@maths update!((; phi, D, λ)::DiffusionDecay) = solve!(Time(phi) - Laplacian(D, phi) + Si(λ, phi) == 0)
+```
+
+Boundary and initial values, schemes and solver of `phi` are given in the `Configuration` as for any field. `docs/templates/pde_template.jl` and `docs/templates/coupled_pde_template.jl` are
+complete files to start from, and three examples solve known problems this way: `examples/2D_phase_separation.jl` (Cahn-Hilliard, two scalars with a mobility that
+depends on the solution), `examples/2D_consolidation.jl` (a soil and its water, a displacement and a pressure) and, with the flow equations alone,
+`examples/2D_pore_permeability.jl` (the permeability of a pore from one periodic cell). *Defining and solving equations* in the contributor guide has the rules.
+
 ## Units
 
-Every input with a physical dimension may be given with units from [Unitful.jl](https://github.com/PainterQubits/Unitful.jl): material properties, flow, energy and source parameters, boundary and initial values, `Runtime` times and schedules, and monitor references. They are converted to SI when the `Simulation` is bound, so the solution is the same as with SI numbers; a bare number is read as SI. Boundary and initial values take the dimension of their field.
+Every input with a physical dimension may be given with units from [Unitful.jl](https://github.com/PainterQubits/Unitful.jl): material properties, flow, energy and source parameters, boundary and initial values, times and schedules, and monitor references. They are converted to SI when the `Simulation` is bound, so the solution is the same as with SI numbers; a bare number is read as SI. Boundary and initial values take the dimension of their field.
 
 ```julia
 using Unitful
 material = IdealGas(nu = 1.5e-5u"m^2/s", cp = 1005u"J/(kg*K)", gamma = 1.4)
 energy = SensibleEnthalpy(Tref = 15u"°C")
-boundaries = (U = [Dirichlet(:inlet, [10, 0, 0]u"m/s"), ...], he = [FixedTemperature(:wall, 60u"°C"), ...])
-runtime = Runtime(iterations = 1000, dt = 1u"ms")
+boundaries = (U = [Dirichlet(:inlet, [10, 0, 0]u"m/s"), ...], T = [Dirichlet(:wall, 60u"°C"), ...])
+time = Transient(dt=1u"ms", iterations=1000)
 ```
 
 Temperatures in °C are converted to K; a case that gives some temperatures with units and others as bare numbers (read as K) is warned about. `Simulation(...; strict_units=true)` makes a bare number for an input with a dimension an error (zero is allowed, except for an absolute temperature).
@@ -352,7 +391,6 @@ Temperatures in °C are converted to K; a case that gives some temperatures with
 
 ```julia
 Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=1e-5),
     domain = adapt(CUDABackend(), mesh) # for Nvidia GPUs
 )
@@ -367,26 +405,68 @@ A simulation can hold several regions, each a `(Physics, Configuration)` pair wi
 sim = Simulation(
     regions = (fluid = (fluid, fluid_numerics), solid = (solid, solid_numerics)),
     interfaces = (heated = Interface(:fluid => :wall, :solid => :outer; law=ConjugateHeat()),),
-    coupling = Partitioned(iterations=5),
-    runtime = Runtime(iterations=1000, dt=1e-3)
+    time = Transient(dt=1e-3, iterations=1000)
 )
 ```
 
 - **Regions** are solved in the order given. They are all steady or all transient, share one clock, one time scheme and one float type, and take the smallest time step any of them allows.
-- **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) of compressible flows (`SensibleEnthalpy`, `InternalEnergy`) and of two-phase flows (`SensibleEnthalpy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities. The axes of an `Orthotropic` conductivity must be aligned with the normal of the patch.
+- **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) of flows (`SensibleEnthalpy`, `InternalEnergy`, `TotalEnergy`) and of films (`FilmEnergy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities. The axes of an `Orthotropic` conductivity must be aligned with the normal of the patch.
 - **The two patches** have the same faces, in the same place. On a distributed run the regions are distributed separately and matching faces may be on different ranks.
-- **The coupling.** `Partitioned(iterations=n)` solves the regions up to `n` times in each time step (or iteration of a steady run), and stops earlier once the imbalance of every interface is within its `rtol`. One pass is enough for a steady run, which converges both together. In a transient run the imbalance left at the end of a step is an error in the energy exchanged: give enough iterations for `rtol` to be met, and follow it with `InterfaceBalance(:heated)` or `sim.log.heated.imbalance`.
+- **The coupling** is implicit by default, `coupling=Monolithic()`: once the regions are solved in turn, their energy equations are solved together as one linear system, on any mix of solids and flows, so the interface takes no iterations and the heat that leaves one region enters the other in every step. `passes=n` repeats a step up to `n` times where the properties or the flow change strongly with the temperature. `rtol`, `itmax` and `memory` set the linear solve.
+- **`coupling=Partitioned(passes=n)`** solves the regions in turn only, up to `n` times in each time step (or iteration of a steady run), and stops earlier once the imbalance of every interface is within its `rtol`; what is left of it is an error in the energy exchanged. The ports of components, regions under an explicit integrator, interfaces with `relax` below 1 and laws without an implicit form are always coupled this way. Follow the imbalance with `InterfaceBalance(:heated)` or `sim.log.heated.imbalance`.
 
 A name that several regions share is given with its region: `sim[:solid => :T]`, `sim.log.solid.T`, `monitors = [:fluid => Forces(:wall)]`. Each region writes to a folder of its name. The VTK output has one `.vtm` file per time with all regions, and the OpenFOAM output has the layout of a multi-region case (`<time>/<region>/T`).
 
-A condition of your own reads a field of the other region with [`other_side`](@ref) among its `dependencies`, and a law of your own is an `AbstractInterfaceLaw`, checked with `XCALibre.Testing.test_interface`. See the example *Conjugate heat transfer: air over a heated plate*.
+A condition of your own reads a field of the other region with [`other_side`](@ref)`(:T)` given as the value of one of its parameters, and a law of your own is an `AbstractInterfaceLaw`, checked with `XCALibre.Testing.test_interface`. See the example *Conjugate heat transfer: air over a heated plate*.
 
 ```@docs; canonical=false
 Interface
 ConjugateHeat
+Monolithic
 Partitioned
 InterfaceBalance
 other_side
+```
+
+## Thin films
+---
+
+`EFM` solves the thickness `h` and the depth-averaged velocity `U` of a liquid film. Its mesh is a 2D mesh, or the surface of a 3D one:
+
+```julia
+floor = surface_mesh(mesh, :floor)             # a cell on each face of the patch, flat or curved; several patches may be given
+film = Physics(flow=EFM(sigma=0.07, beta=1, theta_m=75, gravity=(0, 0, -9.81)),
+    material=Newtonian(nu=1e-6, rho=1000, cp=4180, kappa=0.6), energy=FilmEnergy(), turbulence=FilmTurbulence(), domain=floor)
+```
+
+The boundary patches of `floor` are named after the patches of `mesh` it meets, so the film leaves at `Extrapolated(:outlet)`. `split_patch(mesh, :floor, :drain, shape)` cuts a hole for a drain first.
+
+- **Turbulence.** `Laminar()` takes a parabolic profile across the film. `FilmTurbulence()` changes to turbulent friction, profile and heat transfer above a Reynolds number `Uh/ν` of about 500.
+- **Heat.** `FilmEnergy(; T_wall, q_wall)` solves the mean temperature `T` of the film, heated or cooled by its wall.
+- **A moving wall.** `EFM(...; wall_motion=(u, v, w))`, or a `RigidRotation` for a rotating part.
+
+A gas flows over the film when both are regions of one simulation:
+
+```julia
+sim = Simulation(
+    regions = (gas = (gas, gas_numerics), film = (film, film_numerics), wall = (wall, wall_numerics)),
+    interfaces = (
+        surface = Interface(:gas => :floor, :film; law=FilmSurface()),                   # shear, pressure and heat
+        base = Interface(:film => :underside, :wall => :top; law=ConjugateHeat())        # heat into a solid, optional
+    ),
+    time = Transient(dt=Adaptive(initial=1e-5, max_courant=0.5), end_time=1.0)
+)
+```
+
+The gas is any `Incompressible`, `WeaklyCompressible` or `Compressible` flow, laminar, RANS or LES. It drives the film by the shear at the patch, wall functions included, and by its pressure, and it moves over the patch with the surface of the film. The interface gives the conditions of `U`, and of `T` when both regions have an energy model; the fields of the turbulence model keep their wall conditions on the patch. The mesh of the gas does not move with the film, which is taken as thin beside the cells of the gas.
+
+```@docs; canonical=false
+EFM
+FilmTurbulence
+FilmEnergy
+FilmSurface
+surface_mesh
+split_patch
 ```
 
 ## Components with ports
@@ -402,7 +482,7 @@ sim = Simulation(
         intake = Interface(:air => :compressor_face, :core => :inlet; law=FlowPort(), map=Averaged(weight=MassFlux())),
         exhaust = Interface(:core => :nozzle, :air => :nozzle; law=FlowPort(), map=Averaged())
     ),
-    runtime = Runtime(iterations=1000)
+    time = Steady(iterations=1000)
 )
 ```
 
@@ -428,7 +508,7 @@ sim = Simulation(
     regions = (gas = (gas, gas_numerics), liner = (liner, liner_numerics)),
     components = (radiation = SurfaceRadiation(patches=(:gas => :hot_wall, :gas => :liner), emissivity=(0.9, 0.7), T_environment=300.0),),
     interfaces = (wall = Interface(:gas => :liner, :liner => :inner; law=ConjugateHeat(extra_flux=:q_rad)),),
-    runtime = Runtime(iterations=1000)
+    time = Steady(iterations=1000)
 )
 ```
 
@@ -467,11 +547,10 @@ Dirichlet(name, value)
 - `value` is a vector or scalar defining desired value at the boundary
   
 ```julia
-FixedTemperature(name, T)
+Dirichlet(name, T)
 ```
 - `name` is a symbol providing the boundary name
-- `T` is the temperature at the boundary. It is given in the boundary list of the energy variable (`he` for
-  `SensibleEnthalpy` and `InternalEnergy`, `T` for `Conduction`); the energy model converts it
+- `T` is the temperature at the boundary, given in the boundary list of `T`; the energy model converts it to what it solves for
 
 ```julia
 DirichletFunction(name, func)
@@ -498,9 +577,11 @@ Zerogradient(name)
 
 - `name` is a symbol providing the boundary name
 
-Also assigns a zero-gradient condition, but explicitly: the gradient is set on
-the boundary faces directly. `Extrapolated` and `Zerogradient` therefore impose
-the same physical condition through different numerical routes.
+Gives the face the value of the cell too, implicitly: the condition of an outlet
+or a far field. `Extrapolated` and `Zerogradient` impose the same physical
+condition through different numerical routes. At a wall or a plane of symmetry use
+`Wall`, `Slip`, `Symmetry` or `Neumann(name, 0)`, which are more accurate where the
+cells are not orthogonal to the boundary ([Discretisation schemes](@ref)).
 
 ```julia
 FixedHeatFlux(name, value)
@@ -512,7 +593,7 @@ FixedHeatFlux(name, value)
 Prescribes a wall heat flux on an energy field, for example
 
 ```julia
-h = [
+T = [
     FixedHeatFlux(:heatedWall, 40_000.0),
     Zerogradient(:outlet)
 ]
@@ -524,12 +605,12 @@ of the energy formulations without modification: the energy equation is
 assembled as `- Laplacian(keff, he)` with `keff` scaled to whichever variable is
 being solved (`k/cp` for `SensibleEnthalpy`, `k/cv` for `InternalEnergy`), so
 the specific heat cancels and the prescribed value is the heat flux in W/m^2 in
-every case. Setting `value = 0` reduces exactly to `Zerogradient`.
+every case. Setting `value = 0` gives an adiabatic wall.
 
 Note that prescribing the flux is not the same as resolving the wall
 temperature: on a wall-function mesh the near-wall thermal resistance is
 modelled rather than resolved, so a wall temperature recovered from the first
-cell inherits that treatment. Use `FixedTemperature` instead when the wall
+cell inherits that treatment. Use `Dirichlet` instead when the wall
 temperature is the quantity being imposed and the flux should follow.
 
 ```julia
@@ -543,8 +624,7 @@ NeumannFunction(name, func)
   calling convention as `DirichletFunction`.
 
 The face value is `φ_P + g δ`, with `δ` the distance from the cell centre to the face, and the
-diffusive boundary flux is `Γ g A`. A function returning zero reproduces `Zerogradient`, and a
-constant scalar `g` reproduces `Neumann(name, g)`. For example, a heat flux varying along a wall
+diffusive boundary flux is `Γ g A`. A constant scalar `g` reproduces `Neumann(name, g)`. For example, a heat flux varying along a wall
 of a steady conduction case:
 
 ```julia
@@ -572,9 +652,32 @@ Robin
 InletOutlet
 ```
 
+### Inlets from a reservoir, and of a mass flow
+
+Where the pressure drives the flow, `TotalPressure` gives `p` the total pressure of the reservoir, `FlowDirection` the direction of `U` (normal to the patch by
+default) and, in a gas, `TotalTemperature` its total temperature; speed, static pressure and temperature follow from the flow inside. `MassFlowInlet` sets
+the velocity of a given mass flow, whatever the density becomes. They work in every flow algorithm.
+
+```julia
+boundaries = ( # a gas from a reservoir at 2 bar and 400 K
+    p = [TotalPressure(:inlet, 2e5), Dirichlet(:outlet, 1.8e5), ...],
+    U = [FlowDirection(:inlet), Zerogradient(:outlet), ...],
+    T = [TotalTemperature(:inlet, 400.0), Zerogradient(:outlet), ...])
+boundaries = ( # 0.2 kg/s
+    U = [MassFlowInlet(:inlet, 0.2), Zerogradient(:outlet), ...],
+    p = [Zerogradient(:inlet), Dirichlet(:outlet, 1e5), ...], ...)
+```
+
+```@docs; canonical=false
+TotalPressure
+TotalTemperature
+FlowDirection
+MassFlowInlet
+```
+
 ### `AbstractPhysicalConstraint` conditions
 
-`Wall` boundary conditions can be used to provide a boundary with a wall constraint. This boundary type, at present, can only be used to define vectors. For scalar quantities in wall regions a `Extrapolated` (zero gradient) should be imposed.
+`Wall` boundary conditions can be used to provide a boundary with a wall constraint. For the velocity it takes that of the wall, `Wall(name, [0.0, 0.0, 0.0])`; for a scalar such as the pressure, `Wall(name)`, the normal gradient is zero.
 ```julia
 Wall(name, value)
 ```
@@ -605,7 +708,18 @@ U = [Periodic(:top, :bottom), Dirichlet(:inlet, velocity), ...]
 
 - `:top` and `:bottom` are the names of the two patches of the pair
 
-The mesh holds the matched faces as connections, and every operator treats a pair as one interior face, on CPU, GPU and distributed meshes. Gravity may act along the shift of the pair (`VOF`, `DriftFlux`). Operators used outside a simulation need the connected mesh, `mesh = connect(mesh, [(:top, :bottom)])`; a distributed one is connected by `distribute(...; periodic_patches=[(:top, :bottom)])`.
+With an axis the second patch is the first one turned about it: the two cuts of a sector of a machine or a pipe.
+
+```julia
+cuts = Periodic(:cut1, :cut2; axis=(0, 0, 1)) # through the origin, or `origin=(x, y, z)`
+U = [cuts, Dirichlet(:inlet, velocity), ...]
+```
+
+The shift, or the angle, is taken from the patches. A turn may include a shift along the axis (a screw). Vectors and tensors turn with the flow through the pair; give inflow and wall conditions that repeat with the sector, such as `RotatingWall`. `examples/2D_taylor_couette_sector.jl` compares a sector with the exact flow.
+
+The mesh holds the matched faces as connections, and every operator treats a pair as one interior face, with its skewness and non-orthogonal correction, on CPU, GPU and distributed meshes. Scalars, and the velocity of a translation, are implicit across the pair. Across a turn the velocity components couple: the block solve of an implicit `Godunov` and the Krylov method of `Coupled` take this in full, the momentum solve of the other algorithms takes part of it at the last iterate, which their iterations converge. Gravity (`VOF`, `DriftFlux`, `EFM`) may act along the shift of a pair, and along the axis of a turn.
+
+Operators used outside a simulation need the connected mesh, `mesh = connect(mesh, [(:top, :bottom)])`; a distributed one is connected by `distribute(...; periodic_patches=[(:top, :bottom)])`. Both take `Periodic(...; axis)` in place of the names.
 
 ### `AbstractWallFunction` conditions
 
@@ -626,6 +740,8 @@ OmegaWallFunction(name)
 NutWallFunction(name)
 ```
 - `name` is a symbol providing the boundary name
+
+With an energy model the wall also takes the thermal log law ([Energy models](@ref)).
 
 ### Assigning conditions
 
@@ -650,7 +766,6 @@ Re = velocity[1]*0.1/nu # Reynolds number
 
 # Physics models
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )

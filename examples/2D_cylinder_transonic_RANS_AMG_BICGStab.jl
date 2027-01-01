@@ -35,7 +35,6 @@ k_inlet = 1.5*(Tu*U_inf)^2
 νt_inlet = k_inlet/ω_inlet
 
 model = Physics(
-    time = Transient(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     turbulence = KOmega(),
     energy = SensibleEnthalpy(Tref=Tref, T_limits=(50.0, 6000.0)),
@@ -58,10 +57,10 @@ boundaries = (
             Zerogradient(:top),
             Zerogradient(:bottom)
         ],
-        he = [
-            FixedTemperature(:inlet, T_inf),
+        T = [
+            Dirichlet(:inlet, T_inf),
             Zerogradient(:outlet),
-            FixedTemperature(:cylinder, T_inf),
+            Dirichlet(:cylinder, T_inf),
             Zerogradient(:top),
             Zerogradient(:bottom)
         ],
@@ -88,23 +87,23 @@ boundaries = (
         ]
     )
 
-setup(; kw...) = SolverSetup(; solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-2, kw...)
+setup(; kw...) = SolverSetup(; solver=Bicgstab(), rtol=1e-2, kw...)
 solvers = (
     U = setup(),
-    p = setup(preconditioner=AMG(SmoothedAggregation()), limit=(0.02*p_inf, 50*p_inf)),
-    he = setup(),
+    p = setup(preconditioner=AMG(SmoothedAggregation())),
+    T = setup(),
     k = setup(),
     omega = setup()
 )
 
 upwind = Schemes(divergence=Upwind(), gradient=Gauss())
-schemes = (rho = Schemes(), U = upwind, p = upwind, he = upwind, k = upwind, omega = upwind)
+schemes = (U = upwind, p = upwind, T = upwind, k = upwind, omega = upwind)
 
-runtime = Runtime(iterations=2000, dt=Adaptive(initial=1e-8, max_courant=0.5))
+time = Transient(dt=Adaptive(initial=1e-8, max_courant=0.5), iterations=2000)
 
 initial = (U = velocity, p = p_inf, T = T_inf, rho = p_inf/(R*T_inf), k = k_inlet, omega = ω_inlet, nut = νt_inlet)
-config = Configuration(; solvers, schemes, boundaries, initial, time = Euler(), algorithm = CPISO())
+config = Configuration(; solvers, schemes, boundaries, initial, algorithm = CPISO(p_limits=(0.02*p_inf, 50*p_inf)))
 
 GC.gc(true)
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(500)), workgroup = workgroup))

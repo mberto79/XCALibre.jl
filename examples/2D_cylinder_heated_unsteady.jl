@@ -27,7 +27,6 @@ pressure = 100000
 Pr = 0.7
 
 model = Physics(
-    time = Transient(),
     flow = WeaklyCompressible(), material = IdealGas(
         mu = Sutherland(mu_ref=1.8e-5, T_ref=288.15, S=110.4),
         cp = cp,
@@ -49,14 +48,14 @@ BCs =(
         p = [
             Zerogradient(:inlet, 0.0),
             Dirichlet(:outlet, pressure),
-            Zerogradient(:cylinder, 0.0),
+            Wall(:cylinder),
             Zerogradient(:bottom, 0.0),
             Zerogradient(:top, 0.0)
         ],
-        he = [
-            FixedTemperature(:inlet, temp),
+        T = [
+            Dirichlet(:inlet, temp),
             Zerogradient(:outlet, 0.0),
-            FixedTemperature(:cylinder, 330.0),
+            Dirichlet(:cylinder, 330.0),
             Zerogradient(:bottom, 0.0),
             Zerogradient(:top, 0.0)
         ]
@@ -64,43 +63,32 @@ BCs =(
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1,
         rtol = 1e-4
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.8,
-        limit = (1000, 1000000),
         rtol = 1e-4
     ),
-    he = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1,
+    T = SolverSetup(
+        solver      = Bicgstab(),
         rtol = 1e-4
     )
 )
 
 schemes = (
-    rho = Schemes(),
     U = Schemes(divergence=Upwind(), gradient=Midpoint()),
     p = Schemes(gradient=Midpoint()),
-    he = Schemes(divergence=Upwind(), gradient=Midpoint())
+    T = Schemes(divergence=Upwind(), gradient=Midpoint())
 )
 
-runtime = Runtime(iterations=1000, dt=0.01)
+time = Transient(dt=0.01, iterations=1000)
 
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp, rho = pressure/(R*temp)), time = Euler(), algorithm = CPISO(ncorrectors = 1))
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp, rho = pressure/(R*temp)), algorithm = CPISO(ncorrectors = 1, p_limits = (1000, 1000000)))
 
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup))

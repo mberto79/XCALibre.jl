@@ -1,19 +1,16 @@
 export AbstractScheme, AbstractBoundary
-export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
-export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
+export InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
+export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint
 export patch_index, patch_faces
-export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
+export Linear, SkewCorrected, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
-export SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, MultistageScheme, TRBDF2, ESDIRK3, ESDIRK4
-export Gauss, Midpoint, LeastSquares
+export Gauss, Midpoint, LeastSquares, LsqMidpoint
 
 # SUPPORTED DISCRETISATION SCHEMES 
 
 abstract type AbstractScheme end
-abstract type TimeScheme <: AbstractScheme end
 abstract type InterpolationScheme <: AbstractScheme end
 @doc raw"""
     ConvectionScheme
@@ -72,8 +69,7 @@ the upwind face value. A converged steady solution has the face values of `LUST`
 boundary coefficients (periodic patches keep its implicit coupling). No gradient is needed.
 Intended for steady runs: in transient runs the correction lags one time step, so results
 differ from `LUST` by ``O(\Delta t)`` and the stable time step is smaller; use `LUST` for
-transient and LES runs. This is not OpenFOAM's `LUST`, which keeps the linear part implicit and
-corrects the remaining quarter explicitly with the upwind-cell gradient, as `LinearUpwind` does.
+transient and LES runs.
 """
 struct LUSTDC <: ConvectionScheme end
 
@@ -91,6 +87,16 @@ cell gradient is required (limited with `Schemes(limiter=...)`); an `Equation` b
 faces take the `LUST` coefficients; periodic patches also get the correction.
 """
 struct LUSTLU <: ConvectionScheme end
+
+@doc raw"""
+    SkewCorrected()
+
+Linear interpolation taken to the centre of the face. The line between the two cell centres of a skewed face passes it at the distance ``\mathbf{s}``,
+``\phi_f = w\phi_P + (1-w)\phi_N + \left[w(\nabla\phi)_P + (1-w)(\nabla\phi)_N\right]\cdot\mathbf{s}``. It equals `Linear()` where faces are not
+skewed and is exact for a linear field on any mesh, given such a gradient (`LeastSquares()`). For `Schemes(interpolation=SkewCorrected())`,
+`mean(φ; scheme=SkewCorrected())`, or convection.
+"""
+struct SkewCorrected <: ConvectionScheme end
 
 @doc raw"""
     LinearUpwind <: ConvectionScheme
@@ -225,113 +231,35 @@ linear fields on any mesh, skewed or stretched, where `Gauss` is not, and is com
 cell from a 3 x 3 normal matrix inverted once per `Grad`.
 """
 struct LeastSquares <: GradientScheme end
-struct SteadyState <: TimeScheme end
-struct Euler <: TimeScheme end
+
+@doc raw"""
+    LsqMidpoint <: GradientScheme
+
+Gradient scheme, selected with `Schemes(gradient=LsqMidpoint())`: Gauss' theorem with the face values
+``\tfrac{1}{2}(\phi_P + \phi_N) + \tfrac{1}{2}(\nabla\phi_P + \nabla\phi_N)\cdot(\mathbf{x}_f - \tfrac{1}{2}(\mathbf{x}_P + \mathbf{x}_N))``,
+the gradients of which are those of [`LeastSquares`](@ref). `Midpoint()` takes them from Gauss' theorem itself, in two
+passes; this scheme needs one, costs less and is exact for linear fields on any mesh with plane faces.
 """
-    CrankNicolson()
-
-Crank-Nicolson time scheme in midpoint form, second order and undamped: every unknown and term of an equation is
-solved at tⁿ⁺¹ᐟ² (boundary values and sources too), and the step ends by advancing each field to
-xⁿ⁺¹ = 2xⁿ⁺¹ᐟ² - xⁿ. For a linear problem this is the trapezoidal rule. It is `GeneralizedAlpha(1)` without the
-rate; the first time step of a run is a backward-Euler step. `GeneralizedAlpha(ρ∞ < 1)` and `BDF2()` damp the
-stiff modes it leaves undamped. With `PISO` keep the Courant number below 2 or take 3 outer passes.
-"""
-struct CrankNicolson <: TimeScheme end
-
-"""
-    GeneralizedAlpha(ρ∞)
-
-Generalized-α time scheme (Jansen, Whiting and Hulbert), second order: every unknown and term of an equation is
-solved at tⁿ⁺ᵅᶠ, and the step ends by advancing each field to xⁿ⁺¹ = xⁿ + (xⁿ⁺ᵅᶠ - xⁿ)/α_f, and its rate. ρ∞ in
-[0, 1] damps the highest frequencies by the factor ρ∞ per step: 1 is `CrankNicolson()`, 0 damps them in one step;
-0.4 to 0.7 suits LES and DNS. It keeps the rate of each unknown; the first time step of a run is a backward-Euler
-step.
-"""
-struct GeneralizedAlpha <: TimeScheme
-    rho_inf::Float64
-    GeneralizedAlpha(ρ::Real) = 0 <= ρ <= 1 ? new(ρ) : throw(ArgumentError("GeneralizedAlpha(ρ∞): ρ∞ = $ρ is not in [0, 1]"))
-end
-
-"""
-    BDF2()
-
-Second-order backward differentiation, with every term of the equation at tⁿ⁺¹: the Time term is
-((1 + 2r)/(1 + r) xⁿ⁺¹ - (1 + r) xⁿ + r²/(1 + r) xⁿ⁻¹)/Δtⁿ with r = Δtⁿ/Δtⁿ⁻¹. A- and L-stable, it damps
-the stiff modes (acoustics at low Mach, impulsive starts) that Crank-Nicolson leaves undamped. It keeps
-two old levels and no rate; the first time step of a run is a backward-Euler step.
-"""
-struct BDF2 <: TimeScheme end
-
-"""
-    MultistageScheme
-
-A time scheme of several implicit stages per step (ESDIRK): the driver repeats the outer passes at the time of each
-stage, so every equation, condition and model takes its stage values, and the last stage is the solution at tⁿ⁺¹.
-`TRBDF2()`, `ESDIRK3()`, `ESDIRK4()`; one of your own is a subtype with `tableau(scheme)`, `starting_tableau(scheme)`
-and `stage_diagonal(scheme)`.
-"""
-abstract type MultistageScheme <: TimeScheme end
-
-"""
-    TRBDF2()
-
-The trapezoidal rule to tⁿ + (2 - √2)Δt, then BDF2 to tⁿ⁺¹ (Bank et al.; Hosea and Shampine): two implicit stages with
-one diagonal, second order, L-stable. Its third-order companion estimates the error of the step, which
-`Adaptive(tolerance=...)` keeps within a tolerance.
-"""
-struct TRBDF2 <: MultistageScheme end
-
-"""
-    ESDIRK3()
-    ESDIRK4()
-
-The implicit schemes ARK3(2)4L[2]SA and ARK4(3)6L[2]SA of Kennedy and Carpenter: three and five implicit stages with one
-diagonal, third and fourth order, L-stable, each with an estimate of the error of the step (`Adaptive(tolerance=...)`).
-Coefficients an equation lags converge by one order per outer pass: `Runtime(outer_loops=2)` for third order in a
-nonlinear flow, 3 for fourth. The pressure of an incompressible flow falls to second order where a boundary velocity varies
-in time.
-"""
-struct ESDIRK3 <: MultistageScheme end
-@doc (@doc ESDIRK3)
-struct ESDIRK4 <: MultistageScheme end
-
-# a₀ρ(φ - φ⁰)/Δt about a level φ⁰ of the step: the implicit part of a quantity linearised in φ
-struct Increment{S<:TimeScheme} <: TimeScheme
-    scheme::S
-end
-
-# xⁿ⁺¹ ≈ xⁿ + (Δtⁿ/Δtⁿ⁻¹)(xⁿ - xⁿ⁻¹)
-struct LinearExtrapolation end
-@inline extrapolate(::LinearExtrapolation, x, x0, r) = x + r*(x - x0)
-@inline extrapolate(::Nothing, x, x0, r) = x
-
-# what the driver keeps for a time scheme: the predictor of explicitly read fields and the number of old levels
-predictor(scheme) = nothing
-# the schemes above first order: the explicitly read fields are predicted
-const PredictedScheme = Union{CrankNicolson,GeneralizedAlpha,BDF2,MultistageScheme}
-predictor(::PredictedScheme) = LinearExtrapolation()
-previous_levels(scheme) = 1
-previous_levels(::SteadyState) = 0
-previous_levels(::BDF2) = 2
-
+struct LsqMidpoint <: GradientScheme end
 
 # SUPPORTED BOUNDARY CONDITIONS 
 
 abstract type AbstractBoundary end
 abstract type AbstractDirichlet <: AbstractBoundary end
 abstract type AbstractNeumann <: AbstractBoundary end
-abstract type AbstractWallFunction <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
 
-# the patch of a bound BC, in place of the user's patch name: its index, faces, the data of a BC with
-# dependencies or storage, and the patch's boundary cells with their faces (for its own launches)
-struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C}
+# the patch of a bound BC, in place of the user's patch name: its index, faces, what its functions read and it keeps, by name, the
+# patch's boundary cells with their faces (for its own launches), whether its law reads any of the data, and the range (lo, hi) of its field
+struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C,L,B}
     index::I
     faces::R
     data::D
     cells::C
+    law::Val{L}
+    range::B
 end
-BoundPatch(index, faces) = BoundPatch(index, faces, nothing, nothing)
+BoundPatch(index, faces, data=nothing, cells=nothing, law=Val(!isnothing(data)); range=nothing) = BoundPatch(index, faces, data, cells, law, range)
 Adapt.@adapt_structure BoundPatch
 _bound(bc, p::BoundPatch) = p
 _bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh: give it in `Configuration(boundaries=...)`, which `Simulation` binds"))
@@ -347,101 +275,7 @@ patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
 # the conditions of several fields on one patch
 patch_faces(c::NamedTuple) = patch_faces(first(c))
 patch_index(c::NamedTuple) = patch_index(first(c))
-# the data the law and hooks of a bound BC read; `nothing` for a BC without dependencies or storage
+# what the functions of a bound BC read beside the BC; `nothing` where they read nothing
 patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
 @doc (@doc patch_index) patch_faces
 
-
-y_plus_laminar(E, kappa) = begin
-    yL = 11.0; for i ∈ 1:10; yL = log(max(yL*E, 1.0))/kappa; end
-    yL
-end
-
-# Kwall function structure and constructor
-struct KWallFunction{P,V} <: AbstractWallFunction
-    patch::P
-    value::V
-end
-
-@kwdef struct KWallFunctionValue{F<:Real}
-    kappa::F
-    beta1::F
-    cmu::F
-    B::F
-    E::F
-    yPlusLam::F
-end
-Adapt.@adapt_structure KWallFunctionValue
-
-KWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
-    yPlusLam = y_plus_laminar(E, kappa)
-    KWallFunction(name, KWallFunctionValue(
-        kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
-end
-# Omega wall function structure and constructor
-struct OmegaWallFunction{P,V} <: AbstractWallFunction
-    patch::P
-    value::V
-end
-
-@kwdef struct OmegaWallFunctionValue{F<:Real}
-    kappa::F
-    beta1::F
-    cmu::F
-    B::F
-    E::F
-    yPlusLam::F
-end
-Adapt.@adapt_structure OmegaWallFunctionValue
-
-OmegaWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
-    yPlusLam = y_plus_laminar(E, kappa)
-    OmegaWallFunction(
-        name, OmegaWallFunctionValue(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam)
-        )
-end
-
-# Nut wall function structure and constructor
-struct NutWallFunction{P,V} <: AbstractWallFunction
-    patch::P
-    value::V
-end
-
-@kwdef struct NutWallFunctionValue{F<:Real}
-    kappa::F
-    beta1::F
-    cmu::F
-    B::F
-    E::F
-    yPlusLam::F
-end
-Adapt.Adapt.@adapt_structure NutWallFunctionValue
-
-NutWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
-    yPlusLam = y_plus_laminar(E, kappa)
-    NutWallFunction(name, NutWallFunctionValue(kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
-end
-# Nut mixing-length wall function (LES wall model, no TKE required)
-struct NutMixingLengthWallFunction{P,V} <: AbstractWallFunction
-    patch::P
-    value::V
-end
-
-@kwdef struct NutMixingLengthWallFunctionValue{F<:Real}
-    kappa::F
-    E::F
-    yPlusLam::F
-end
-Adapt.@adapt_structure NutMixingLengthWallFunctionValue
-
-# the wall-function constants in the precision of the field
-convert_value(::Type{E}, v::V) where {E,V<:Union{KWallFunctionValue,OmegaWallFunctionValue,NutWallFunctionValue,
-    NutMixingLengthWallFunctionValue}} = Base.typename(V).wrapper(map(eltype(E), ntuple(i -> getfield(v, i), fieldcount(V)))...)
-
-NutMixingLengthWallFunction(name::Symbol; kappa=0.41, E=9.8) = begin
-    yPlusLam = y_plus_laminar(E, kappa)
-    NutMixingLengthWallFunction(
-        name, NutMixingLengthWallFunctionValue(kappa=kappa, E=E, yPlusLam=yPlusLam)
-    )
-end

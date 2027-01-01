@@ -4,7 +4,7 @@
 * added: `surface_sum!(...; boundary=nothing)` leaves out boundary faces; `boundary=f` sums boundary faces with their own function.
 * added: `with_launch(f, backend, workgroup)` runs `f` with a backend and workgroup; `extent_along(mesh, n)` in `Mesh`.
 * changed: `Adaptive(...)` is now the adaptive time-step mode itself, with fields `initial`, `max_courant`, `max_alpha_courant`, `min_shrink` and `max_grow`; a custom time-step mode reads them by these names.
-* changed: The time scheme is set once per case with `Configuration(time=...)`, or with `Equation(...; time=...)` for an equation bound alone; `Schemes(time=...)` now raises an error.
+* changed: the time scheme is set once per case, by `Transient(scheme; dt)`, or by `Equation(...; time=...)` for an equation bound alone; `Schemes(time=...)` raises an error.
 * changed: Courant-criterion and time-step-limit methods take no configuration: `courant_rate!(rate, criterion, model)`, `max_time_step(limit, model)`, `update_dt!(ctrl, mode, model, iteration)`, `TimeStepControl(criteria, model; mode, dt)`.
 * changed: Boundary values are converted to the mesh precision by `convert_value(E, value)` (replaces `adapt_value`); `RotatingWall` checks and normalises its axis when constructed.
 * changed: Solve, discretise and gradient functions take no `config` or `hardware` argument; the backend is the one of the arrays.

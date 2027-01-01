@@ -77,37 +77,6 @@ function _rs_strength_graph(A, threshold)
     return strong
 end
 
-function _coarse_graph(strong)
-    n = length(strong)
-    counts = zeros(Int, n)
-    for i in 1:n
-        counts[i] += length(strong[i])
-        for j in strong[i]
-            counts[j] += 1
-        end
-    end
-
-    coarse = Vector{Vector{Int}}(undef, n)
-    for i in 1:n
-        coarse[i] = Vector{Int}(undef, counts[i])
-    end
-
-    next = ones(Int, n)
-    for i in 1:n
-        for j in strong[i]
-            coarse[i][next[i]] = j
-            next[i] += 1
-            coarse[j][next[j]] = i
-            next[j] += 1
-        end
-    end
-    for i in 1:n
-        sort!(coarse[i])
-        unique!(coarse[i])
-    end
-    return coarse
-end
-
 _initial_candidates(coarsening::SmoothedAggregation) = coarsening.near_nullspace
 _initial_candidates(::AbstractAMGCoarsening) = nothing
 
@@ -166,7 +135,7 @@ function _smooth_prolongation(A, P, strong, weight)
     Af = _sa_filtered_matrix(A, strong)
     T = eltype(nonzeros(Af))
     d = diag(Af)
-    Dinv = T[abs(d[i]) > eps(T) ? one(T) / d[i] : zero(T) for i in eachindex(d)]
+    Dinv = T[iszero(a) ? zero(T) : inv(a) for a in d]
     DinvA = Diagonal(Dinv) * Af
     rho = T(11//10) * _spectral_radius_DinvA(DinvA, T) # margin: power iteration approaches rho from below
     omega = T(weight) / max(rho, eps(T))
@@ -386,10 +355,8 @@ function _rs_direct_interpolation(A, strong, splitting)
             alpha = sum_all_neg / sum_strong_neg
         end
 
-        real_diag = real(diag)
-        atol = eps(real_diag + one(real_diag))
-        neg_coeff = isapprox(real_diag, 0; atol=atol) ? zero(T) : alpha / diag
-        pos_coeff = isapprox(real_diag, 0; atol=atol) ? zero(T) : beta / diag
+        neg_coeff = iszero(diag) ? zero(T) : alpha / diag
+        pos_coeff = iszero(diag) ? zero(T) : beta / diag
         row_sum = zero(T)
         row_offset = length(V)
         for (idx, j) in pairs(strong_c)
@@ -454,7 +421,7 @@ function build_prolongation(A, coarsening::SmoothedAggregation, candidate=nothin
     agg, nagg = _standard_aggregates(strong)
     nagg < 1 && return agg, nothing, candidate_vec
     P0, coarse_candidate = _tentative_prolongation(agg, candidate_vec)
-    P = _smooth_prolongation(A, P0, strong, coarsening.weight)
+    P = _smooth_prolongation(A, P0, strong, smoothing_weight(coarsening))
     return agg, P, coarse_candidate
 end
 

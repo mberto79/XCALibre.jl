@@ -72,6 +72,8 @@ _serial_rules(s) = (_solver_rule(s.solver, _solver_column(s.precision, s.precond
 _petsc_rules(s) = s.precision isa MixedF16 ? (Unsupported("MixedF16 has no distributed path"),) :
     (_solver_rule(s.solver, :petsc), _pc_rule(s.preconditioner, :petsc))
 
+_takes_amg(solver, precision) = !(precision isa MixedF16) && any(S -> solver isa S, SOLVER_PATHS[:amg])
+
 _unsupported(rules) = findfirst(r -> r isa Unsupported, rules)
 
 # SolverSetup refuses a setting only when no path can run it
@@ -114,9 +116,10 @@ function _lower_gamg(a::AMG, solver=Cg())
 end
 
 function _gamg_coarsening(c::SmoothedAggregation, refuse)
-    c.weight == oftype(c.weight, 4/3) || refuse("SmoothedAggregation(weight) has no PETSc counterpart")
+    w = smoothing_weight(c)
+    w ∈ (0, oftype(w, 4/3)) || refuse("a SmoothedAggregation(weight) other than 0 and 4/3 has no PETSc counterpart")
     isnothing(c.near_nullspace) || refuse("SmoothedAggregation(near_nullspace) has no PETSc counterpart")
-    (pc_gamg_agg_nsmooths=1, pc_gamg_threshold=c.threshold)
+    (pc_gamg_agg_nsmooths=iszero(w) ? 0 : 1, pc_gamg_threshold=c.threshold)
 end
 # GAMG forms its own (larger than pairwise) aggregates, so merges sets nothing there
 _gamg_coarsening(c::Pairwise, refuse) = (pc_gamg_agg_nsmooths=0,)
@@ -144,10 +147,11 @@ end
 _sor_order(::_Forward) = (mg_levels_pc_sor_local_forward=true,)
 _sor_order(::_Symmetric) = (mg_levels_pc_sor_local_symmetric=true,)
 
-# settings changed from their defaults that PETSc does not use: NativeAMG and Pairwise(merges)
+# settings changed from their defaults that PETSc does not use: NativeAMG and Pairwise(merges); no scaled correction is what
+# `Bicgstab()` takes by default
 function _native_only(a::AMG)
     n, d = a.native, NativeAMG()
-    changed = ["$k=$(getfield(n, k))" for k ∈ fieldnames(NativeAMG) if getfield(n, k) != getfield(d, k)]
+    changed = ["$k=$(getfield(n, k))" for k ∈ fieldnames(NativeAMG) if getfield(n, k) ∉ (getfield(d, k), get(FOR_CONVECTION, k, getfield(d, k)))]
     unused = isempty(changed) ? String[] : ["NativeAMG(" * join(changed, ", ") * ")"]
     _pairwise_unused(a.coarsening, unused)
     join(unused, " or ")
@@ -195,12 +199,11 @@ end
 
 # AMG keeps its own preconditioner, so the equation holds an inert one that nothing refreshes;
 # BoomerAMG lives in PETSc, and its serial workspace check stops the run
-const _AMGSetup = SolverSetup{F,I,S1,S2,<:AMG} where {F,I,S1,S2}
-_set_preconditioner(::FullPrecision, setup::_AMGSetup, eqn, args...; kw...) = _inert_preconditioner()
-_set_preconditioner(::MixedF32, setup::_AMGSetup, eqn; kw...) = _inert_preconditioner()
+_set_preconditioner(::FullPrecision, setup::AMGSetup, eqn, args...; kw...) = _inert_preconditioner()
+_set_preconditioner(::MixedF32, setup::AMGSetup, eqn; kw...) = _inert_preconditioner()
 set_preconditioner(::Union{AMG,BoomerAMG}, eqn, args...; kw...) = _inert_preconditioner()
 
-_workspace(::FullPrecision, setup::_AMGSetup, eqn, b) =
+_workspace(::FullPrecision, setup::AMGSetup, eqn, b) =
     _workspace(setup.preconditioner, b, _index_type(_A(eqn)); solver=setup.solver)
-_workspace(::MixedF32, setup::_AMGSetup, eqn, b) =
+_workspace(::MixedF32, setup::AMGSetup, eqn, b) =
     _workspace(setup.preconditioner, b, _index_type(_A(eqn)); solver=setup.solver)

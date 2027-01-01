@@ -15,7 +15,6 @@ U_inf = 1.5 * sqrt(gamma * cp * (1.0 - 1.0/gamma) * T_inf)
 velocity = [U_inf, 0.0, 0.0]
 
 model = Physics(
-    time = Transient(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     energy = TotalEnergy(),
     domain = mesh_dist)
@@ -23,20 +22,21 @@ model = Physics(
 BCs = (
     U = [Dirichlet(:inlet, velocity), Zerogradient(:outlet),
          Wall(:cylinder, [0.0, 0.0, 0.0]), Slip(:top), Slip(:bottom)],
-    p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
+    p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Wall(:cylinder),
          Zerogradient(:top), Zerogradient(:bottom)],
-    T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
+    T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Wall(:cylinder),
          Zerogradient(:top), Zerogradient(:bottom)])
 
 schemes = (
     U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))
-runtime = Runtime(iterations=2000,
-    dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=200))
-config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), algorithm = Godunov(flux = HLLC(), time_stepping = RK2(), reconstruction = MUSCL(VanLeer())))
+time = Steady(iterations=2000, stop_when=nothing)
+config = Configuration(schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), 
+    algorithm = Godunov(flux = HLLC(), reconstruction = MUSCL(VanLeer()),
+        pseudo_time = LocalTimeStepping(RK2(); max_courant=0.5, start_courant=0.1, ramp=200)))
 
 
 # residuals and forces are reduced over the ranks, so every rank holds the same values
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 64, progress = false,
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = 64, progress = false,
     monitors = (Forces(:cylinder; every = Iterations(500)),)))
 
 if is_root()

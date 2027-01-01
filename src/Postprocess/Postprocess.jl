@@ -11,20 +11,24 @@ using Adapt
 using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
-using XCALibre.Fields: parts
 using XCALibre.Calculate
 using XCALibre.Discretise
-using XCALibre.Discretise: boundary_stress
+import XCALibre.Calculate: value_like, value_in, on_faces
+using XCALibre.Equations: Equations, grad
 using XCALibre.ModelPhysics
+using XCALibre.ModelFramework: ViscousStress
+using XCALibre.ModelPhysics: momentum_density, mass_flux_units
 using XCALibre.Solve
 using XCALibre.Simulate
-using XCALibre.Simulate: Clock, restart_data!, restart_field, shared_field, mesh, patch_values, patch_sum, allreduce_sum, _weights
-import XCALibre.Simulate: surface_integral
+using XCALibre.TimeIntegration
+using XCALibre.Simulate: mesh, patch_values, region_boundaries, face_source
 using XCALibre.Driver
-using XCALibre.Driver: of_region, has_field, has_patch
-using XCALibre.ModelFramework: FieldSpec, Like, SI, params, to_si, with_units, InSI, Removed08
+using XCALibre.Driver: of_region, has_field, has_patch, check_cells
+using XCALibre.ModelFramework: Bound, NamedValue, set!, FieldSpec, Like, SI, params, to_si, with_units, InSI, Removed08
 import XCALibre.ModelFramework: units
-import XCALibre.Driver: watches, setup, fields, update!, row, table, row_units, outputs, checkpoint_state, restore_state!, accumulates
+import XCALibre.Driver: watches, monitor_name, fields, update!, measure, measure_units, table, roles, own_state, outputs, accumulates
+import XCALibre.Maths
+using XCALibre.Maths
 
 include("Postprocess_functions.jl")
 include("Postprocess_0_field_average.jl")

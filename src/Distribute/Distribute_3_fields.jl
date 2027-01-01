@@ -26,13 +26,12 @@ const DistributedField = Union{DistributedScalarField,DistributedVectorField}
 exchange!(df::DistributedField) = (halo_exchange!(df.field, df.halo); nothing)
 
 # one halo schedule per mesh and message width, built at its first exchange and shared by every field
-_width(x) = length(arrays(x))
 _halo(dm::DistributedMesh, width) = get!(() -> HaloExchange(dm, width), getfield(dm, :halos), width)
 
-exchange!(dm::DistributedMesh, x) = (_width(x) == 0 || halo_exchange!(x, _halo(dm, _width(x))); nothing)
+exchange!(dm::DistributedMesh, x) = (_width(x) == 0 || halo_exchange!(x, _halo(dm, _width(x))); Fields.exchanged!(x))
 # at most 16 arrays a message: a longer tuple loses its element types in the pack kernels
 exchange!(dm::DistributedMesh, t::Tuple) = _width(t) <= 16 || length(t) == 1 ?
-    (_width(t) == 0 || halo_exchange!(t, _halo(dm, _width(t))); nothing) :
+    (_width(t) == 0 || halo_exchange!(t, _halo(dm, _width(t))); foreach(Fields.exchanged!, t)) :
     (exchange!(dm, t[1:end÷2]); exchange!(dm, t[end÷2+1:end]))
 
 exchange!(dm::DistributedMesh, W::StateField) = exchange!(dm, values(W.fields))
@@ -96,7 +95,7 @@ _allgather(x, comm) = MPI.bcast(MPI.gather(x, comm; root=0), comm; root=0)
 function Calculate.shared_nodes(dm::DistributedMesh)
     ranges, face_nodes, coords = Array(dm.face_nodes_range), Array(dm.face_nodes), Array(dm.node_coords)
     pairs = connected_nodes(dm)
-    ids = sort!(unique!(append!(Int[n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]], Iterators.flatten(pairs))))
+    ids = sort!(unique!(append!(Int[n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]], (n for (a, b, _) ∈ pairs for n ∈ (a, b)))))
     comm = getfield(dm, :comm)
     everywhere(x) = reduce(vcat, _allgather(x, comm))
     # ranks hold the same node where they hold the same face at it: coordinates alone would join the sides of a baffle
@@ -107,13 +106,17 @@ function Calculate.shared_nodes(dm::DistributedMesh)
         push!(keys_of[n], (minmax(gid[owners[f]]...)..., coords[n]))
     end
     foreach(((n, ks),) -> isempty(ks) && push!(ks, (-1 - MPI.Comm_rank(comm), n, coords[n])), keys_of)
-    links = Tuple{Key,Key}[(first(keys_of[n]), k) for n ∈ ids for k ∈ Iterators.drop(keys_of[n], 1)]
-    append!(links, ((first(keys_of[a]), first(keys_of[b])) for (a, b) ∈ pairs))
+    R = fieldtype(eltype(pairs), 3)
+    links = Tuple{Key,Key,R}[(first(keys_of[n]), k, one(R)) for n ∈ ids for k ∈ Iterators.drop(keys_of[n], 1)]
+    append!(links, ((first(keys_of[a]), first(keys_of[b]), r) for (a, b, r) ∈ pairs))
     list = sort!(unique(everywhere(reduce(vcat, (keys_of[n] for n ∈ ids); init=Key[]))))
     place = Dict(k => i for (i, k) ∈ enumerate(list))
-    slot = joined(length(list), [(place[a], place[b]) for (a, b) ∈ everywhere(links)])
+    links = Tuple{Int,Int,R}[(place[a], place[b], r) for (a, b, r) ∈ everywhere(links)]
+    slot, mine = joined(length(list), links), [place[first(keys_of[i])] for i ∈ ids]
     nodes = Dict(r => i for (i, r) ∈ enumerate(sort!(unique(slot))))
-    (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=Int[nodes[slot[place[first(keys_of[i])]]] for i ∈ ids], n=length(nodes))
+    backend = _get_backend(dm)
+    (ids=Adapt.adapt(backend, _get_int(dm).(ids)), slots=Int[nodes[slot[i]] for i ∈ mine], n=length(nodes),
+        turns=turns(dm) ? NodeTurns(dm, mine, slot, links) : nothing)
 end
 
 # NEW SECTION: lists of every rank

@@ -20,7 +20,6 @@ k_inlet = 0.375
 ω_inlet = 1000
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmegaSST(),
     domain = mesh_dev
@@ -71,48 +70,28 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=Upwind()),
-    p = Schemes(divergence=Upwind()),
+    p = Schemes(),
     k = Schemes(divergence=Upwind()),
-    omega = Schemes(divergence=Upwind()),
-    y = Schemes()
+    omega = Schemes(divergence=Upwind())
 )
 
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.8,
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.2,
     ),
-    y = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
-        relax       = 0.9,
-        itmax = 5000
-    ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.6,
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.6,
     )
 )
 
-runtime = Runtime(iterations=5000)
+time = Steady(iterations=5000)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
@@ -120,4 +99,4 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs

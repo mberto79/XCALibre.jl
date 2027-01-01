@@ -1,5 +1,5 @@
 export BlockMatrix, block_vector, set_block!, set_component!, add_component!, get_component!
-export block_solver, solve_block!, residual_sums!, scaled_residuals
+export BlockSystem, solve_block!, solve_from_zero!, residual_sums!, scaled_residuals
 
 # NEW SECTION: matrices of N×N blocks
 
@@ -101,7 +101,8 @@ end
 struct BlockSolver{P,W,V}
     preconditioner::P
     workspace::W
-    R::V
+    R::V # b - A x
+    S::V # D⁻¹R
     name::String
 end
 
@@ -109,7 +110,7 @@ end
 function block_solver(mesh, A::BlockMatrix, setup; label="", kwargs...)
     check_block_setup(mesh, setup)
     R = block_vector(A)
-    BlockSolver(BlockJacobi(A), _workspace(setup.solver, R, eltype(A.rowptr)), R, _solve_name(setup, label))
+    BlockSolver(BlockJacobi(A), _workspace(setup.solver, R, eltype(A.rowptr)), R, block_vector(A), _solve_name(setup, label))
 end
 function check_block_setup(mesh, setup)
     refuse_derivatives(mesh, "a System or an implicit state")
@@ -138,16 +139,43 @@ end
 
 # (iterations, converged); `s.R` holds b - A x
 function solve_block!(s::BlockSolver, A, b, x, setup)
-    (; preconditioner, workspace, R) = s
+    (; preconditioner, workspace, R, S) = s
     update_preconditioner!(preconditioner, A)
-    mul!(R, preconditioner, R)
-    r0 = _norm_R(R, workspace.x)
+    mul!(S, preconditioner, R)
+    r0 = _norm(S)
     isfinite(r0) || error("$(s.name): the diagonal block of a cell is singular, or a value is not finite")
-    iterations, converged = _krylov!(workspace, A, b, x, R, preconditioner, nothing, setup, r0)
+    iterations, converged = _krylov!(workspace, A, R, x, S, preconditioner, nothing, setup, r0)
     if !converged
         block_residual!(R, A, b, x, length(A.diag_nz))
-        mul!(R, preconditioner, R)
-        _warn_unconverged(s.name, workspace.stats.status, iterations, norm(R), "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, s.name))
+        mul!(S, preconditioner, R)
+        _warn_unconverged(s.name, workspace.stats.status, iterations, _norm(S), "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, s.name))
     end
     iterations, converged
 end
+
+# a block matrix with the vectors of its solve, and what it is solved through
+struct BlockSystem{A,V,S,SS}
+    matrix::A
+    b::V
+    x::V
+    solver::S # Krylov.jl's, or PETSc's on a distributed mesh
+    setup::SS
+end
+nonvalue(@nospecialize(T::Type{<:BlockSystem})) = true
+function BlockSystem{N}(pattern::Sparsity, mesh, setup; kw...) where N
+    A = BlockMatrix{N}(pattern)
+    BlockSystem(A, block_vector(A), block_vector(A), block_solver(mesh, A, setup; kw...), setup)
+end
+
+# solves for `x` from its values: (iterations, converged), and the residual sums before the solve
+function solve_block!(s::BlockSystem)
+    before = residual_sums!(s)
+    (solve_block!(s.solver, s.matrix, s.b, s.x, s.setup)..., before)
+end
+# solves for `x` from zero, whose residual is b: (iterations, converged)
+function solve_from_zero!((; matrix, b, x, solver, setup)::BlockSystem)
+    fill!(x, 0)
+    copyto!(solver.R, b)
+    solve_block!(solver, matrix, b, x, setup)
+end
+residual_sums!(s::BlockSystem) = residual_sums!(s.solver, s.matrix, s.b, s.x)

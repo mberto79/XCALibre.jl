@@ -5,7 +5,7 @@ export mesh_info
 # layout: magic, header (Int64 per key), mesh block (raw isbits arrays), partition block (empty
 # when serial); one code path for both kinds, only the format number is checked for layout
 const _XDM_MAGIC = b"XCALMESH"
-const _XDM_FORMAT = 4
+const _XDM_FORMAT = 5
 const _XDM_BOM = 0x0102030405060708
 const _XDM_KEYS = (:bom, :format, :xcalibre_major, :xcalibre_minor, :xcalibre_patch,
     :julia_major, :julia_minor, :julia_patch, :kind, :dim, :TI, :TF,
@@ -37,6 +37,7 @@ _key_hash(key) = key === nothing ? 0 : reinterpret(Int64, hash(key))
 _source(h) = (h.source_cells, h.source_nodes, h.source_hash, h.key_hash)
 
 function _xdm_header(mesh, part, source, key)
+    _in_plane(mesh, "a mesh file")
     TI, TF = _get_int(mesh), float_type(mesh)
     xv = pkgversion(parentmodule(@__MODULE__))
     names = join(string.(getfield.(mesh.boundaries, :name)), '\n')

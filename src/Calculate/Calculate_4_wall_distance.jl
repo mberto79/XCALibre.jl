@@ -19,10 +19,11 @@ result does not depend on the partitioning.
 struct MeshWave <: AbstractWallDistance end
 
 """
-    Poisson(; iterations=1000) <: AbstractWallDistance
+    Poisson(; iterations=1000, tolerance=1e-7) <: AbstractWallDistance
 
 Wall distance from the solution φ of ∇²φ = -1 (φ = 0 on walls), y = -|∇φ| + √(|∇φ|² + 2φ).
-It needs `solvers.y` and `schemes.y` in the configuration. Exact for a single plane wall, it
+It needs `solvers.y` and `schemes.y` in the configuration (or their `default`), and ends when the residual of φ is below
+`tolerance`. Exact for a single plane wall, it
 loses accuracy away from walls, e.g. upstream of a leading edge.
 
 ### Example
@@ -30,6 +31,7 @@ loses accuracy away from walls, e.g. upstream of a leading edge.
 """
 Base.@kwdef struct Poisson <: AbstractWallDistance
     iterations::Int = 1000
+    tolerance::Float64 = 1e-7
 end
 
 # config with the boundary conditions of y attached (used downstream, e.g. by the output writer)
@@ -50,7 +52,7 @@ function wall_distance_BCs(mesh, walls, config)
     missing_walls = setdiff(walls, names)
     isempty(missing_walls) || error("Wall distance patches not found in mesh: $(Tuple(missing_walls)). Available patches: $(Tuple(names))")
     isempty(walls) && error("Wall distance needs at least one wall patch")
-    empties = Set(names[patch_index(bc)] for bcs ∈ config.boundaries for bc ∈ bcs if bc isa Empty)
+    empties = Set(names[patch_index(bc)] for bcs ∈ config.boundaries for bc ∈ bcs if out_of_plane(bc))
     connected = Set(Iterators.flatten(connected_patches(mesh)))
     Any[n ∈ walls ? Dirichlet(n, 0.0) : n ∈ empties ? Empty(n) : n ∈ connected ? Periodic(n) : Extrapolated(n) for n ∈ names]
 end
@@ -190,7 +192,7 @@ function wall_point_sweep!(mesh, y_new, origin_new, y, origin)
                 f = boundary_cell_faces[k]
                 is_paired(connections.pair, f) || continue
                 side = pair_side(connections, faces, cells, boundary_cellsID, f)
-                n = other_cell(side)
+                n = local_index(other_cell(side))
                 best = nearest(best, cell_centre[i], y[n], from_across(side, origin[n]))
             end
             y_new[i], origin_new[i] = best

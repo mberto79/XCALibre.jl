@@ -14,7 +14,6 @@ function run_case(mesh, backend, workgroup; iterations=100)
     mesh_dev = adapt(backend, mesh)
     velocity = [0.5, 0.0, 0.0]
     model = Physics(
-        time = Steady(),
         flow = Incompressible(), material = Newtonian(nu = 1e-3),
         domain = mesh_dev
         )
@@ -35,8 +34,8 @@ function run_case(mesh, backend, workgroup; iterations=100)
             ]
         )
     solvers = (
-        U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.8, rtol=0.1),
-        p = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-7, relax=0.2, rtol=0.01)
+        U = SolverSetup(solver=Bicgstab(), relax=0.8, rtol=0.1),
+        p = SolverSetup(solver=Cg(), relax=0.2, rtol=0.01)
     )
     schemes = (
         U = Schemes(divergence=Upwind(), gradient=Gauss()),
@@ -44,7 +43,7 @@ function run_case(mesh, backend, workgroup; iterations=100)
     )
     config(n) = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
     timed_run(n) = begin
-        @elapsed run!(Simulation(model, config(n); runtime = Runtime(iterations=n), output = nothing, workgroup = workgroup, overwrite = true, progress = false))
+        @elapsed run!(Simulation(model, config(n); time = Steady(iterations=n), output = nothing, workgroup = workgroup, overwrite = true, progress = false))
     end
     timed_run(1) # compile
     timed_run(iterations)

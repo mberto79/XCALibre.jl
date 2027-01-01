@@ -1,16 +1,15 @@
 """
-    slab_regions(; kappa=(1.0, 100.0), time=Steady(), on_backend=identity, float_type=Float64)
+    slab_regions(; kappa=(1.0, 100.0), refine=1, on_backend=identity, float_type=Float64)
 
 Two conducting slabs in contact, 400 K at the far end of the first and 300 K at that of the second: the `regions` of a
 `Simulation`, `a` on `0 <= x <= 0.5` and `b` on `0.5 <= x <= 0.8`, joined by an `Interface(:a => :right, :b => :left; ...)`.
-`kappa` is their conductivity (W/m/K) and `on_backend(mesh)` moves their meshes to a backend.
+`kappa` is their conductivity (W/m/K), `refine` divides the cells in each direction and `on_backend(mesh)` moves their meshes to a backend.
 """
-function slab_regions(; kappa=(1.0, 100.0), time=Steady(), on_backend=identity, float_type=Float64)
+function slab_regions(; kappa=(1.0, 100.0), refine=1, on_backend=identity, float_type=Float64)
     TF = float_type
-    slab(x, L, n, k, hot, T, free) = (domain = on_backend(test_mesh_2d(n, 3; lengths=(L, 0.1), origin=(x, 0.0), float_type=TF));
-        (Physics(; time, material=ConductingSolid(rho=1.0, cp=1.0, kappa=k), energy=Conduction(), domain),
-        Configuration(schemes=(T=Schemes(),), solvers=(T=SolverSetup(float_type=TF, solver=Cg(), preconditioner=Jacobi(),
-            convergence=eps(TF)^0.6, relax=1.0, rtol=eps(TF)^0.75),), boundaries=(T=[Dirichlet(hot, T); Zerogradient.(free)],), initial=(T=350.0,))))
+    slab(x, L, n, k, hot, T, free) = (domain = on_backend(test_mesh_2d(n*refine, 3refine; lengths=(L, 0.1), origin=(x, 0.0), float_type=TF));
+        (Physics(; material=ConductingSolid(rho=1.0, cp=1.0, kappa=k), energy=Conduction(), domain),
+        Configuration(schemes=(T=Schemes(),), solvers=(T=SolverSetup(preconditioner=Jacobi(), rtol=eps(TF)^0.75),), boundaries=(T=[Dirichlet(hot, T); Zerogradient.(free)],), initial=(T=350.0,))))
     (a=slab(0.0, 0.5, 5, kappa[1], :left, 400.0, [:bottom, :top]), b=slab(0.5, 0.3, 4, kappa[2], :right, 300.0, [:bottom, :top]))
 end
 
@@ -28,20 +27,21 @@ coupled on the patches `sides`, run as a `@testset`:
 """
 function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions, sides=(:a => :right, :b => :left),
         iterations=400, rtol=1e-8)
-    run(sides) = cd(mktempdir()) do
+    run(sides, coupling) = cd(mktempdir()) do
         run!(Simulation(; regions=regions(), interfaces=(tested=Interface(sides...; law=deepcopy(law), rtol),), output=nothing,
-            coupling=Partitioned(iterations=5), runtime=Runtime(; iterations)))
+            coupling, time=Steady(; iterations, stop_when=Converged(1e-9))))
     end
     @testset "test_interface $(nameof(typeof(law)))" begin
         @test Simulate.coupled_fields(law) isa Tuple{Vararg{Symbol}} && Simulate.sends(law) isa Tuple{Vararg{Symbol}}
-        sim = run(sides)
+        sim = run(sides, Partitioned(passes=5))
         i = only(sim.interfaces)
         for s ∈ i.sides, c ∈ s.coupled
-            _interface_checks(c.condition, mesh(s.bound))
+            _interface_checks(c.condition, s)
         end
         @test sim.log.tested.imbalance[end] <= rtol
         @test all(((q, q_other),) -> isapprox(q, -q_other; rtol=10rtol, atol=floatmin()), i.fluxes)
-        turned = run(reverse(sides))
+        turned = run(reverse(sides), Monolithic(passes=5))
+        @test isempty(turned.joint) != Simulate.has_exchange(only(turned.interfaces).sides..., law)
         same(x, y) = all(map((a, b) -> isapprox(a, b; rtol=100rtol, nans=true), _arrays(x), _arrays(y)))
         @test all(sides) do (region, _)
             all(n -> same(turned[region => n], sim[region => n]), Simulate.coupled_fields(law))
@@ -54,15 +54,16 @@ function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions
     end
 end
 
-function _interface_checks((; law, side, patch)::Simulate.InterfaceCondition, (; faces, boundary_cellsID))
-    data = patch.data
-    face(i) = (f = patch.faces[i]; BoundaryFace(faces, f, boundary_cellsID[f], i))
-    f1 = face(1)
-    @test (@inferred Simulate.boundary_laws(law, side, f1, data)) isa BoundaryResponse
-    @test (@inferred Simulate.coupled_flux(law, side, f1, data)) isa eltype(faces.area)
-    @test all(f -> _allocations(f, law, side, f1, data) == 0, (Simulate.boundary_laws, Simulate.sent, Simulate.coupled_flux))
+function _interface_checks((; law, side, patch)::Simulate.InterfaceCondition, s)
+    (; faces, boundary_cellsID) = s.geometry
+    film = Simulate.on_film(s) # which takes no condition
+    at_place(i) = (f = patch.faces[i]; Discretise.Here(BoundaryFace(faces, f, boundary_cellsID[f], i), patch.data, nothing))
+    here = at_place(1)
+    @test film || (@inferred boundary_law(law, side, here)) isa BoundaryResponse
+    @test (@inferred Simulate.coupled_flux(law, side, here)) isa eltype(faces.area)
+    @test all(f -> _allocations(f, law, side, here) == 0, ((film ? () : (boundary_law,))..., Simulate.sent, Simulate.coupled_flux))
     @test all(eachindex(patch.faces)) do i
-        s = @inferred Simulate.sent(law, side, face(i), data)
-        keys(s) == Simulate.sends(law) && all(isfinite, s) && isfinite(Simulate.coupled_flux(law, side, face(i), data))
+        given = @inferred Simulate.sent(law, side, at_place(i))
+        keys(given) == Simulate.sends(law, side) && all(isfinite, given) && isfinite(Simulate.coupled_flux(law, side, at_place(i)))
     end
 end

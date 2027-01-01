@@ -27,7 +27,6 @@ velocity = [U_inf, 0.0, 0.0]
 noflow   = [0.0,   0.0, 0.0]
 
 model = Physics(
-    time      = Transient(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     # turbulence = Laminar(),
     turbulence = Smagorinsky(),
@@ -47,7 +46,7 @@ BCs = (
         p = [
             Dirichlet(:inlet, p_inf),
             Zerogradient(:outlet),
-            Zerogradient(:cylinder),
+            Wall(:cylinder),
             Zerogradient(:top),
             Zerogradient(:bottom)
         ],
@@ -55,7 +54,7 @@ BCs = (
             Dirichlet(:inlet, T_inf),
             Zerogradient(:outlet),
             # Dirichlet(:cylinder, 400.0),   # isothermal wall at 400 K
-            Zerogradient(:cylinder),          # adiabatic wall
+            Wall(:cylinder),          # adiabatic wall
             Zerogradient(:top),
             Zerogradient(:bottom)
         ],
@@ -63,17 +62,12 @@ BCs = (
             Extrapolated(:inlet),
             Extrapolated(:outlet),
             # Dirichlet(:cylinder, 0.0),
-            Zerogradient(:cylinder),
+            Wall(:cylinder),
             # NutMixingLengthWallFunction(:cylinder),
             Symmetry(:top),
             Symmetry(:bottom)
         ]
     )
-
-# Density-based solver only needs convergence criterion (no linear solver config)
-solvers = (
-    rho = (convergence = 1e-15,),
-)
 
 # gradient schemes for the viscous flux gradients
 schemes = (
@@ -82,18 +76,16 @@ schemes = (
     T             = Schemes(gradient=Gauss()),
 )
 
-runtime = Runtime(
-    iterations     = 10000,
-    dt      = Adaptive(initial=1e-7, max_courant=0.5)
-)
+# explicit: FEuler(), RK2() or SSPRK3(); implicit with Euler(), BDF2(), ... and the settings `solvers = (W = SolverSetup(),)`
+time = Transient(FEuler(); dt=Adaptive(initial=1e-7, max_courant=0.5), iterations=10000)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf),
-    # flux: HLLC() or Rusanov(); time_stepping: FEuler() or RK2(); reconstruction: Upwind(), MUSCL(VanLeer()), MUSCL(MinMod()), MUSCL(Superbee())
-    algorithm = Godunov(flux = HLLC(), time_stepping = FEuler(), reconstruction = MUSCL(VanLeer()))
+    schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf),
+    # flux: HLLC() or Rusanov(); reconstruction: Upwind(), MUSCL(VanLeer()), MUSCL(MinMod()), MUSCL(Superbee())
+    algorithm = Godunov(flux = HLLC(), reconstruction = MUSCL(VanLeer()))
 )
 
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup))

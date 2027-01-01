@@ -3,32 +3,9 @@
     @inbounds y[i] += alpha * x[i]
 end
 
-@kernel function _amg_xpay!(y, x, beta)
-    i = @index(Global)
-    @inbounds y[i] = x[i] + beta * y[i]
-end
-
-@kernel function _amg_cg_step!(x, r, p, q, alpha)
-    i = @index(Global)
-    @inbounds begin
-        x[i] += alpha * p[i]
-        r[i] -= alpha * q[i]
-    end
-end
-
-function _xpay_amg!(hierarchy::AbstractAMGHierarchy, y, x, beta)
-    launch!(_amg_xpay!, length(y), y, x, beta)
-    return y
-end
-
-function _cg_step_amg!(hierarchy::AbstractAMGHierarchy, x, r, p, q, alpha)
-    launch!(_amg_cg_step!, length(x), x, r, p, q, alpha)
-    return x
-end
-
 # Symmetry test for the `Cg()` gate, relative to the local matrix scale. HOST ONLY:
 # scalar-indexes the CSR arrays, which a device array forbids.
-function _is_symmetric(A; rtol=1e-9, atol=1e-10)
+function _is_symmetric(A; rtol=sqrt(eps(real(eltype(_nzval(A))))))
     rowptr = _rowptr(A); colval = _colval(A); nzval = _nzval(A)
     n = _m(A)
     T = real(eltype(nzval))
@@ -42,8 +19,7 @@ function _is_symmetric(A; rtol=1e-9, atol=1e-10)
             j = colval[p]
             q = spindex(rowptr, colval, j, i)
             q == 0 && return false
-            tol = max(atol, rtol*max(dg[i], dg[j]))
-            abs(nzval[p] - nzval[q]) <= tol || return false
+            abs(nzval[p] - nzval[q]) <= rtol*max(dg[i], dg[j]) || return false
         end
     end
     return true
@@ -89,7 +65,7 @@ _amg_eps(::Type{T}, atol, rtol, r0norm) where {T} = _stop_target(T(atol), T(rtol
 
 # scale_correction makes M nonlinear and unequal or one-way sweeps make it non-symmetric; flexible PR+
 # beta avoids the FR beta assumption
-_amg_cg_flexible(solver::AMG) = solver.native.scale_correction || solver.sweeps.pre != solver.sweeps.post ||
+_amg_cg_flexible(solver::AMG) = scales_correction(solver.native) || solver.sweeps.pre != solver.sweeps.post ||
     solver.smoother isa Union{GaussSeidel,SOR}
 
 # The report scalar-indexes, so it needs the HOST operator: handed the device matrix a
@@ -116,20 +92,18 @@ function _cg_symmetry_error(A)
         "non-symmetric - use solver=Bicgstab() or Richardson() instead."))
 end
 
-function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing)
+@inline _in_norm(::Nothing, i) = true
+@inline _in_norm(dinv, i) = @inbounds dinv[i]
+
+function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing, start=nothing)
     if !hierarchy.is_symmetric
         throw(_cg_symmetry_error(_host_operator(hierarchy)))
     end
     T = eltype(x)
-    r = workspace.residual
-    z = workspace.preconditioned
-    p = workspace.search
-    q = workspace.q
+    (; residual, preconditioned, search, q) = workspace
+    r, z, p, rows = residual, preconditioned, search, Rows(_nzval(A), _colval(A), _rowptr(A), dscale)
     flex = _amg_cg_flexible(solver)
-    r_prev = workspace.correction
-
-
-    _residual!(hierarchy, r, A, x, b)
+    _start_residual!(hierarchy, r, A, x, b, start)
     _reset_residual_history!(workspace)
     rnorm = _scaled_norm(r, dscale)
     r0 = max(rnorm, floatmin(T)) # rel is relative to ‖D⁻¹r₀‖, in the stopping norm
@@ -146,8 +120,7 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
     end
 
     amg_apply_preconditioner!(z, hierarchy, solver, r)
-    _copy_amg!(hierarchy, p, z)
-    rz = dot(r, z)
+    rz = foreach_sum(i -> @inbounds((p[i] = z[i]; r[i]*z[i])), zero(T), r)
     # No eps(T) floor: pq/rz ~ ||r||^2, so eps floor false-trips for small ||b||
     if !isfinite(rz) || rz <= zero(T)
         workspace.iterations = 0
@@ -162,8 +135,7 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
     k = 0
     while k < itmax
         k += 1
-        _matvec!(hierarchy, q, A, p)
-        pq = dot(p, q)
+        pq = foreach_sum(i -> @inbounds((q[i] = row(rows, p, i); p[i]*q[i])), zero(T), p)
         if !isfinite(pq) || pq <= zero(T)
             k -= 1
             break
@@ -173,9 +145,9 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
             k -= 1
             break
         end
-        flex && _copy_amg!(hierarchy, r_prev, r)
-        _cg_step_amg!(hierarchy, x, r, p, q, α)
-        rnorm = _scaled_norm(r, dscale)
+        rnorm = sqrt(foreach_sum(zero(T), r) do i
+            @inbounds (x[i] += α*p[i]; r[i] -= α*q[i]; abs2(_in_norm(dscale, i)*r[i]))
+        end)
         _push_residual_norm_history!(workspace, rnorm)
         rel = rnorm / r0
         if !isfinite(rnorm) || !isfinite(rel)
@@ -190,15 +162,15 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
             stall >= stall_limit && break
         end
         amg_apply_preconditioner!(z, hierarchy, solver, r)
-        rz_new = dot(r, z)
+        rz_new, qz = foreach_sum(i -> @inbounds(SVector(r[i]*z[i], q[i]*z[i])), zero(SVector{2,T}), r)
         if !isfinite(rz_new) || rz_new <= zero(T)
             break
         end
-        β = flex ? max(zero(T), (rz_new - dot(z, r_prev)) / rz) : rz_new / rz
+        β = flex ? max(zero(T), -α*qz/rz) : rz_new/rz # z⋅(r - r of the step before) = -α z⋅q
         if !isfinite(β)
             break
         end
-        _xpay_amg!(hierarchy, p, z, β)
+        foreach_cell(i -> @inbounds(p[i] = z[i] + β*p[i]), p)
         rz = rz_new
     end
     workspace.iterations = k

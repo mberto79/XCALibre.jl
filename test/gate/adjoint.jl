@@ -40,8 +40,8 @@ end
 
 if TB.name === :cpu
     @testset "the gradient equals that of forward mode: $name" for (name, relaxation, relax) ∈ [
-            ("as solved", DiagonalDominance(), 1.0), ("relaxed explicitly", Explicit(), 0.8)]
-        kw = (schemes=UPWIND, relaxation, setup=tight(; convergence=1e-11, relax), runtime=Runtime(iterations=200))
+            ("as solved", DiagonalDominance(), 1.0), ("relaxed explicitly", FieldRelaxation(), 0.8)]
+        kw = (schemes=UPWIND, relaxation, setup=tight(; relax), time=Steady(iterations=200, stop_when=Converged(1e-11)))
         @test adjoint_gradient(p -> transport(p, SKEWED; kw...), energy, P0) ≈ gradient(p -> J(p, SKEWED; kw...), P0) rtol=1e-9
     end
     @testset "refused with a reason" begin

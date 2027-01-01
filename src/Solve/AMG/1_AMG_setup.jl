@@ -1,6 +1,3 @@
-# OOM guard: cache exceeds ~100 MB beyond this nnz on large meshes
-const _GALERKIN_CACHE_MAX_NNZ = 400_000
-
 function _cpu_vector(x::AbstractVector)
     return Array(x)
 end
@@ -44,10 +41,6 @@ end
 
 function _amg_setup_matrix(A, backend)
     return A
-end
-
-function _amg_needs_cpu_apply(A)
-    return false
 end
 
 function _csr_triplets(A)
@@ -105,51 +98,10 @@ function _amg_matrix(A::Transpose{T,<:SparseMatrixCSC{T}}, ::Type{TI}=Int) where
     return _amg_matrix(sparse(A), TI)
 end
 
+# (diagonal, its inverse), 1 where a row stores none
 function _diag_inverse(A)
-    rowptr = _rowptr(A)
-    colval = _colval(A)
-    nzval = _nzval(A)
-    n = _m(A)
-    T = eltype(nzval)
-    diag = zeros(T, n)
-    invdiag = zeros(T, n)
-    for i in 1:n
-        aii = one(T)
-        idx = 0
-        for p in rowptr[i]:(rowptr[i + 1] - 1)
-            if colval[p] == i
-                idx = p
-                aii = nzval[p]
-                break
-            end
-        end
-        idx == 0 && (aii = one(T))
-        diag[i] = aii
-        invdiag[i] = abs(aii) > eps(T) ? inv(aii) : one(T)
-    end
-    return diag, invdiag
-end
-
-function _diag_inverse!(diag, invdiag, A)
-    rowptr = _rowptr(A)
-    colval = _colval(A)
-    nzval = _nzval(A)
-    n = _m(A)
-    T = eltype(nzval)
-    @inbounds for i in 1:n
-        aii = one(T)
-        idx = 0
-        for p in rowptr[i]:(rowptr[i + 1] - 1)
-            if colval[p] == i
-                idx = p
-                aii = nzval[p]
-                break
-            end
-        end
-        idx == 0 && (aii = one(T))
-        diag[i] = aii
-        invdiag[i] = abs(aii) > eps(T) ? inv(aii) : one(T)
-    end
+    diag, invdiag = similar(_nzval(A), _m(A)), similar(_nzval(A), _m(A))
+    launch!(_amg_extract_diagonal!, _m(A), diag, invdiag, _nzval(A), _diag_index(A))
     return diag, invdiag
 end
 
@@ -169,73 +121,6 @@ function _diag_index(A)
     return diag_index
 end
 
-function _diag_inverse!(diag, invdiag, A, diag_index)
-    nzval = _nzval(A)
-    n = _m(A)
-    T = eltype(nzval)
-    @inbounds for i in 1:n
-        idx = diag_index[i]
-        aii = idx == 0 ? one(T) : nzval[idx]
-        diag[i] = aii
-        invdiag[i] = abs(aii) > eps(T) ? inv(aii) : one(T)
-    end
-    return diag, invdiag
-end
-
-function _estimate_lambda_max!(v, w, A, invdiag; iters::Int=5)
-    T = eltype(invdiag)
-    n = _m(A)
-    rowptr = _rowptr(A)
-    colval = _colval(A)
-    nzval = _nzval(A)
-    @inbounds for i in 1:n
-        v[i] = isodd(i) ? one(T) : -one(T)
-    end
-    vnorm = sqrt(T(n))
-    @inbounds for i in 1:n
-        v[i] /= vnorm
-    end
-    lambda = one(T)
-    @inbounds for _ in 1:iters
-        for i in 1:n
-            wi = zero(T)
-            for p in rowptr[i]:(rowptr[i + 1] - 1)
-                wi += nzval[p] * v[colval[p]]
-            end
-            w[i] = wi * invdiag[i]
-        end
-        lambda = max(norm(w), eps(T))
-        for i in 1:n
-            v[i] = w[i] / lambda
-        end
-    end
-    return max(lambda, _scaled_gershgorin_bound(A, invdiag), one(T))
-end
-
-function _scaled_gershgorin_bound(A, invdiag)
-    rowptr = _rowptr(A)
-    nzval = _nzval(A)
-    n = _m(A)
-    T = eltype(invdiag)
-    bound = one(T)
-    @inbounds for i in 1:n
-        row_sum = zero(T)
-        dinv = abs(invdiag[i])
-        for p in rowptr[i]:(rowptr[i + 1] - 1)
-            row_sum += abs(nzval[p]) * dinv
-        end
-        bound = max(bound, row_sum)
-    end
-    return bound
-end
-
-function _estimate_lambda_max(A, invdiag)
-    T = eltype(invdiag)
-    v = Vector{T}(undef, _m(A))
-    w = Vector{T}(undef, _m(A))
-    return _estimate_lambda_max!(v, w, A, invdiag)
-end
-
 function _empty_transfer_matrix(T, ::Type{TI}=Int) where {TI}
     return AMGMatrixCSR(TI[1], TI[], T[], 0, 0)
 end
@@ -249,7 +134,8 @@ function _allocate_level(A, P, R, level_id, aggregate_ids, backend, smoother)
     x = KernelAbstractions.zeros(backend, T, n)
     tmp = KernelAbstractions.zeros(backend, T, n)
     direction = KernelAbstractions.zeros(backend, T, n)
-    lambda = _estimate_lambda_max(A, invdiag)
+    product = KernelAbstractions.zeros(backend, T, n)
+    lambda = _lambda_bound!(similar(invdiag), A, invdiag)
     has_transfer = _m(P) > 0 && _n(P) > 0 && length(_nzval(P)) > 0
     aggregate = _amg_backend_array(backend, convert(Vector{eltype(_colval(A))}, aggregate_ids))
     is_cpu = backend isa CPU
@@ -264,6 +150,7 @@ function _allocate_level(A, P, R, level_id, aggregate_ids, backend, smoother)
         x,
         tmp,
         direction,
+        product,
         aggregate,
         lambda,
         level_id,
@@ -287,6 +174,7 @@ function _level_to_storage(level::AMGLevel, ::Type{TS}) where {TS}
         convert(Vector{TS}, level.x),
         convert(Vector{TS}, level.tmp),
         convert(Vector{TS}, level.direction),
+        convert(Vector{TS}, level.product),
         level.aggregate_ids,
         TS(level.lambda_max),
         level.level_id,
@@ -294,49 +182,13 @@ function _level_to_storage(level::AMGLevel, ::Type{TS}) where {TS}
     )
 end
 
-function _refresh_level!(level::AMGLevel, solver::AMG)
-    _diag_inverse!(level.diagonal, level.inv_diagonal, level.A, level.diagonal_index)
-    level.lambda_max = _estimate_lambda_max!(level.rhs, level.tmp, level.A, level.inv_diagonal)
-    return level
-end
-
-function _refresh_lambda_device!(hierarchy::AMGHierarchy, level::AMGLevel; iters::Int=5)
-    A = level.A
-    invdiag = level.inv_diagonal
-    T = eltype(invdiag)
-    n = _m(A)
-    v = level.rhs
-    w = level.tmp
-    invn = one(T) / sqrt(T(n))
-    launch!(_amg_powiter_seed!, n, v, invn)
-    lambda = one(T)
-    for _ in 1:iters
-        _matvec!(hierarchy, w, A, v)
-        launch!(_amg_powiter_scale!, n, w, invdiag)
-        lambda = max(norm(w), eps(T))
-        launch!(_amg_powiter_normalize!, n, v, w, lambda)
-    end
-    bound = level.direction
-    launch!(_amg_gershgorin!, n, bound, _rowptr(A), _colval(A), _nzval(A), invdiag)
-    level.lambda_max = max(lambda, maximum(bound), one(T))
-    return level
-end
-
-_refresh_finest_lambda_device!(hierarchy::AMGHierarchy) =
-    (_refresh_lambda_device!(hierarchy, hierarchy.levels[1]); hierarchy)
-
-function _refresh_diag_device!(hierarchy::AMGHierarchy, level::AMGLevel)
-    launch!(_amg_extract_diagonal!, length(level.diagonal),
-        level.diagonal, level.inv_diagonal, _nzval(level.A), level.diagonal_index
-    )
-    return level
-end
-
-function _refresh_level_device!(hierarchy::AMGHierarchy, level::AMGLevel)
-    _refresh_diag_device!(hierarchy, level)
-    _refresh_lambda_device!(hierarchy, level)
-    return level
-end
+_refresh_diag!(level::AMGLevel) = launch!(_amg_extract_diagonal!, length(level.diagonal),
+    level.diagonal, level.inv_diagonal, _nzval(level.A), level.diagonal_index)
+_refresh_lambda!(level::AMGLevel) =
+    (level.lambda_max = _lambda_bound!(level.tmp, level.A, level.inv_diagonal); nothing)
+_refresh_level!(level::AMGLevel) = (_refresh_diag!(level); _refresh_lambda!(level); level)
+# the name the CUDA extension calls
+_refresh_level_device!(_hierarchy, level::AMGLevel) = _refresh_level!(level)
 
 function _refresh_coarse_operators!(hierarchy::AMGHierarchy, solver::AMG)
     _refresh_coarse_operators!(hierarchy.backend, hierarchy, solver)
@@ -628,50 +480,58 @@ function _refresh_coarse_csc!(coarse_cpu::AMGCPUCoarseLevel, A)
     return coarse_cpu.Acsc
 end
 
-function _refresh_coarse_cpu!(coarse_cpu::AMGCPUCoarseLevel, A)
+# The LU factors of a coarse matrix whose entries were computed in `T`, and the shift its diagonal took. The matrix of a
+# closed domain is singular, and its factors would amplify round-off without bound; the shift is far below its other eigenvalues
+function _coarse_lu!(A, ::Type{T}, factorise=A -> lu(A; check=false)) where T
+    F, scale = factorise(A), maximum(abs, nonzeros(A))
+    _is_regular(F, scale, T) && return F, 0.0
+    shift = sqrt(eps(T))*scale
+    foreach(j -> A[j, j] += shift, axes(A, 2))
+    factorise(A), Float64(shift)
+end
+_is_regular(F, scale, ::Type{T}) where T =
+    issuccess(F) && scale*maximum(abs, F \ ones(eltype(F), size(F, 1))) < 1/(100*eps(T))
+
+# `T`: the precision `A` was computed in
+function _refresh_coarse_cpu!(coarse_cpu::AMGCPUCoarseLevel, A, ::Type{T}=eltype(_nzval(A))) where T
     Acsc = _refresh_coarse_csc!(coarse_cpu, A)
     if length(coarse_cpu.rhs) != _m(A)
         coarse_cpu.rhs = zeros(_coarse_direct_eltype(eltype(_nzval(A))), _m(A))
         coarse_cpu.x = similar(coarse_cpu.rhs)
     end
-    try
-        F = coarse_cpu.lu_factor
-        if !coarse_cpu.use_qr && F.m == size(Acsc, 1) && length(F.colptr) == length(Acsc.colptr) && length(F.rowval) == length(Acsc.rowval)
-            try
-                lu!(F, Acsc)
-            catch err
-                err isa ArgumentError || rethrow(err)
-                coarse_cpu.lu_factor = lu(Acsc)
-            end
-        else
-            coarse_cpu.lu_factor = lu(Acsc)
-        end
-        coarse_cpu.use_qr = false
-    catch err
-        if err isa LinearAlgebra.SingularException
-            coarse_cpu.qr_factor = qr(coarse_cpu.Acsc)
-            coarse_cpu.use_qr = true
-        else
-            rethrow(err)
-        end
-    end
+    coarse_cpu.lu_factor, coarse_cpu.shift = _coarse_lu!(Acsc, T, M -> _refactor!(coarse_cpu.lu_factor, M))
     return coarse_cpu
+end
+
+# keeps the symbolic factors of `F` while the pattern of `A` is theirs
+function _refactor!(F, A)
+    F.m == size(A, 1) && length(F.colptr) == length(A.colptr) && length(F.rowval) == length(A.rowval) || return lu(A; check=false)
+    try
+        lu!(F, A; check=false)
+    catch err
+        err isa ArgumentError || rethrow(err)
+        lu(A; check=false)
+    end
 end
 
 function refresh_hierarchy!(hierarchy::AMGHierarchy, solver::AMG)
     levels = hierarchy.host_levels
     transfer = hierarchy.transfer_csc
-    # On device backends the finest level is refreshed on-device; skip host recompute
-    skip_finest_host = !(hierarchy.backend isa CPU)
+    T = eltype(_nzval(levels[1].A))
+    if !(hierarchy.backend isa CPU) # the new finest values are on the device, in its storage precision
+        nzval = _nzval(hierarchy.levels[1].A)
+        _cpu_copyto!(_nzval(levels[1].A), nzval)
+        T = eltype(nzval)
+    end
     for level_index in 1:(length(levels) - 1)
         level = levels[level_index]
-        (skip_finest_host && level_index == 1) || _refresh_level!(level, solver)
+        _refresh_level!(level)
         coarse_level = levels[level_index + 1]
         xfer = level_index <= length(transfer) ? transfer[level_index] : nothing
         isnothing(xfer) || _refresh_coarse_level!(coarse_level.A, level, xfer)
     end
-    _refresh_level!(levels[end], solver)
-    _refresh_coarse_cpu!(hierarchy.coarse_cpu, levels[end].A)
+    _refresh_level!(levels[end])
+    _refresh_coarse_cpu!(hierarchy.coarse_cpu, levels[end].A, T)
     hierarchy.nnz = length(_nzval(levels[1].A))
     hierarchy.nrows = _m(levels[1].A)
     hierarchy.operator_complexity, hierarchy.grid_complexity = _hierarchy_complexities(levels)
@@ -689,7 +549,7 @@ function _refresh_coarse_level!(coarse_A, fine_level::AMGLevel, xfer::Tuple)
 end
 
 function refresh_finest_level!(hierarchy::AMGHierarchy, solver::AMG)
-    _refresh_level!(hierarchy.host_levels[1], solver)
+    _refresh_level!(hierarchy.host_levels[1])
     return hierarchy
 end
 
@@ -719,33 +579,11 @@ function _sync_storage_levels!(hierarchy::AMGHierarchy)
     for k in eachindex(hierarchy.levels)
         dev = hierarchy.levels[k]
         host = hierarchy.host_levels[k]
-        copyto!(_nzval(dev.A), _nzval(host.A))
-        copyto!(dev.diagonal, host.diagonal)
-        copyto!(dev.inv_diagonal, host.inv_diagonal)
+        _copy_amg!(hierarchy, _nzval(dev.A), _nzval(host.A))
+        _copy_amg!(hierarchy, dev.diagonal, host.diagonal)
+        _copy_amg!(hierarchy, dev.inv_diagonal, host.inv_diagonal)
         dev.lambda_max = eltype(dev.diagonal)(host.lambda_max)
     end
-    return hierarchy
-end
-
-function _sync_device_levels!(hierarchy::AMGHierarchy)
-    if hierarchy.backend isa CPU
-        hierarchy.levels = hierarchy.host_levels
-    else
-        device_levels = [adapt(hierarchy.backend, level) for level in hierarchy.host_levels]
-        hierarchy.levels = _amg_finalize_device_levels(hierarchy.backend, device_levels)
-    end
-    return hierarchy
-end
-
-function _sync_device_finest_level!(hierarchy::AMGHierarchy)
-    hierarchy.backend isa CPU && return hierarchy
-    backend = hierarchy.backend
-    dev = hierarchy.levels[1]
-    host = hierarchy.host_levels[1]
-    _device_copyto!(backend, dev.A.nzval, host.A.nzval)
-    _device_copyto!(backend, dev.diagonal, host.diagonal)
-    _device_copyto!(backend, dev.inv_diagonal, host.inv_diagonal)
-    dev.lambda_max = host.lambda_max
     return hierarchy
 end
 
@@ -753,8 +591,7 @@ function _sync_device_levels_numeric!(hierarchy::AMGHierarchy)
     hierarchy.backend isa CPU && return hierarchy
     backend = hierarchy.backend
     for k in eachindex(hierarchy.levels)
-        # Finest level already refreshed on-device; host level 1 is intentionally stale
-        k == 1 && continue
+        k == 1 && continue # the finest level was refreshed on the device
         dev = hierarchy.levels[k]
         host = hierarchy.host_levels[k]
         if length(_nzval(dev.A)) != length(host.A.nzval)

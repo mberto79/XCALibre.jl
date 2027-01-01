@@ -26,7 +26,7 @@ function flexible_solve!(direction!, ws::FlexibleGCR, mesh; rtol, itmax)
     (; x, r, Z, Q) = ws
     memory = size(Z, 2)
     fill!(x, 0)
-    images(q) = global_sum([dot(q, q), dot(q, r)], mesh)
+    images(q) = global_sum(collect(dot2(q, q, r)), mesh)
     ρ₀ = ρ = ρᵗ = global_norm(r, mesh) # ρᵗ: the last one summed from r, the others follow from α
     iterations = 0
     while iterations < itmax && ρ > rtol*ρ₀
@@ -42,10 +42,14 @@ function flexible_solve!(direction!, ws::FlexibleGCR, mesh; rtol, itmax)
         isfinite(qq) && isfinite(qr) && qq > (100*eps(typeof(ρ)))^2*removed || break # q depends on Q
         β = inv(sqrt(qq))
         α = qr*β
-        @. q *= β
-        @. z *= β
-        @. x += α*z
-        @. r -= α*q
+        foreach_cell(x) do i
+            @inbounds begin
+                q[i] *= β
+                z[i] *= β
+                x[i] += α*z[i]
+                r[i] -= α*q[i]
+            end
+        end
         ρ² = ρ^2 - α^2 # q is of norm one and orthogonal to the new r
         ρ = ρ² > ρᵗ^2/100 ? sqrt(ρ²) : (ρᵗ = global_norm(r, mesh))
         iterations += 1

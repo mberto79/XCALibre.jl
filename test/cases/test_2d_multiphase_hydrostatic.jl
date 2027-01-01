@@ -24,9 +24,8 @@ gravity = [0.0, -9.81, 0.0]
 
 
 model = Physics(
-    time = Transient(),
     flow = VOF(gravity=gravity),
-    material = TwoPhaseMixture(sigma=0.0, phase1=Newtonian(rho=1000.0, mu=1.0e-3), phase2=Newtonian(rho=1.2, mu=1.8e-5)),
+    material = TwoPhaseMixture(tracked=:phase1, sigma=0.0, phase1=Newtonian(rho=1000.0, mu=1.0e-3), phase2=Newtonian(rho=1.2, mu=1.8e-5)),
     domain = mesh_dev
     )
 
@@ -57,48 +56,32 @@ BCs = (
 
 schemes = (
     U =     Schemes(divergence=Upwind(), laplacian=Corrected()),
-    p =     Schemes(gradient=Gauss(),    laplacian=Corrected()),
     p_rgh = Schemes(gradient=Gauss(),    laplacian=Corrected()),
-    alpha = Schemes(divergence=Upwind(), laplacian=Corrected()),
+    alpha = Schemes(),
 )
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # ILU0GPU, Jacobi, DILU
-        convergence = 1e-7,
-        relax       = 1.0,
+        solver      = Bicgstab(),
         rtol        = 0.0,
         atol        = 1.0e-5
     ),
     p_rgh = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres(), Cg()
-        preconditioner = Jacobi(), # IC0GPU, Jacobi, DILU
-        convergence = 1e-7,
-        relax       = 1.0,
+        solver      = Cg(),
         rtol        = 0.0,
         atol        = 1.0e-7
-        
-    ),
-    alpha = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres(), Cg()
-        preconditioner = Jacobi(), # IC0GPU, Jaco•bi, DILU
-        convergence = 1e-7,
-        relax       = 1.0,
-        rtol        = 0.0,
-        atol        = 1.0e-5
     )
 )
 
 
-runtime = Runtime(iterations=200, dt=1.0e-5)
+time = Transient(dt=1.0e-5, iterations=200)
 config  = Configuration(algorithm=VOFPISO(cAlpha=0.0), solvers=solvers, schemes=schemes, boundaries=BCs,
-    initial = (p_rgh = 0.0, U = noSlipVelocity, alpha = Box([0.0, 0.0, -0.5], [1.0, 0.5, 0.5]; inside=1.0)), time = Euler())
+    initial = (p_rgh = 0.0, U = noSlipVelocity, alpha = Box([0.0, 0.0, -0.5], [1.0, 0.5, 0.5]; inside=1.0)))
 
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(20000)), workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(20000)), workgroup = workgroup, progress = false))
 
 U = sim[:U]
 vel_mag = sqrt.(U.x.values.^2 .+ U.y.values.^2 .+ U.z.values.^2)

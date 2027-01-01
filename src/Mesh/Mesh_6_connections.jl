@@ -1,14 +1,77 @@
-export LinearTransform, connect, connected_patches, Conformal
+export LinearTransform, connect, connected_patches, Conformal, PatchPair, Across, rotate
+
+# NEW SECTION: the motion between the two patches of a connection
 
 """
     LinearTransform(distance)
+    LinearTransform(rotation, distance)
 
-A translation: the point `x` beside the owning face of a connection is `x + distance` beside its partner face.
+The motion of the owning face of a connection onto its partner face: the point `x` beside the one is `rotation*x + distance`
+beside the other. A translation has the rotation `I`.
 """
-@kwdef struct LinearTransform{T<:AbstractVector}
+struct LinearTransform{R,T<:AbstractVector}
+    rotation::R
     distance::T
 end
+LinearTransform(distance) = LinearTransform(I, distance)
 Adapt.@adapt_structure LinearTransform
+const Turn{R<:SMatrix} = LinearTransform{R}
+
+Base.inv(t::LinearTransform) = LinearTransform(t.rotation', -rotate(t.rotation', t.distance))
+
+# a point beside the owning face moved beside the partner face, and back
+@inline to_partner(t::LinearTransform, x) = rotate(t.rotation, x) + t.distance
+@inline to_owner(t::LinearTransform, x) = rotate(t.rotation', x - t.distance)
+# how far the motion back carries the point x beside the partner face
+@inline displacement(t::LinearTransform, x) = t.distance
+@inline displacement(t::Turn, x) = x - to_owner(t, x)
+
+"""
+    rotate(R, q)
+
+The number, vector or tensor `q` (or each of a tuple) turned by the rotation `R`: `q`, `R q` or `R q Rᵀ`.
+"""
+@inline rotate(::UniformScaling, q) = q
+@inline rotate(R::SMatrix, q::Number) = q
+@inline rotate(R::SMatrix, q::SVector{3}) = R*q
+@inline rotate(R::SMatrix, q::SMatrix{3,3}) = R*q*R'
+@inline rotate(R::SMatrix, q::Tuple) = map(x -> rotate(R, x), q)
+
+"""
+    Across(id, rotation)
+
+The index of a cell or face beyond a connection that turns: `φ[j]` is its value in the axes of this side, `φ[j] = v` stores
+a value given in them. Beyond a translation the index is `id` itself.
+"""
+struct Across{I,R}
+    id::I
+    rotation::R # from the axes there to those here
+end
+@inline across(id, ::UniformScaling) = id
+@inline across(id, R) = Across(id, R)
+@inline local_index(j) = j
+@inline local_index(j::Across) = j.id
+Base.@propagate_inbounds Base.getindex(a::AbstractArray{<:Number}, j::Across) = a[j.id]
+Base.@propagate_inbounds Base.setindex!(a::AbstractArray{<:Number}, v, j::Across) = (a[j.id] = v)
+
+"""
+    PatchPair(patch1, patch2; tol=1e-7, axis=nothing, origin=(0, 0, 0))
+
+Two patches with the same faces, `patch1` moved onto `patch2` (to `tol`) by a translation, or by a turn about the `axis`
+through `origin`, its angle and any shift along the axis taken from the patches. What `Periodic(a, b)` gives.
+"""
+struct PatchPair{T,A,O}
+    patch1::Symbol
+    patch2::Symbol
+    tol::T
+    axis::A
+    origin::O
+end
+PatchPair(patch1, patch2; tol=1e-7, axis=nothing, origin=(0.0, 0.0, 0.0)) =
+    PatchPair(patch1, patch2, tol, isnothing(axis) ? nothing : _unit(axis), SVector{3,Float64}(origin))
+_unit(axis) = (n = SVector{3,Float64}(axis); norm(n) > 0 ? normalize(n) : throw(ArgumentError("the axis of a periodic pair is a non-zero vector")))
+_patch_pair(p::PatchPair, tol) = p
+_patch_pair(p::Tuple, tol) = PatchPair(p[1], p[2]; tol=length(p) > 2 ? p[3] : tol)
 
 """
     Connections
@@ -35,9 +98,10 @@ Base.isempty(c::Connections) = isempty(c.face)
 
 # no pairs (`pair` empty too): `like` an integer array of the mesh
 function no_connections(like, ::Type{TF}) where TF
-    Connections(similar(like, 0), similar(like, 0), adapt(get_backend(like), LinearTransform{SVector{3,TF}}[]),
-        similar(like, 0), NTuple{2,Symbol}[])
+    Connections(similar(like, 0), similar(like, 0), adapt(get_backend(like), _transforms(false, TF)), similar(like, 0),
+        NTuple{2,Symbol}[])
 end
+_transforms(turn, ::Type{TF}) where TF = LinearTransform{turn ? SMatrix{3,3,TF,9} : typeof(I),SVector{3,TF}}[]
 
 """
     connected_patches(mesh)
@@ -45,57 +109,96 @@ end
 The `(owning, partner)` patch names of each connection of `mesh`.
 """
 connected_patches(mesh) = mesh.connections.patches
+# whether a connection of `mesh` turns, a property of the type
+turns(mesh) = eltype(mesh.connections.transform) <: Turn
 
 """
     connect(mesh, pairs; tol=1e-7)
 
-`mesh` with the faces of each patch pair `(a, b)` (or `(a, b, tol)`) in `pairs` connected: the faces of `a`, translated
-by the shift of the patch centroids, matched to those of `b` within `tol`. Replaces the connections `mesh` had and
-shares its other arrays. A rank of a distributed mesh matches the faces it holds (`distribute` keeps pairs together).
+`mesh` with the faces of each patch pair in `pairs` connected: `(a, b)`, a translation of `a` onto `b` matched to `tol`, or
+`Periodic(a, b; axis, origin, tol)`, which may turn about an axis. Replaces the connections `mesh` had and shares its other
+arrays. A rank of a distributed mesh matches the faces it holds (`distribute` keeps pairs together).
 """
 function connect(mesh, pairs; tol=1e-7)
-    allunique(n for p ∈ pairs for n ∈ (p[1], p[2])) || throw(ArgumentError("connect: a patch belongs to one pair, in $pairs"))
+    pairs = [_patch_pair(p, tol) for p ∈ pairs]
+    allunique(n for p ∈ pairs for n ∈ (p.patch1, p.patch2)) || throw(ArgumentError("connect: a patch belongs to one pair, in " *
+        "$([(p.patch1, p.patch2) for p ∈ pairs])"))
     m = _host_mesh(mesh)
     TI, TF = _get_int(mesh), float_type(mesh)
     nb = length(m.boundary_cellsID)
-    face, partner, transform, pair = TI[], TI[], LinearTransform{SVector{3,TF}}[], zeros(TI, nb)
+    turn = any(p -> !isnothing(p.axis), pairs)
+    face, partner, transform, pair = TI[], TI[], _transforms(turn, TF), zeros(TI, nb)
     for p ∈ pairs
-        a, b = p[1], p[2]
-        ids_a = patch_ids(m, a)
-        partners, shift = match_faces(m, a, b; tol=length(p) > 2 ? p[3] : tol)
-        for (f, p) ∈ zip(ids_a, partners)
-            push!(face, f); push!(partner, p); push!(transform, LinearTransform(shift))
-            pair[f], pair[p] = length(face), -length(face)
+        partners, motion = match_faces(m, p)
+        rotation = turn ? SMatrix{3,3,TF}(motion.rotation) : motion.rotation
+        for (f, g) ∈ zip(patch_ids(m, p.patch1), partners)
+            push!(face, f); push!(partner, g); push!(transform, LinearTransform(rotation, motion.distance))
+            pair[f], pair[g] = length(face), -length(face)
         end
     end
     backend = _get_backend(mesh)
     _with_connections(mesh, Connections(adapt(backend, face), adapt(backend, partner), adapt(backend, transform),
-        adapt(backend, isempty(face) ? TI[] : pair), NTuple{2,Symbol}[(p[1], p[2]) for p ∈ pairs]))
+        adapt(backend, isempty(face) ? TI[] : pair), NTuple{2,Symbol}[(p.patch1, p.patch2) for p ∈ pairs]))
 end
 
 """
-    match_faces(mesh, a, b; tol=1e-7) -> (partners, shift)
+    match_faces(mesh, pair::PatchPair) -> (partners, motion)
 
-The face of patch `b` matching each face of patch `a` (in patch order), and the shift of the centroid of `a` onto
-that of `b`: the faces of `a` moved by it lie within `tol` of their partners. An error when a face has no partner.
+The face of `pair.patch2` matching each face of `pair.patch1` (in patch order), and the motion of the one patch onto the
+other: the face centres moved by it lie within `pair.tol` of their partners. An error when a face has no partner.
 """
-function match_faces(mesh, a::Symbol, b::Symbol; tol=1e-7)
-    faces = mesh.faces
+function match_faces(mesh, pair::PatchPair)
+    (; patch1, patch2, tol) = pair
+    centre = mesh.faces.centre
     TI, TF = _get_int(mesh), float_type(mesh)
-    ids_a, ids_b = patch_ids(mesh, a), patch_ids(mesh, b)
+    ids_a, ids_b = patch_ids(mesh, patch1), patch_ids(mesh, patch2)
     n = length(ids_a)
-    length(ids_b) == n || error("Periodic mismatch: patch $a has $n faces, but $b has $(length(ids_b))")
-    n == 0 && return TI[], zero(SVector{3,TF}) # a rank holding no face of the pair
-    centres_a = [faces.centre[f] for f ∈ ids_a]
-    centres_b = [faces.centre[f] for f ∈ ids_b]
-    shift = sum(centres_b)/n - sum(centres_a)/n
-    @info "Translating patches by $shift"
-    targets = centres_a .+ Ref(shift)
+    length(ids_b) == n || error("Periodic mismatch: patch $patch1 has $n faces, but $patch2 has $(length(ids_b))")
+    n == 0 && return TI[], LinearTransform(zero(SVector{3,TF})) # a rank holding no face of the pair
+    centres_a, centres_b = [centre[f] for f ∈ ids_a], [centre[f] for f ∈ ids_b]
+    motion = patch_motion(sum(centres_a)/n, sum(centres_b)/n, pair.axis, pair.origin)
+    @info _motion_string(motion, pair)
+    targets = [to_partner(motion, x) for x ∈ centres_a]
     matches = match_points(targets, centres_b; tol)
     i = findfirst(iszero, matches)
     isnothing(i) || error("Periodic mismatch at face $i.\nTarget: $(targets[i])\nNo match found closer than tolerance $tol")
-    TI[ids_b[j] for j ∈ matches], shift
+    TI[ids_b[j] for j ∈ matches], motion
 end
+
+# the motion of the centroid a of a patch onto that of the other, b: a translation, or a turn about an axis with the shift along it
+patch_motion(a, b, ::Nothing, origin) = LinearTransform(b - a)
+function patch_motion(a, b, axis, origin)
+    TF = eltype(a)
+    radial(x) = (r = x - origin; r - (r⋅axis)*axis)
+    ra, rb = radial(a), radial(b)
+    min(norm(ra), norm(rb)) > 1e-9*max(norm(a - origin), norm(b - origin)) ||
+        error("Periodic: the centre of a patch lies on the axis $axis through $origin: no angle joins the two")
+    R = _rotation(axis, atan(axis⋅(ra × rb), ra⋅rb))
+    LinearTransform(SMatrix{3,3,TF}(R), SVector{3,TF}(b - R*a))
+end
+# the rotation by the angle θ about the unit vector n
+function _rotation(n, θ)
+    s, c = sincos(θ)
+    turned(e) = c*e + s*(n × e) + (1 - c)*(n⋅e)*n
+    hcat(turned(SVector(1.0, 0.0, 0.0)), turned(SVector(0.0, 1.0, 0.0)), turned(SVector(0.0, 0.0, 1.0)))
+end
+_motion_string(t, p) = "Translating patches by $(t.distance)"
+_motion_string(t::Turn, p) = "Turning patch $(p.patch1) onto $(p.patch2) by $(round(acosd(clamp((tr(t.rotation) - 1)/2, -1, 1)); digits=6))° about $(p.axis)"
+
+# the shift of each connection once the nodes have moved; its turn is kept
+function update_shifts!(mesh)
+    c, centre = mesh.connections, mesh.faces.centre
+    for (patch, _) ∈ c.patches
+        ks = c.pair[patch_ids(mesh, patch)]
+        isempty(ks) && continue
+        R = c.transform[first(ks)].rotation
+        distance = sum(k -> centre[c.partner[k]] - rotate(R, centre[c.face[k]]), ks)/length(ks)
+        c.transform[ks] .= Ref(LinearTransform(R, distance))
+    end
+end
+
+# whether a uniform vector (gravity) is the same on both sides of every connection: a turn keeps only one along its axis
+keeps(mesh, v) = !turns(mesh) || all(t -> norm(rotate(t.rotation, v) - v) <= 1e-5*norm(v), Array(mesh.connections.transform))
 
 # the index in `points` of the one nearest each target, closer than `tol`; 0 where there is none
 function match_points(targets, points; tol)

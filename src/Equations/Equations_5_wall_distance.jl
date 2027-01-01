@@ -1,0 +1,33 @@
+function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
+    (; iterations, tolerance) = method
+    is_report_rank(mesh) && @info "Calculating wall distance (Poisson)..."
+    new_config = wall_distance_config(mesh, walls, config)
+    (; solvers, schemes, boundaries) = new_config
+    clock = Clock(float_type(mesh)) # time 0
+
+    phi = ScalarField(mesh)
+    phi_eqn = Equation(-Laplacian(1.0, phi) == Source(1.0);
+        name=:y, mesh, bcs=boundaries.y, schemes=schemes.y, solver=solvers.y,
+        relaxation=FieldRelaxation(), clock)
+    phiGrad = Grad(phi; mesh, scheme=schemes.y.gradient, bcs=boundaries.y, clock)
+    grad!(phiGrad)
+
+    for iteration ∈ 1:iterations
+        phi_res = solve!(phi_eqn).initial_residual
+        relax!(phi_eqn)
+        if phi_res < tolerance
+            is_report_rank(mesh) && @info "Wall distance converged in $iteration iterations ($phi_res)"
+            break
+        elseif iteration == iterations
+            is_report_rank(mesh) && @info "Wall distance calculation did not converge ($phi_res)"
+        end
+    end
+
+    # explicit relaxation overwrote ghost phi after the last solve synced it
+    exchange!(mesh, phi)
+    grad!(phiGrad)
+    normal_distance!(y, phi, phiGrad)
+    phi_eqn = phiGrad = phi = nothing
+    GC.gc()
+    new_config
+end

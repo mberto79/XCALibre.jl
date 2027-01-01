@@ -2,9 +2,16 @@
 # case.json and the overwrite refusal on every backend; exact checks, test_monitor, binary VTK, collections and
 # landing steps on the CPU; the OpenFOAM writer, gather, read-back and VTK pieces + .pvtu on MPI.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Distribute: extract_subdomain, check_ghosts
+using XCALibre.Mesh: convert_mesh_float
+using XCALibre.Solve: is_report_rank
+using XCALibre.IOFormats: save_postprocessing, attach_state!
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
-import XCALibre.Driver: update!, row, checkpoint_state, restore_state!, accumulates, setup, _bind_monitor as bind
+import XCALibre.Driver: update!, measure, checkpoint_state, restore_state!, accumulates, fields, monitor_name
+using XCALibre.Driver: bind_monitor, recorded
+using XCALibre.ModelFramework: Bound, ScalarSpec, FieldSpec, set!
+bind(m, region) = bind_monitor(recorded(m).monitor, region)
 const CL = Base.CoreLogging
 
 quietly(f) = CL.with_logger(f, CL.NullLogger())
@@ -40,13 +47,13 @@ p_left(c, t, i) = c[2]
 # a simulation of the fields u_field and p_field (U, if given) under the velocity condition `bottom` on the bottom wall
 function force_case(tb)
     m = backend_mesh(tb, G)
-    model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
     function sim(bottom; left=DirichletFunction(:left, u_left), right=Zerogradient(:right), top=Zerogradient(:top), U=u_field)
         config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0)), schemes=(U=Schemes(), p=Schemes()),
             boundaries=(U=[left, right, bottom, top],
                 p=[DirichletFunction(:left, p_left), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)]),
             initial=(U=x -> U(x...), p=x -> p_field(x...)))
-        Simulation(model, config; runtime=Runtime(iterations=1, dt=1e-3), output=nothing)
+        Simulation(model, config; time=Transient(dt=1e-3, iterations=1), output=nothing)
     end
     m, sim
 end
@@ -56,11 +63,11 @@ at(sim, t) = (sim.region.clock.time = t; sim)
 function patch_forces(tb)
     m, sim = force_case(tb)
     wall, wall2, fun = sim(Wall(:bottom, collect(UW))), sim(Wall(:bottom, collect(2UW))), sim(DirichletFunction(:bottom, wall_t))
-    rot = sim(RotatingWall(:bottom; centre=collect(ROT_C), axis=collect(ROT_A), rpm=RPM))
+    rot = sim(RotatingWall(:bottom; origin=collect(ROT_C), axis=collect(ROT_A), rpm=RPM))
     rotf, slip = sim(DirichletFunction(:bottom, wall_rot)), sim(Wall(:bottom, collect(UW)); top=Slip(:top))
     A = Array(m.faces.area[patch_range(m, :bottom)])
     vf(patch, s) = SVector{3}(forces(s, patch).viscous...)
-    shear(s) = surface_integral(wall_shear_stress(s, :bottom)) # ρ = 1
+    shear(s) = XCALibre.Calculate._global_sum(sum(wall_shear_stress(s, :bottom).values .* m.faces.area[patch_range(m, :bottom)]), m) # ρ = 1
     out = [vf(:bottom, wall), vf(:bottom, wall2), vf(:bottom, at(fun, 1.0)), vf(:bottom, at(fun, 2.0)), vf(:bottom, rot),
         vf(:bottom, rotf), vf(:top, wall), vf(:top, slip), shear(wall), shear(fun), shear(rot),
         (SVector{3}(forces(wall, n).pressure...) for n ∈ SIDES)...]
@@ -90,13 +97,14 @@ function reductions(tb)
     F, Fx0 = forces(r, :bottom), forces(r, :bottom; point=x0)
     closed, closed7 = forces(r, SIDES), forces(r, SIDES; p_ref=7.0)
     open7 = forces(r, :left; p_ref=7.0).pressure - forces(r, :left).pressure
-    A_left = surface_integral(r, :left, (f, d) -> 1.0)
-    pf = PatchField(r, :left, (f, d) -> d.faces.centre[f][2])
+    (; normal, centre) = r.domain.faces
+    A_left = surface_integral(r, 1.0, :left)
+    y = @field centre ⋅ $(SVector(0.0, 1.0, 0.0))
     [F.pressure, F.viscous, F.moment, Fx0.moment - (F.moment - x0 × (F.pressure + F.viscous)),
         closed7.pressure - closed.pressure, open7 - SVector(7.0*1.0*A_left, 0.0, 0.0), SVector(A_left, 0.0, 0.0),
-        surface_integral(r, :left, (f, d) -> d.faces.normal[f]), SVector(surface_integral(r, :right, (f, d) -> 2.0), 0.0, 0.0),
-        surface_average(r, :U, :left), SVector(surface_average(r, :p, :left), sum(pf), surface_integral(pf)),
-        SVector(surface_average(pf), volume_average(r, :p), 0.0), SVector{3}(volume_average(r, :U))]
+        surface_integral(r, @field(1.0*normal), :left), SVector(surface_integral(r, 2.0, :right), 0.0, 0.0),
+        surface_average(r, :U, :left), SVector(surface_average(r, :p, :left), XCALibre.Calculate._global_sum(sum(PatchField(r, :left, y).values), r.domain), surface_integral(r, y, :left)),
+        SVector(surface_average(r, y, :left), volume_average(r, :p), 0.0), SVector{3}(volume_average(r, :U))]
 end
 function left_faces_min(tb)
     _, sim = force_case(tb)
@@ -135,10 +143,68 @@ end
     # mass-weighted: Σ U ṁ / Σ ṁ by hand on the host
     if TB.name === :cpu
         r = patch_range(sim.region.domain, :right)
-        phi = only(last(p) for p ∈ sim.region.restart if first(p) === :phi).values
-        Uf = XCALibre.Postprocess._boundary_values(sim.region, :U)
-        XCALibre.Postprocess._surface_average(Uf, sim.region, :right, Area())
-        @test Ur ≈ sum(Uf.φf[f]*phi[f] for f ∈ r)/sum(phi[f] for f ∈ r) rtol=1e-12
+        phi = XCALibre.Simulate.restart_field(sim.region, :phi).values
+        Uf = PatchField(sim.region, :right, :U).values
+        @test Ur ≈ sum(Uf .* phi[r])/sum(phi[r]) rtol=1e-12
+    end
+end
+
+# NEW SECTION: monitors of formulas
+# monitors of a user, as the guide writes them
+struct TotalPressureLoss <: AbstractMonitor
+    inlet::Symbol
+    outlet::Symbol
+end
+@maths function measure((; p, U, inlet, outlet)::TotalPressureLoss)
+    p₀ = p + (U ⋅ U)/2
+    (; loss=surface_average(p₀, inlet; weight=MassFlux()) - surface_average(p₀, outlet; weight=MassFlux()))
+end
+struct Flatness <: AbstractAccumulator
+    field::Symbol
+end
+fields(::Flatness) = (m4=FieldSpec(ScalarField), m2=FieldSpec(ScalarField))
+@maths function XCALibre.add_sample!((; m4, m2, field)::Flatness, α)
+    φ = quantity(field)
+    m4 .+= α*(φ^4 - m4)
+    m2 .+= α*(φ^2 - m2)
+end
+
+TB.name === :cpu && @testset "HeatFlow: κ ∂T/∂n of the patch, and what enters a solid leaves it" begin
+    mesh, dir = test_mesh_2d(8, 8), mktempdir()
+    model, config, kw = conduction_case(; transient=false, mesh, iterations=400)
+    sim = cd(() -> quietly(() -> (s = Simulation(model, config; kw..., monitors=[HeatFlow(:left), HeatFlow(:bottom)]); run!(s); s)), dir)
+    Q(p) = last(read_series(dir, "postProcessing/heatflow_$p.csv", ','))[2]
+    T = sim[:T].values
+    @test Q(:left) ≈ sum(10.0*mesh.faces.area[f]*(T[mesh.boundary_cellsID[f]] - 10.0)/mesh.faces.delta[f] for f ∈ patch_range(mesh, :left)) rtol=1e-6
+    @test abs(Q(:left) + Q(:bottom)) < 1e-3*Q(:left)
+end
+
+# a user's quantity written as the maths, over a patch, the cells or in time, against the fields at the end of the run
+@testset "monitors of a formula of names" begin
+    c = incompressible(TB; iterations=3, transient=true)
+    ptot, Φ, UdU = @field(:p + (:U ⋅ :U)/2), @field(2*:nu*magsqr(symm(grad(:U)))), @field(:U ⋅ :U)
+    ms = [SurfaceAverage(ptot, :right; weight=MassFlux(), name="ptot"), SurfaceIntegral(@field(:U ⋅ :U), :right; name="UU"), VolumeIntegral(Φ; name="phi"),
+        VolumeAverage(UdU; name="uu"), FieldMinMax(@field(norm(:U)); name="speed"), FieldAverage(UdU; name="UU_mean")]
+    dir = shared_dir(TB)
+    sim = cd(() -> bound(c; monitors=ms), dir)
+    cd(() -> quietly(() -> run!(sim)), dir)
+    r = sim.region
+    last_row(f) = last(read_series(dir, "postProcessing/" * f, ','))[2:end]
+    patch(φ) = PatchField(r, :right, φ).values
+    host = [surface_average(sim, ptot, :right; weight=MassFlux()), volume_integral(sim, Φ), volume_average(sim, UdU)]
+    U = host_cells(TB, r.domain, sim[:U])
+    if rank() == 0
+        @test [last_row(f)[1] for f ∈ ("ptot.csv", "phi.csv", "uu.csv")] ≈ host rtol=1e-12
+        @test host[2] > 0
+        @test last_row("speed.csv") ≈ collect(extrema(norm.(U))) rtol=1e-12
+    end
+    if TB.name === :cpu
+        ṁ = XCALibre.Simulate.restart_field(r, :phi).values[patch_range(r.domain, :right)]
+        Ub, A = patch(:U), r.domain.faces.area[patch_range(r.domain, :right)]
+        @test host[1] ≈ sum((patch(:p) .+ dot.(Ub, Ub)/2) .* ṁ)/sum(ṁ) rtol=1e-12
+        @test last_row("UU.csv")[1] ≈ sum(dot.(Ub, Ub) .* A) rtol=1e-12
+        G = sim[grad(:U)]
+        @test host[2] ≈ sum(i -> 2sim[:nu][i]*sum(abs2, (G[i] + G[i]')/2)*r.domain.cells.volume[i], eachindex(U)) rtol=1e-10
     end
 end
 
@@ -147,7 +213,7 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
 @testset "FlowRate, MassBalance, MomentumFlux, YPlus, Courant, FieldMinMax, VolumeAverage, ForceCoefficients" begin
     c = incompressible(TB; iterations=5, transient=true)
     ms = [FlowRate(:left), MassBalance(), MomentumFlux(:left; p_ref=0.1), YPlus(:bottom), Courant(),
-        FieldMinMax(:p, :U), VolumeAverage(:p, :U), ForceCoefficients(:bottom; Uref=U_IN, Aref=0.06, lref=0.02),
+        FieldMinMax(:p, :U, :rho), VolumeAverage(:p, :U), ForceCoefficients(:bottom; Uref=U_IN, Aref=0.06, lref=0.02),
         Forces(:bottom)]
     dir = shared_dir(TB)
     sim = cd(() -> bound(c; monitors=ms), dir)
@@ -155,8 +221,9 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
     r = sim.region
     last_row(f) = last(read_series(dir, "postProcessing/" * f, ','))[2:end]
     # inflow U_in ⋅ ΣS on the Dirichlet inlet (a straight, tilted line); walls and symmetry carry none
-    A_left = surface_integral(r, :left, (f, d) -> 1.0)
-    n_left = surface_integral(r, :left, (f, d) -> d.faces.normal[f])/A_left
+    normal = r.domain.faces.normal
+    A_left = surface_integral(r, 1.0, :left)
+    n_left = surface_integral(r, @field(1.0*normal), :left)/A_left
     Q = U_IN*n_left[1]*A_left
     pl = surface_average(sim, :p, :left)
     Uc, pc = host_cells(TB, r.domain, sim[:U]), host_cells(TB, r.domain, sim[:p])
@@ -175,7 +242,7 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
         @test last_row("momentumflux_left.csv") ≈ ρ*(Q*SVector(U_IN, 0.0, 0.0) + (pl - 0.1)*A_left*n_left) rtol=1e-10
         @test last_row("courant.csv") ≈ [maximum(norm.(Uc)*sim.clock.dt ./ sqrt.(V)),
             sum(norm.(Uc)*sim.clock.dt ./ sqrt.(V) .* V)/sum(V)] rtol=1e-12
-        @test last_row("fieldminmax_p_U.csv") ≈ [minimum(pc), maximum(pc), minimum(norm.(Uc)), maximum(norm.(Uc))] rtol=1e-12
+        @test last_row("fieldminmax_p_U_rho.csv") ≈ [minimum(pc), maximum(pc), minimum(norm.(Uc)), maximum(norm.(Uc)), ρ, ρ] rtol=1e-12
         @test last_row("volumeaverage_p_U.csv") ≈ vcat(sum(pc .* V), sum(Uc .* V))/sum(V) rtol=1e-12
         Fb = F.pressure + F.viscous
         q = ρ*U_IN^2*0.06/2
@@ -190,7 +257,7 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
         A = m.faces.area[rb]
         @test last_row("yplus_bottom.csv") ≈ [minimum(yp), sum(yp .* A)/sum(A), maximum(yp)] rtol=1e-10
         # the wall field: OpenFOAM patch values of `yplus` (zero in the cells), a VTK surface of the patch
-        name, pf = only(XCALibre.Driver.outputs(only(s.monitor for s ∈ sim.monitors if s.monitor isa YPlus)))
+        name, pf = only(XCALibre.Driver.outputs(only(s.monitor for s ∈ sim.monitors if s.monitor.params isa YPlus)))
         @test name === :yplus && isapprox(Array(pf.values), yp; rtol=1e-12)
         cd(mktempdir()) do
             for w ∈ quietly(() -> (initialise_writer(OpenFOAM(), m), initialise_writer(VTK(), m)))
@@ -209,17 +276,17 @@ end
 # a settled inflow stops the run when its window is full; Below tests the size, so a stalled value never stops it
 function stop_run(tb, stop; iterations=10, every=Iterations(1), checkpoint=nothing, restart=nothing, dir=shared_dir(tb))
     c = incompressible(tb; iterations)
-    sim = cd(() -> bound(c; runtime=Runtime(; iterations, stop_when=stop), monitors=[FlowRate(:left; every), MassBalance()],
+    sim = cd(() -> bound(c; time=Steady(; iterations, stop_when=stop), monitors=[FlowRate(:left; every), MassBalance()],
         checkpoint, restart), dir)
     cd(() -> quietly(() -> run!(sim)), dir)
     sim
 end
 
-@testset "stop_when: Converged and Below on a monitor's series, combined, restart-safe" begin
-    settled = Converged(:flowrate_left, :flow; window=3, rtol=1e-12)
+@testset "stop_when: Settled and Below on a monitor's series, combined, restart-safe" begin
+    settled = Settled(:flowrate_left, :flow; window=3, rtol=1e-12)
     s = stop_run(TB, settled)
     @test s.status === :converged && s.clock.step == 3
-    @test stop_run(TB, Converged(:flowrate_left, :flow; window=3, rtol=1e-12); every=Iterations(2)).clock.step == 6
+    @test stop_run(TB, Settled(:flowrate_left, :flow; window=3, rtol=1e-12); every=Iterations(2)).clock.step == 6
     s = stop_run(TB, Below(:flowrate_left, :flow; tol=1e-20)) # settled but not small
     @test s.status === :max_iterations && s.clock.step == 10
     @test stop_run(TB, Below(:flowrate_left, :flow; tol=1.0)).clock.step == 1
@@ -250,12 +317,12 @@ struct Recorder{B} <: AbstractMonitor
     Q::Base.RefValue{Any}
     samples::Vector{Any}
 end
-update!(r::Recorder, region) = (m = region.domain; push!(r.samples,
-    (host_cells(r.tb, m, region.fields.U), gather_cells(r.tb, m, region.fields.p), gather_cells(r.tb, m, r.Q[]))); nothing)
+@maths update!((; tb, Q, samples, U, p, self)::Recorder) = record!(samples, tb, self.region.domain, U, p, Q)
+record!(samples, tb, m, U, p, Q) = push!(samples, (host_cells(tb, m, U), gather_cells(tb, m, p), gather_cells(tb, m, Q[])))
 
 function pp_run(tb)
     m = backend_mesh(tb, PP_MESH)
-    model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-5), domain=m)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-5), domain=m)
     rec = Recorder(tb, Ref{Any}(), Any[])
     window = (start=AtTime(WINDOW.start), stop=AtTime(WINDOW.stop), every=TimeInterval(WINDOW.update_interval))
     pp = [FieldAverage(:U; name="U_mean"), FieldAverage(:p; name="p_mean", window...),
@@ -266,9 +333,9 @@ function pp_run(tb)
     config = Configuration(; solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0)),
         schemes=(U=Schemes(divergence=Upwind()), p=Schemes()), boundaries, initial=(U=[U_IN, 0.0, 0.0], p=0.0))
     dir = shared_dir(tb)
-    sim = cd(() -> quietly(() -> Simulation(model, config; runtime=Runtime(iterations=NSTEP, dt=DT), output=nothing,
+    sim = cd(() -> quietly(() -> Simulation(model, config; time=Transient(dt=DT, iterations=NSTEP), output=nothing,
         monitors=pp)), dir)
-    bms = [s.monitor for s ∈ sim.monitors if !(s.monitor isa Courant)]
+    bms = [s.monitor for s ∈ sim.monitors if !(s.monitor.params isa Courant)]
     rec.Q[] = bms[5].Q
     cd(() -> quietly(() -> run!(sim)), dir)
     m, bms, dir, sim
@@ -276,27 +343,27 @@ end
 
 # accumulated fields, each scaled by its own size so the small ones are compared too
 function accumulated(tb, m, pp)
-    f = (pp[1].mean.x, pp[1].mean.y, pp[2].mean, pp[3].rms.x, pp[3].rms.y, pp[4].rs.xx, pp[4].rs.xy, pp[4].rs.yy, pp[5].Q)
+    f = (pp[1].average.x, pp[1].average.y, pp[2].average, pp[3].rms.x, pp[3].rms.y, pp[4].stress.xx, pp[4].stress.xy, pp[4].stress.yy, pp[5].Q)
     [(v = gather_cells(tb, m, a.values); v ./ maximum(abs, v)) for a ∈ f]
 end
 
 TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterion and Probe in one run" begin
     m, pp, dir, sim = pp_run(TB)
-    @test sim[:U_mean] === pp[1].mean # monitor fields are read like the flow's
+    @test sim[:U_mean] === pp[1].average # monitor fields are read like the flow's
     on_backend(tb -> tb === TB ? accumulated(TB, m, pp) : accumulated(tb, pp_run(tb)[1:2]...); rtol=1e-6)
-    S = pp[end].samples
+    S = pp[end].params.samples
     @test length(S) == NSTEP
     Us, ps, Qs = first.(S), getindex.(S, 2), last.(S)
     comp(k, it) = [getindex.(Us[i], k) for i ∈ it]
     cov(j, k) = mean_of([a .* b for (a, b) ∈ zip(comp(j, A_ITERS), comp(k, A_ITERS))]) .-
         mean_of(comp(j, A_ITERS)) .* mean_of(comp(k, A_ITERS))
-    @test close_to(host_cells(TB, m, pp[1].mean), mean_of(Us); rtol=1e-12)
-    @test close_to(gather_cells(TB, m, pp[2].mean), mean_of(ps[A_ITERS]); rtol=1e-12)
+    @test close_to(host_cells(TB, m, pp[1].average), mean_of(Us); rtol=1e-12)
+    @test close_to(gather_cells(TB, m, pp[2].average), mean_of(ps[A_ITERS]); rtol=1e-12)
     g(f) = gather_cells(TB, m, f)
     @test all(maximum(cov(k, k)) > 1e-6U_IN^2 for k ∈ 1:2) # the inlet oscillates
     @test close_to(g(pp[3].rms.x).^2, cov(1, 1); rtol=1e-8) && close_to(g(pp[3].rms.y).^2, cov(2, 2); rtol=1e-8)
-    @test close_to(g(pp[4].rs.xx), cov(1, 1); rtol=1e-8) && close_to(g(pp[4].rs.xy), cov(1, 2); rtol=1e-8) &&
-        close_to(g(pp[4].rs.yy), cov(2, 2); rtol=1e-8)
+    @test close_to(g(pp[4].stress.xx), cov(1, 1); rtol=1e-8) && close_to(g(pp[4].stress.xy), cov(1, 2); rtol=1e-8) &&
+        close_to(g(pp[4].stress.yy), cov(2, 2); rtol=1e-8)
     # Q is computed on the window only and keeps its last value outside it
     @test all(iszero, Qs[1]) && [k for k ∈ 2:NSTEP if Qs[k] != Qs[k-1]] == collect(W_ITERS)
     barrier()
@@ -330,17 +397,17 @@ weighted(w, xs) = sum(w .* xs)/sum(w)
             region.clock.dt = dt
             set_cells!(p, F[acc_x(i, k) for i ∈ ids])
             set_cells!(U, [F.(acc_U(i, k)) for i ∈ ids])
-            update!.((a, r, rs), Ref(region))
+            update!.((a, r, rs))
         end
-        @test checkpoint_state(a).weight == sum(Float64.(F.(ACC_DT)))
+        @test a.weight[] == sum(Float64.(F.(ACC_DT)))
         w = Float64.(F.(ACC_DT))
         n = length(PP_MESH.cells)
         xs = [Float64.(F.(acc_x.(1:n, k))) for k ∈ eachindex(ACC_DT)]
         Us = [[Float64.(F.(acc_U(i, k))) for i ∈ 1:n] for k ∈ eachindex(ACC_DT)]
         Um, xm = weighted(w, Us), weighted(w, xs)
-        @test close_to(host_cells(TB, m, a.mean), Um; rtol=rtol/10)
+        @test close_to(host_cells(TB, m, a.average), Um; rtol=rtol/10)
         @test close_to(gather_cells(TB, m, r.rms), sqrt.(weighted(w, [(x .- xm).^2 for x ∈ xs])); rtol)
-        @test close_to(host_cells(TB, m, rs.rs), weighted(w, [[(u - um)*(u - um)' for (u, um) ∈ zip(v, Um)] for v ∈ Us]); rtol)
+        @test close_to(host_cells(TB, m, rs.stress), weighted(w, [[(u - um)*(u - um)' for (u, um) ∈ zip(v, Um)] for v ∈ Us]); rtol)
     end
 end
 
@@ -349,8 +416,8 @@ struct Sampler{B} <: AbstractMonitor
     tb::B
     samples::Vector{Any}
 end
-update!(r::Sampler, region) = (push!(r.samples, (region.clock.time, region.clock.dt,
-    gather_cells(r.tb, region.domain, region.fields.p))); nothing)
+update!((; params, region)::Bound{<:Sampler}) = push!(params.samples, (region.clock.time, region.clock.dt,
+    gather_cells(params.tb, region.domain, region.fields.p)))
 
 @testset "accumulators over uneven steps: a window in flow time, the first sample weighted by its whole step" begin
     c = incompressible(TB; iterations=8, transient=true)
@@ -367,32 +434,25 @@ update!(r::Sampler, region) = (push!(r.samples, (region.clock.time, region.clock
     @test length(S) == 4 && S[1][2] == 4e-4
     w, xs = [s[2] for s ∈ S], [s[3] for s ∈ S]
     xm = weighted(w, xs)
-    @test checkpoint_state(a).weight ≈ sum(w) && checkpoint_state(r).weight ≈ sum(w)
-    @test close_to(gather_cells(TB, sim.region.domain, a.mean), xm; rtol=1e-12)
+    @test a.weight[] ≈ sum(w) && r.weight[] ≈ sum(w)
+    @test close_to(gather_cells(TB, sim.region.domain, a.average), xm; rtol=1e-12)
     @test close_to(gather_cells(TB, sim.region.domain, r.rms), sqrt.(weighted(w, [(x .- xm).^2 for x ∈ xs])); rtol=1e-8)
 end
 
 # NEW SECTION: the monitor contract on every backend
 # samples taken (state) and the sum of p over the cells; A: updated every step of the window
-struct PSum{A,E,S1,S2,F} <: AbstractMonitor
+struct PSum{A} <: AbstractMonitor
     name::String
-    every::E
-    start::S1
-    stop::S2
-    format::F
-    n::Base.RefValue{Int}
 end
-PSum(name; accumulate=false, every=Iterations(1), start=nothing, stop=nothing, format=CSV()) =
-    PSum{accumulate,typeof(every),typeof(start),typeof(stop),typeof(format)}(name, every, start, stop, format, Ref(0))
+PSum(name; accumulate=false, schedule...) = Recorded(PSum{accumulate}(name); schedule...)
 accumulates(::Type{<:PSum{true}}) = true
-setup(m::PSum, region) = (m.n[] = 0; m)
-update!(m::PSum, region) = (m.n[] += 1; nothing)
-row(m::PSum, region) = (n=m.n[], total=allreduce(region, +, sum(Array(region.fields.p.values)[1:n_owned_cells(region.domain)])))
-checkpoint_state(m::PSum) = (n=m.n[],)
-restore_state!(m::PSum, data) = (m.n[] = data.n; nothing)
+fields(::PSum) = (n=ScalarSpec(Int),) # a number kept from step to step is checkpointed
+update!((; n)::Bound{<:PSum}) = set!(n, n[] + 1)
+@maths measure((; n, p, volume)::PSum) = (; n, total=volume_integral(p/volume))
 struct Bare <: AbstractMonitor end
 struct HalfState <: AbstractMonitor end
-checkpoint_state(::HalfState) = (n=1,)
+update!(::Bound{HalfState}) = nothing
+checkpoint_state(::Bound{HalfState}) = (n=1,)
 
 @testset "monitor contract: schedules, windows, series files, state" begin
     c = incompressible(TB; iterations=10)
@@ -408,10 +468,12 @@ checkpoint_state(::HalfState) = (n=1,)
     cd(() -> quietly(() -> (finish!(sim); run!(sim))), dir)
     @test sim.clock.step == 10
     # one entry per due step, with the samples taken so far; restored state replaces an update's
-    @test checkpoint_state(sampled) == (n=4,) && checkpoint_state(summed) == (n=7,) && checkpoint_state(plain) == (n=10,)
-    update!(sampled, sim.region)
-    restore_state!(sampled, (n=4,))
-    @test checkpoint_state(sampled) == (n=4,)
+    s, others... = [s.monitor for s ∈ sim.monitors]
+    @test s.n[] == 4 && [m.n[] for m ∈ others[1:2]] == [7, 10]
+    state = checkpoint_state(s)
+    update!(s)
+    restore_state!(s, state)
+    @test s.n[] == 4
     p_total = sum(gather_cells(TB, sim.region.domain, sim[:p]))
     barrier()
     if rank() == 0
@@ -436,8 +498,8 @@ checkpoint_state(::HalfState) = (n=1,)
     c2 = incompressible(TB; iterations=1)
     err = try bound(c2; monitors=[Bare()]); nothing catch e e end
     @test err isa XCALibre.Driver.MissingMethodError && err.f === :update!
-    @test_throws "Iterations(n) or TimeInterval" bound(c2; monitors=[PSum("x"; every=2)])
-    @test_throws XCALibre.Driver.MissingMethodError restore_state!(HalfState(), (n=1,))
+    @test_throws "Iterations(n) or TimeInterval" PSum("x"; every=2)
+    @test_throws XCALibre.Driver.MissingMethodError restore_state!(bind(HalfState(), sim.region), (n=1,))
 end
 
 # training data: the features and targets of a due step on rank 0, one line per cell in the serial order
@@ -472,16 +534,11 @@ end
 # NEW SECTION: host-only rows
 if TB.name === :cpu
     @testset "Qcriterion of solid-body rotation is 1" begin
-        U = VectorField(PP_MESH)
-        gradU = Grad(U; mesh=PP_MESH, bcs=Prefilled())
-        @test transpose(gradU)[1] == XCALibre.T(gradU)[1] # T(gradU) kept until 0.8.0 (B11)
-        gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
-        gradU.result.yx.values .= -1.0
-        region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
-        @test_throws "flow case" setup(Qcriterion(:U), region)
-        XCALibre.Simulate.restart_data!(region, :gradU, gradU.result) # as a flow algorithm marks it
-        q = bind(Qcriterion(:U), region)
-        update!(q, region)
+        U, spin = VectorField(PP_MESH), (x, y, z) -> SVector(y, -x, 0.0) # zero strain, |Ω|² = 2
+        initialise!(PP_MESH, U, spin)
+        bcs = bind_patches((U=[DirichletFunction(s, (x, t, i) -> spin(x...)) for s ∈ SIDES],), PP_MESH)
+        q = bind(Qcriterion(:U), Region(:main, PP_MESH, Clock(Float64), (; U), (; schemes=(U=Schemes(gradient=LeastSquares()),), boundaries=bcs)))
+        update!(q)
         @test all(≈(1.0), q.Q.values)
     end
 
@@ -491,19 +548,19 @@ if TB.name === :cpu
         foreach(i -> U[i] = ω*a × (PP_MESH.cell_centre[i] - x0) + w*a, eachindex(U.x.values))
         region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
         m = bind(CylindricalVelocity(:U; axis=2a, origin=x0), region)
-        update!(m, region)
+        update!(m)
         r(i) = (d = PP_MESH.cell_centre[i] - x0; norm(d - (d ⋅ a)*a))
-        @test all(i -> m.Up[i] ≈ SVector(0, ω*r(i), w), eachindex(U.x.values))
+        @test all(i -> m.components[i] ≈ SVector(0, ω*r(i), w), eachindex(U.x.values))
     end
 
-    @testset "monitors allocate in setup: the constructor records names and options" begin
+    @testset "monitors allocate when they are bound: the constructor records names and options" begin
         for m ∈ (FieldAverage(:U; name="a"), FieldRMS(:U; name="r"), ReynoldsStress(:U), Qcriterion(:U),
                 Probe(:U, PROBE_AT; name="p"), CylindricalVelocity(:U; axis=(0, 0, 1)), Sample((:U, :p); targets=(:p,)))
-            @test !any(f -> getfield(m, f) isa Union{AbstractField,DenseArray,Base.RefValue}, fieldnames(typeof(m)))
+            @test !any(f -> getfield(recorded(m).monitor, f) isa Union{AbstractField,DenseArray,Base.RefValue}, fieldnames(typeof(recorded(m).monitor)))
         end
-        @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
+        @test_throws "cannot be evaluated" bind(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
         # 0.8 forms: default names, the probe point positional; a constant has no cell values to average
-        @test FieldAverage(:U).name == "U_mean" && FieldRMS(:p).name == "p_rms" && collect(Probe(:p, PROBE_AT).point) == PROBE_AT
+        @test monitor_name(FieldAverage(:U)) == "U_mean" && monitor_name(FieldRMS(:p)) == "p_rms" && collect(Probe(:p, PROBE_AT).point) == PROBE_AT
         @test XCALibre.Driver.series_file(Probe(:p, PROBE_AT; every=Iterations(2))) == joinpath("postProcessing", "probe_p.csv")
         # a monitor reads cell values: a constant or node field is refused by name, also by a probe
         r = Region(:main, PP_MESH, Clock(Float64), (; nu=ConstantScalar(1.0), Q=NodeScalarField(PP_MESH)), (;))
@@ -524,7 +581,7 @@ if TB.name === :cpu
                 Forces((:top, :bottom); p_ref=1.0, every=Iterations(2)), SurfaceAverage(:U, :top),
                 ForceCoefficients(:top; Uref=1.0, Aref=1.0), YPlus(:top), Courant(every=Iterations(3)), FlowRate(:left),
                 MassBalance(), FieldMinMax(:p, :U), VolumeAverage(:U), MomentumFlux(:top; p_ref=1.0),
-                CylindricalVelocity(:U; axis=(0, 0, 1), origin=(0.5, 0.5, 0)), Sample((:U, invariants(:gradU)); targets=(:p,), every=Iterations(2)))
+                CylindricalVelocity(:U; axis=(0, 0, 1), origin=(0.5, 0.5, 0)), TotalPressureLoss(:left, :right), Flatness(:p), VolumeIntegral(@field(:U ⋅ :U); name="UU"), FieldAverage(@field(:p*:U); name="pU"), Sample((:U, invariants(grad(:U))); targets=(:p,), every=Iterations(2)))
             quietly(() -> test_monitor(m, () -> cavity_case(transient=true, iterations=6)))
         end
     end
@@ -546,6 +603,12 @@ if TB.name === :cpu
         @test forces(wall, :bottom).viscous ≈ by_hand(:bottom, UW, wall) rtol=1e-12
         @test forces(sim(Dirichlet(:bottom, collect(UW))), :bottom).viscous == forces(wall, :bottom).viscous
         @test forces(wall, :top).viscous ≈ by_hand(:top, nothing, wall) rtol=1e-12 # zero gradient: transposed term
+        # by names: the stress, the normal, and the power the wall gives the fluid
+        power(s) = surface_integral(s, @field(ViscousTraction(:U) ⋅ :U), :bottom)
+        @test -surface_integral(wall, @field(ViscousTraction(:U)), :bottom) ≈ forces(wall, :bottom).viscous rtol=1e-12
+        @test power(wall) ≈ -forces(wall, :bottom).viscous ⋅ UW rtol=1e-12
+        @test surface_integral(wall, @field(:p*:normal*:rho), :bottom) ≈ forces(wall, :bottom).pressure rtol=1e-12
+        @test volume_average(wall, @field(1.0*:centre)) ≈ sum(m.cells.centre .* m.cells.volume)/sum(m.cells.volume)
         @test wall_shear_stress(wall, :bottom).faces == patch_range(m, :bottom)
         @test_throws "carries no wall shear" wall_shear_stress(bound(periodic_channel(TB; iterations=1)), :top)
     end
@@ -736,17 +799,14 @@ TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.seri
 end
 
 # NEW SECTION: Qcriterion at the nodes: periodic seams and point data in each format
-# Q of a velocity gradient marked as a flow algorithm marks it; cell and node values
+# cell and node values
 function q_of(m, bcs, U0, scheme=Gauss())
     U = VectorField(m)
     initialise!(m, U, U0)
-    g = Grad(U; mesh=m, bcs, scheme)
-    grad!(g)
     map((AtCell(), AtNode())) do location
-        r = Region(:main, m, Clock(Float64), (; U), (; boundaries=(; U=bcs)))
-        XCALibre.Simulate.restart_data!(r, :gradU, g.result)
+        r = Region(:main, m, Clock(Float64), (; U), (; schemes=(U=Schemes(gradient=scheme),), boundaries=(; U=bcs)))
         q = bind(Qcriterion(:U; location), r)
-        update!(q, r)
+        update!(q)
         q.Q
     end
 end
@@ -758,7 +818,7 @@ TB.name === :cpu && @testset "Qcriterion across a periodic seam: cells and nodes
     wb = bind_patches((U=[Zerogradient(s) for s ∈ SIDES],), W).U
     near(pts, x) = argmin(i -> norm(pts[i] - x), eachindex(pts))
     shift(x) = x[1] < 0.5 ? x + SVector(1.0, 0.0, 0.0) : x # the seam is the middle of the doubled domain
-    for scheme ∈ (Gauss(), Midpoint(), LeastSquares())
+    for scheme ∈ (Gauss(), Midpoint(), LeastSquares(), LsqMidpoint())
         (cp, np), (cw, nw) = quietly(() -> q_of(P, pb, u_seam, scheme)), q_of(W, wb, u_seam, scheme)
         seam = [i for (i, x) ∈ enumerate(P.cell_centre) if !(1/6 < x[1] < 5/6)]
         @test maximum(i -> abs(cp[i] - cw[near(W.cell_centre, shift(P.cell_centre[i]))]), seam) < 1e-12*maximum(abs, cw.values)
@@ -873,10 +933,10 @@ end
             f = Dict(x["name"] => x for x ∈ d["fields"])
             @test (f["U"]["location"], f["U"]["solved"], f["p"]["solved"], d["run"]["directory"]) == ("cell", "U", "p", ".")
             @test all(x -> x["solved"] === nothing, (x for x ∈ d["fields"] if x["name"] ∉ ("U", "p")))
-            @test (f["U"]["units"], f["p"]["units"], d["monitors"][1]["row_units"]["Fpx"], d["monitors"][1]["row_units"]["Mz"]) ==
+            @test (f["U"]["units"], f["p"]["units"], d["monitors"][1]["units"]["Fp"], d["monitors"][1]["units"]["M"]) ==
                 ("m/s", "m^2/s^2", "N", "N*m")
             @test f["U"]["written"] && length(f["U"]["min"]) == 3 && f["U"]["min"][1] <= f["U"]["max"][1] && f["p"]["min"] <= f["p"]["max"]
-            @test d["run"]["runtime"]["iterations"] == 2 && d["run"]["output"]["type"] == "Output" && d["equations"] == ["U", "p"]
+            @test d["run"]["time"]["iterations"] == 2 && d["run"]["output"]["type"] == "Output" && d["equations"] == ["U", "p"]
         end
         (fresh, again, continued, restarted)
     end

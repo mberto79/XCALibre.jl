@@ -58,7 +58,6 @@ function uniform_stream_box(mesh, consistent; iterations=60, inlet=:x_min, outle
     velocity = [U_inf, 0.0, 0.0]
 
     model = Physics(
-        time = Steady(),
         flow = Compressible(), material = IdealGas(nu=1.5e-5, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
         energy = SensibleEnthalpy(Tref=0.0),
         domain = mesh
@@ -67,20 +66,20 @@ function uniform_stream_box(mesh, consistent; iterations=60, inlet=:x_min, outle
     boundaries = (
         U = [Dirichlet(inlet, velocity), Zerogradient(outlet), [Symmetry(s) for s ∈ sides]...],
         p = [Zerogradient(inlet), Dirichlet(outlet, p_inf), [Symmetry(s) for s ∈ sides]...],
-        he = [
-            FixedTemperature(inlet, T_inf), Zerogradient(outlet),
+        T = [
+            Dirichlet(inlet, T_inf), Zerogradient(outlet),
             [Symmetry(s) for s ∈ sides]...]
         )
 
     solver(relax, rtol) = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=relax,
+        solver=Bicgstab(), relax=relax,
         rtol=rtol, atol=1e-14)
-    solvers = (U=solver(0.6, 1e-1), p=solver(0.3, 1e-6), he=solver(0.3, 1e-1))
-    upwind = Schemes(divergence=Upwind(), gradient=Gauss())
+    solvers = (U=solver(0.6, 1e-1), p=solver(0.3, 1e-6), T=solver(0.3, 1e-1))
+    upwind = Schemes(divergence=Upwind())
     config = Configuration(
-        algorithm=consistent ? CSIMPLEC() : CSIMPLE(), solvers=solvers, schemes=(U=upwind, p=upwind, he=upwind),
+        algorithm=consistent ? CSIMPLEC() : CSIMPLE(), solvers=solvers, schemes=(U=upwind, p=upwind, T=upwind),
         boundaries=boundaries, initial = (U = velocity, p = p_inf, T = T_inf))
-    sim = run!(Simulation(model, config; runtime = Runtime(iterations=iterations), output = nothing, workgroup = 1024, overwrite = true, progress = false))
+    sim = run!(Simulation(model, config; time = Steady(iterations=iterations, stop_when=Converged(1e-12)), output = nothing, workgroup = 1024, overwrite = true, progress = false))
 
     U, p = sim[:U], sim[:p]
     dU = maximum(abs.(U.x.values .- U_inf))/U_inf

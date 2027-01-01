@@ -19,7 +19,6 @@ nu = 1e-3
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
@@ -61,25 +60,16 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # ILU0GPU, Jacobi, DILU
-        # smoother=JacobiSmoother(domain=mesh_dev, loops=8, omega=1),
-        convergence = 1e-7,
         relax       = 0.8,
         rtol = 1e-2
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres(), Cg()
-        preconditioner = Jacobi(), # IC0GPU, Jacobi, DILU
-        # smoother=JacobiSmoother(domain=mesh_dev, loops=8, omega=1),
-        convergence = 1e-7,
         relax       = 0.2,
         rtol = 1e-3
     )
 )
 
-runtime = Runtime(
-    iterations=5000)
+time = Steady(iterations=5000)
     # iterations=1)
 
 # backend = CUDABackend(); workgroup = 32
@@ -91,7 +81,7 @@ config = Configuration(
 GC.gc()
 
 
-@time sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1000)), workgroup = workgroup)) # 1106 iterations!
+@time sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(1000)), workgroup = workgroup)) # 1106 iterations!
 
 # Profiling now 
 GC.gc()

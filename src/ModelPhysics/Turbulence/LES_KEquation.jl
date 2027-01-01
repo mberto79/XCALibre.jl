@@ -13,39 +13,14 @@ end
 
 fields(::KEquation) = (
     nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
-    nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false),
+    nutf = face_values(FaceScalarField, :nut; units=SI.kinematic_viscosity),
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
 )
 
-dependencies(::Type{<:KEquation}) = (:U, :rho, :rhof, :nuf, :mdotf)
-
-function setup(model::KEquation, state)
-    (; k, nut, nutf, rho, mdotf, U, region) = state
-    m = mesh(region)
-    (; ce) = model
-    (; rhof, nuf) = state
-    Δ = ScalarField(m)
-    G = bind!(region, grad(U))
-    twoThirds = eltype(Δ.values)(2/3)
-    Pk = Pointwise((νt, ρ, g) -> νt*ρ*_devS2(g), nut, rho, G.result)
-    Dk = Pointwise((ρ, k, d) -> ce*ρ*sqrt(k)/d, rho, k, Δ)
-    divU = Pointwise((ρ, g) -> twoThirds*ρ*tr(g), rho, G.result)
-    μk = Pointwise((ρ, ν, νt) -> ρ*(ν + νt), rhof, nuf, nutf)
-    on_geometry!(region, () -> delta!(Δ, m, first(region.numerics.boundaries)))
-    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) + Si(divU, k) == Source(Pk); region)
-    (; k_eqn, Δ, ∇U=G, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+@maths function update!((; k, nut, U, rho, nu, mdotf, ce, filter_width)::KEquation)
+    G = grad(U)
+    solve!(Time(rho, k) + Divergence(mdotf, k) - Laplacian(rho*(nu + nut), k) + Si(rho*ce*sqrt(k)/filter_width, k) + Si(2/3*rho*tr(G), k) ==
+        rho*nut*2*magsqr(dev(symm(G))))
 end
 
-function update!(model::Bound{<:KEquation})
-    solve!(model.k_eqn)
-    derived!(model)
-end
-
-function derived!(model::Bound{<:KEquation})
-    (; k, nut, nutf, Δ, region) = model
-    (; ck) = model.params
-    foreach_cell(nut) do i
-        nut[i] = ck*Δ[i]*sqrt(max(k[i], zero(eltype(nut.values))))
-    end
-    interpolate!(model.nutface)
-end
+@maths derived!((; k, nut, ck, filter_width)::KEquation) = nut .= ck*filter_width*sqrt(max(k, 0))

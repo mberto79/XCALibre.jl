@@ -2,6 +2,7 @@
 # initial-value regions (Box, Sphere) and volume integrals on cpu and mpi, against host values; KernelView, capture check, allocations,
 # launch settings and value types are host properties; Float32 fields are the gradients theme's.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Multithread: LAUNCH, launch_settings, check_kernel_args, dot2
 using XCALibre.Multithread: _bad_type, with, Adapt
 
 @kernel function _scale!(U, ∇p, rD)
@@ -49,6 +50,7 @@ function launch_layer(tb)
     launch!(_shift!, length(m.cells), SVector(1.0, 0.0, 0.0), W) # backend from W, not the SVector
     W .= W .- Ref(SVector(1.0, 0.0, 0.0)) # a constant vector
     tb.name === :cuda && @test_throws "different backends" launch!(_axpy!, NC, k, 1.0, zeros(NC))
+    @test all(dot2(k.values, p.values, rD.values) .≈ (dot(k.values, p.values), dot(p.values, rD.values)))
     map(f -> host_cells(tb, m, f), (rD, Hv, U, k, W, V, p))
 end
 
@@ -75,7 +77,7 @@ function integrals(tb)
     p, U = ScalarField(m), VectorField(m)
     initialise!(m, p, fr); initialise!(m, U, fh)
     (total_volume(m), volume_integral(m, p), volume_average(m, p), weighted_volume_integral(m, p, fr),
-        volume_integral(m, U), volume_average(m, U))
+        volume_integral(m, U), volume_average(m, U), volume_integral(m, @field(p*(U ⋅ U)/2)))
 end
 
 # not on cuda (time); last in the file: skipped on_backend calls would shift later serial keys
@@ -83,20 +85,53 @@ TB.name === :cuda || @testset "initial-value regions and volume integrals" begin
     for (f, n) ∈ zip(on_backend(regions; rtol=0.0), (4, 3, 3))
         @test count(==(1.0), f) == n && count(iszero, f) == NC - n && f[end] == 1.0
     end
-    V, ∫p, p̄, ∫wp, ∫U, Ū = on_backend(integrals; rtol=1e-12)
+    V, ∫p, p̄, ∫wp, ∫U, Ū, ∫pk = on_backend(integrals; rtol=1e-12)
     pe, Ue = fr.(first.(C), getindex.(C, 2), 0.0), [fh(c...) for c ∈ C]
     ≅(a, b) = isapprox(a, b; rtol=1e-12)
     @test V ≅ sum(VOL) && ∫p ≅ sum(pe .* VOL) && p̄ ≅ ∫p/V && ∫wp ≅ sum(pe .^ 2 .* VOL)
-    @test ∫U ≅ sum(Ue .* VOL) && Ū ≅ ∫U/V
+    @test ∫U ≅ sum(Ue .* VOL) && Ū ≅ ∫U/V && ∫pk ≅ sum(pe .* dot.(Ue, Ue)/2 .* VOL)
 end
 
 # NEW SECTION: host properties of fields and the launch layer
+bind_face(m, φ) = FaceView(φ; mesh=m).result
+TB.name === :cpu && @testset "@field: the value of the formula, each field held once, no allocation" begin
+    a, U, b = ScalarField(M), VectorField(M), ScalarField(M)
+    initialise!(M, a, fr); initialise!(M, U, fh)
+    g, c = SVector(0.0, -9.81, 0.0), 0.5
+    f = @field c*a^2 + (g ⋅ U)/3 + a
+    @test all(i -> f[i] ≈ c*a[i]^2 + (g ⋅ U[i])/3 + a[i], 1:NC) && length(f.fields) == 2
+    w = @field 2f + a # of a formula
+    @test w[3] ≈ 2f[3] + a[3] && length(w.fields) == 2
+    v = @field a*g
+    @test v[2] ≈ a[2]*g
+    @. b = f - a
+    @test b[2] ≈ f[2] - a[2]
+    at(f, i) = f[i]
+    allocations(f) = (at(f, 1); @allocated at(f, 1))
+    allocations(f)
+    @test allocations(f) == 0
+    @test @inferred(at(f, 1)) isa Float64
+    @test @inferred(at(foldl((φ, k) -> map((x, y) -> (x + y)/k, φ, a), 1:5; init=f), 1)) isa Float64 # formulas made of formulas
+    f32 = @field 0.1*$(ScalarField(test_mesh_2d(2, 2; float_type=Float32, integer_type=Int32))) # constants in the precision of the fields
+    @test f32[1] isa Float32
+    m32 = test_mesh_2d(2, 2; float_type=Float32, integer_type=Int32)
+    x, half = ScalarField(m32), ConstantScalar(0.5f0)
+    initialise!(m32, x, (x, y, z) -> 1 + x/3)
+    @test (@field 0.1*half) === ConstantScalar(0.05f0) # and of the constant fields where there is no other
+    @test (@field $(Int32[1, 2, 3, 4]) + 0.5)[2] === 2.5 # an index field has no precision to give
+    @test isbits((@field SVector(x, x, 0)).f) && (@field SVector(x, x, 0))[1] isa SVector{3,Float32}
+    y = zero(x)
+    @. y = x*0.1 + 0.7
+    @test y.values == x.values .* 0.1f0 .+ 0.7f0 # a stored formula too
+    @test bind_face(m32, @field x*$(SVector(1.0, 0.0, 0.0))) isa FaceVectorField
+end
+
 if TB.name === :cpu
-    @testset "value types; fields hold their values only; KernelView keeps them, a Grad becomes its result" begin
+    @testset "value types; fields hold no mesh; KernelView keeps them, a Grad becomes its result" begin
         s, v, t, fs = ScalarField(M), VectorField(M), TensorField(M), FaceScalarField(M)
         @test value_type(M) === value_type(s) === value_type(fs) === value_type(t) === value_type(ConstantScalar(M)) ===
             value_type(s.values) === @inferred(value_type(v)) === Float64
-        @test fieldnames(typeof(s)) == (:values,) && fieldnames(typeof(v)) == (:x, :y, :z) && length(fieldnames(typeof(t))) == 9
+        @test !any(φ -> any(T -> T <: XCALibre.Mesh.AbstractMesh, fieldtypes(typeof(φ))), (s, v, t, fs))
         kv(x) = Adapt.adapt(KernelView(), x)
         @test kv(s).values === s.values && kv(t).zz.values === t.zz.values && kv(v).x.values === v.x.values
         g = Grad(s; mesh=M, bcs=Prefilled())
@@ -130,6 +165,19 @@ if TB.name === :cpu
         end
         @test launch_settings(CPU(), 64) == LaunchSettings(64, LaunchSettings().gpu, false)
         @test LAUNCH[] == LaunchSettings()
+        # a loop that fails in one thread has ended in the others when it returns
+        b.values .= 0
+        with(LAUNCH => LaunchSettings(cpu=1)) do
+            @test_throws Exception foreach_cell(b) do i
+                i == 1 && error("stop")
+                until = time_ns() + 50_000
+                while time_ns() < until end
+                b[i] = i
+            end
+        end
+        kept = copy(b.values)
+        sleep(0.02)
+        @test b.values == kept
     end
 
     @testset "capture check" begin
@@ -158,6 +206,6 @@ if TB.name === :cpu
         bc!(U, Hv, rD, ∇p) = (@. U = Hv - rD*∇p; nothing)
         bare(a, b); new(a, b); bc!(U, Hv, rD, ∇p)
         @test @allocated(new(a, b)) <= @allocated(bare(a, b))
-        @test @allocated(bc!(U, Hv, rD, ∇p)) <= 512
+        @test @allocated(bc!(U, Hv, rD, ∇p)) <= 1024 # Julia 1.10 boxes a few arguments of a launch, whatever the mesh
     end
 end

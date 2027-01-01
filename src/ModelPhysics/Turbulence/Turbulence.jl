@@ -16,9 +16,12 @@ using XCALibre.Calculate
 using XCALibre.IOFormats
 
 include("turbulence_types.jl")
+include("wall_functions.jl")
+include("eddy_diffusivity.jl")
 
 # RANS models
 include("RANS_laminar.jl")
+include("film_closures.jl")
 include("RANS_kOmega.jl")
 include("RANS_kOmegaSST.jl")
 include("RANS_kOmegaLKE.jl")

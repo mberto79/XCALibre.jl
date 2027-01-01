@@ -11,15 +11,6 @@ function alpha_0(δ::F, τ::F, constants, fluid::N2) where F <:Real
 end
 
 
-function d_alpha_0_d_delta(δ::F, τ::F, constants, fluid::N2) where F <:Real
-    return one(F) / δ
-end
-
-function d2_alpha_0_d_delta2(δ::F, τ::F, constants, fluid::N2) where F <:Real
-    return -one(F) / (δ^2)
-end
-
-
 function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; a_coeffs) = constants
     last_term = (a_coeffs[7]*a_coeffs[8])/(exp(a_coeffs[8]*τ)-one(F))
@@ -207,11 +198,10 @@ end
 
 
 
-function EOS_wrapper_N2(fluid::HelmholtzEnergyFluid, T::F, pressure::F) where F <:Real
-    constants = HelmholtzFluidConstants(
+helmholtz_constants(::N2, ::Type{F}) where F<:Real = HelmholtzFluidConstants(
         F(126.192),     # T_c
         F(11.1839e3),   # rho_c, multiplied by e3 for convenience
-        F(8.314472),    # R_univ
+        F(8.31451),     # R_univ, that of the equation of state (Span et al. 2000)
         F(28.01348e-3), # M_N2, multiplied by e-3 for convenience
         F(252.384),     # T_ref = T_c * 2
         
@@ -227,12 +217,12 @@ function EOS_wrapper_N2(fluid::HelmholtzEnergyFluid, T::F, pressure::F) where F 
         0.564857472498, -0.161720005987e1, -0.481395031883, 0.421150636384,
         -0.161962230825e-1, 0.172100994165, 0.735448924933e-2, 0.168077305479e-1,
         -0.107626664179e-2, -0.137318088513e-1, 0.635466899859e-3, 0.304432279419e-2,
-        -0.4357623366045e-1, -0.723174889316e-1, 0.389644315272e-1, -0.212201363910e-1,
-        0.40882298181509e-2, -0.551990017984e-4, -0.462016716479e-1, -0.300311716011e-2,
+        -0.435762336045e-1, -0.723174889316e-1, 0.389644315272e-1, -0.212201363910e-1,
+        0.408822981509e-2, -0.551990017984e-4, -0.462016716479e-1, -0.300311716011e-2,
         0.368825891208e-1, -0.255856846220e-2, 0.896915264558e-2, -0.441513370350e-2,
         0.133722924858e-2, 0.264832491957e-3,
         # Gaussian Part (k=33 to 36)
-        0.19668894015e2, -0.209115600730e2, 0.1677883066989e-1, 0.2627675665274e4
+        0.196688194015e2, -0.209115600730e2, 0.167788306989e-1, 0.262767566274e4
         ], # N
         
         [F(0.25), F(0.875), F(0.5), F(0.875), F(0.375), F(0.75), F(0.5), F(0.75), F(2.0), F(1.25), F(3.5), 
@@ -272,7 +262,3 @@ function EOS_wrapper_N2(fluid::HelmholtzEnergyFluid, T::F, pressure::F) where F 
         F(12.528e3), # p_triple
         F(5.0)       # Fluid dependent density guess multiplier to get liquid function
     )
-
-    EOS_wrapper(fluid, T, pressure, constants)
-
-end

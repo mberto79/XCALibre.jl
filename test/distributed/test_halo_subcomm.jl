@@ -1,6 +1,7 @@
 # Halo exchange and reductions on a sub-communicator (ranks 0-1 together, the rest alone): nothing
 # may read COMM_WORLD by name.
 using XCALibre, MPI, Test
+using XCALibre.Distribute: DistributedScalarField, pmean
 using StaticArrays
 
 MPI.Init()

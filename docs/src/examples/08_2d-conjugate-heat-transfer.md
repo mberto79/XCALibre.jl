@@ -9,15 +9,15 @@ The script is `examples/2D_channel_conjugate_heat.jl`. It builds both meshes wit
 # The regions
 ---
 
-A region is a `(Physics, Configuration)` pair, written as for a case of its own. The one difference is on the patches of the interface: the coupled field (`he` in the air, `T` in the plate) takes no condition there. Velocity and pressure are not coupled, so the wall keeps theirs.
+A region is a `(Physics, Configuration)` pair, written as for a case of its own. The one difference is on the patches of the interface: the temperature `T` takes no condition there. Velocity and pressure are not coupled, so the wall keeps theirs.
 
 ```julia
 air_numerics = Configuration(
     ...
-    boundaries = ( # none for `he` on :bottom, which is an interface
+    boundaries = ( # none for `T` on :bottom, which is an interface
         U = [Dirichlet(:left, velocity), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
         p = [Extrapolated(:left), Dirichlet(:right, 1e5), Wall(:bottom), Symmetry(:top)],
-        he = [FixedTemperature(:left, 300.0), Extrapolated(:right), Symmetry(:top)]
+        T = [Dirichlet(:left, 300.0), Extrapolated(:right), Symmetry(:top)]
     )
 )
 plate_numerics = Configuration(
@@ -33,11 +33,11 @@ plate_numerics = Configuration(
 sim = Simulation(
     regions = (air = (air, air_numerics), plate = (plate, plate_numerics)),
     interfaces = (surface = Interface(:air => :bottom, :plate => :top; law=ConjugateHeat()),),
-    runtime = Runtime(iterations=2000),
+    time = Steady(iterations=2000),
     output = Output(every=Iterations(1000)),
     monitors = [InterfaceBalance(:surface), :plate => FieldMinMax(:T)]
 )
 run!(sim)
 ```
 
-The run stops when the equations of both regions have converged and the two heat flows agree within the `rtol` of the interface. `results/results.pvd` opens both regions in ParaView, and `postProcessing/surface/balance.csv` holds the heat flow into each region and their imbalance at every iteration. After the run, `sim[:plate => :T]` is the temperature of the plate and `sim.log.surface.imbalance` the history of the imbalance.
+The temperatures of the two regions are solved together in each iteration (`coupling=Monolithic()`, the default). The run stops when the equations of both regions have converged and the two heat flows agree within the `rtol` of the interface. `results/results.pvd` opens both regions in ParaView, and `postProcessing/surface/balance.csv` holds the heat flow into each region and their imbalance at every iteration. After the run, `sim[:plate => :T]` is the temperature of the plate and `sim.log.surface.imbalance` the history of the imbalance.

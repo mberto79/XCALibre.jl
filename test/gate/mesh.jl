@@ -2,6 +2,8 @@
 # face orientation, boundary distance, UNV2D geometry. MeshWave runs on every backend; the distributed bounding box,
 # check_mesh and reordered solve are mpi rows; the rest is host code.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Distribute: check_ghosts
+using XCALibre.Mesh: _get_int, total_boundary_faces
 using SparseMatricesCSR: sparsecsr
 import XCALibre.Mesh: boundary_distance, weight_delta_e, _outward_edge_signs, _outward_face_signs
 
@@ -12,8 +14,7 @@ const TET = test_mesh_3d(6, 4, 4; jitter=0.15, cells=:tet)
 const RQ = test_mesh_2d(30, 6; jitter=0.2) # row-major along the long side: RCM and Morton both shorten it
 
 # NEW SECTION: wall distance
-wall_config(tb) = Configuration(schemes=(y=Schemes(),), solvers=(y=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
-    convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), boundaries=(;))
+wall_config(tb) = Configuration(schemes=(y=Schemes(),), solvers=(y=SolverSetup(solver=Cg(), preconditioner=Jacobi(), rtol=1e-6, itmax=2000),), boundaries=(;))
 
 function wall_y(tb, mesh, walls; method=MeshWave(), periodic_patches=())
     m = backend_mesh(tb, mesh; periodic_patches)
@@ -86,7 +87,7 @@ coord_extrema(mesh) = (SVector{3}(ntuple(d -> minimum(c[d] for c ∈ mesh.node_c
 function box_delta(tb, slab)
     m = backend_mesh(tb, slab)
     pmin, pmax = bounding_box(m)
-    distance, power = XCALibre.ModelPhysics.delta_scaling(m, slab_bcs(m))
+    distance, power = XCALibre.Calculate.length_scaling(m, slab_bcs(m))
     [pmin, pmax, SVector(distance, power, 0.0)]
 end
 
@@ -114,7 +115,7 @@ figures(r) = Float64[r.dim, r.cells, r.faces, last.(r.patches)..., r.bounding_bo
             interior = Mesh3(m.cells, m.cell_nodes, m.cell_faces, m.cell_neighbours, m.cell_nsign,
                 m.faces, m.face_nodes, similar(m.boundaries, 0), m.nodes, m.node_cells, m.boundary_cellsID)
             @test total_boundary_faces(interior) == 0 && bounding_box(interior) == coord_extrema(m)
-            @test XCALibre.ModelPhysics.delta_scaling(interior, ()) == (1.0, 1/3)
+            @test XCALibre.Calculate.length_scaling(interior, ()) == (1.0, 1/3)
             @test eltype(bounding_box(test_mesh_3d(2, 2, 2; float_type=Float32))[1]) == Float32
         end
 
@@ -149,11 +150,11 @@ end
 # NEW SECTION: reordering
 function conduction(tb, mesh)
     m = backend_mesh(tb, mesh)
-    model = Physics(time=Steady(), material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=m)
-    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+    model = Physics(material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=m)
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
         rtol=1e-13, atol=1e-14, itmax=20000),), schemes=(T=Schemes(),), initial=(T=0.0,),
         boundaries=(T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],))
-    host_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=1), output=nothing))[:T])
+    host_cells(tb, m, run!(Simulation(model, config; time=Steady(iterations=1, stop_when=Converged(1e-12)), output=nothing))[:T])
 end
 
 function consistent_connectivity(m)
@@ -196,6 +197,25 @@ neighbour_distance(m) = sum(f -> abs(Int(f[1]) - Int(f[2])), m.face_ownerCells[l
             pair = joined(connect(reorder_mesh!(deepcopy(RQ)), [(:bottom, :top)]))
             reorder_mesh!(m)
             @test joined(m) == pair && all(((k, f),) -> m.connections.pair[f] == k, enumerate(m.connections.face))
+        end
+
+        @testset "connections: a turn with a shift along its axis; the shift follows the nodes; errors" begin
+            # a quarter of a tube that rises by 0.3 along the axis x through (0, 2, 1)
+            origin, square = SVector(0.0, 2.0, 1.0), test_mesh_3d(3, 3, 3)
+            square.node_coords .= [origin + SVector(x[3] + 0.3x[2], (1 + x[1])*cospi(x[2]/2), (1 + x[1])*sinpi(x[2]/2)) for x ∈ square.node_coords]
+            compute_geometry!(square)
+            tube = connect(square, [Periodic(:bottom, :top; axis=(2, 0, 0), origin)])
+            (; rotation, distance) = first(tube.connections.transform)
+            @test rotation ≈ [1 0 0; 0 0 -1; 0 1 0] && rotation*origin + distance ≈ origin + SVector(0.3, 0, 0)
+            @test XCALibre.Mesh.keeps(tube, SVector(-9.81, 0, 0)) && !XCALibre.Mesh.keeps(tube, SVector(-9.81, 0.1, 0))
+            @test_throws "not along the axis" XCALibre.Solvers.checked_gravity(tube, SVector(0.0, -9.81, 0.0))
+            shifted = connect(deepcopy(RQ), [(:bottom, :top)])
+            shifted.node_coords .*= 3
+            compute_geometry!(shifted)
+            @test first(shifted.connections.transform).distance ≈ 3first(connect(RQ, [(:bottom, :top)]).connections.transform).distance
+            @test_throws "No match" connect(test_mesh_2d(4, 4), [Periodic(:bottom, :left; axis=(0, 0, 1), origin=(0.1, 0, 0))])
+            @test_throws "lies on the axis" connect(test_mesh_2d(4, 4), [Periodic(:bottom, :top; axis=(0, 0, 1), origin=(0.5, 0, 0))])
+            @test_throws "non-zero" Periodic(:bottom, :left; axis=(0, 0, 0))
         end
 
         tet = test_mesh_3d(12, 3, 3; jitter=0.15, cells=:tet)
@@ -379,7 +399,7 @@ if TB.name === :cpu
             mesh = FOAM3D_mesh(foam_cavity; scale=Float32(0.001), integer_type=Int32, float_type=Float32)
             c = mesh.cells[1]
             mesh.cells[1] = typeof(c)(c.centre, -abs(c.volume), c.nodes_range, c.faces_range)
-            @test_throws ArgumentError XCALibre.Mesh.validate_single_precision_mesh(mesh; source="test")
+            @test !XCALibre.Mesh.float32_representable(mesh)
             @test KernelAbstractions.get_backend(foam3.cells) isa CPU && KernelAbstractions.get_backend(foam3.faces) isa CPU &&
                 all(s -> s ∈ propertynames(foam3), (:cells, :faces, :nodes, :cell_volume, :face_area))
             dims(u) = XCALibre.IOFormats._foam_dimensions(u)
@@ -460,8 +480,25 @@ if TB.name === :cpu
             @test count(node14, unv) == 1
             file = joinpath(mktempdir(), "dart.unv")
             write(file, replace(unv, node14 => "   8.0000000000000002E-02   8.0000000000000002E-02   0.0000000000000000E+00"))
-            closure, nsign_ok, area = closure_2d(UNV2D_mesh(file))
+            m = UNV2D_mesh(file)
+            closure, nsign_ok, area = closure_2d(m)
             @test closure < 1e-12 && nsign_ok && area ≈ 1.0
+            @test all(c -> c.centre ≈ polygon_centroid([m.nodes[n].coords for n ∈ m.cell_nodes[c.nodes_range]])[1], m.cells)
+            box = test_mesh_3d(2, 2, 1)
+            box.node_coords .= map(x -> x[1] == x[2] == 0.5 ? SVector(0.1, 0.1, x[3]) : x, box.node_coords)
+            @test sum(surface_mesh(compute_geometry!(box), :back).cell_volume) ≈ 1.0
+        end
+
+        @testset "UNV2D_mesh reads Fortran's D exponents, blank lines and a group without elements" begin
+            unv = joinpath(GRIDS, "laplace_unit_3by3.unv")
+            file = joinpath(mktempdir(), "fortran.unv")
+            group(k, name) = "         $k         0         0         0         0         0         0         0\n$name\n"
+            write(file, replace(read(unv, String), r"(\d)E([+-]\d)" => s"\1D\2", "    -1\n    -1\n" => "    -1\n\n    -1\n",
+                "upper_wall\n" => "none\n" * group(5, "upper_wall"), r"(\n    -1\n)\z" => SubstitutionString("\n" * group(6, "last") * "    -1\n")))
+            a, b = UNV2D_mesh(unv), UNV2D_mesh(file)
+            @test a.node_coords == b.node_coords && a.face_ownerCells == b.face_ownerCells && a.boundary_cellsID == b.boundary_cellsID
+            @test [p.name => length(p.IDs_range) for p ∈ b.boundaries] ==
+                [:left_wall => 3, :none => 0, :upper_wall => 3, :right_wall => 3, :bottom_wall => 3, :last => 0]
         end
 
         # UNV3D_mesh builds faces in arbitrary node order and relies on orient_faces!
@@ -489,7 +526,7 @@ if TB.name === :cpu
             # the boundary delta is that distance, floored at 0.1% of |Cf - C|
             C = SVector{3,TF}(2.0, 0.5, 0.01)
             _, delta, e = weight_delta_e(centre - C, SVector{3,TF}(0, 0, 1), dist(C))
-            @test delta ≈ dist(C) && e ≈ (centre - C)/norm(centre - C)
+            @test delta ≈ dist(C) && e == SVector{3,TF}(0, 0, 1) # its normal misses the face: no part beside it
             @test weight_delta_e(centre - C, SVector{3,TF}(0, 0, 1), zero(TF))[2] ≈ TF(0.001)*norm(centre - C)
             a, b = SVector{3,TF}(0, 0, 0), SVector{3,TF}(1, 0, 0)
             @test boundary_distance(a, b, SVector{3,TF}(0.4, 0.3, 0)) ≈ TF(0.3) && boundary_distance(a, b, SVector{3,TF}(-0.3, 0.4, 0)) ≈ TF(0.5)
@@ -523,7 +560,8 @@ if TB.name === :cpu
         internal = faces[nb+1:end]
         @test all(isapprox(f.delta, norm(centre(f, 2) - centre(f, 1)); rtol=1e-10) for f ∈ internal)
         @test all(f.e ≈ (centre(f, 2) - centre(f, 1))/norm(centre(f, 2) - centre(f, 1)) for f ∈ internal)
-        @test all(f.e ≈ (f.centre - centre(f, 1))/norm(f.centre - centre(f, 1)) for f ∈ faces[1:nb])
+        d(f) = (f.centre - centre(f, 1))/f.delta # one along the normal, the rest beside it, where the normal from the cell meets the face
+        @test all(f.e ≈ d(f) for f ∈ faces[1:nb] if d(f) ⋅ f.normal ≈ 1) && count(f -> d(f) ⋅ f.normal ≈ 1, faces[1:nb]) > 0.9nb
     end
 end
 
@@ -636,7 +674,7 @@ TB.name === :cpu && @testset "named faces of a mesh file, $(dim)D" for (dim, n) 
     @test_throws "add_baffle(mesh, :shared)" bind_patches(bcs(:walls, :shared), named)
     m = add_baffle(mixed, :plate)
     @test [b.IDs_range for b ∈ m.boundaries] == [1:n-1, n:n+2] && isempty(m.face_groups) && open_area(m) < 1e-12
-    @test length(bind_patches(bcs(:walls, :plate), m).T) == 2 && isempty(m.cell_faces)
+    @test length(bind_patches(bcs(:walls, :plate), m).T) == 2 && all(isempty, m.cell_faces_range)
     @test_throws "1 outer faces of the mesh are in no group" two_cells(dim, [:walls => 1:n-1])
     @test_throws "in group :walls already" two_cells(dim, [:walls => 1:n, :inlet => [n]])
 end

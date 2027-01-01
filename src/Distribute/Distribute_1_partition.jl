@@ -92,7 +92,7 @@ function partition_cells(mesh, nparts::Integer; cell_pairs=Tuple{Int,Int}[])
                 pos[s1] += 1
             end
         end)
-        # ponytail: unweighted super-vertices — merged-pair imbalance is O(surface/volume)
+        # unweighted super-vertices — merged-pair imbalance is O(surface/volume)
         sparts = Int.(Metis.partition(g, nparts; alg=:KWAY))
         sparts[super]
     end
@@ -282,10 +282,10 @@ function extract_subdomain(mesh, parts, part::Integer; comm=MPI.COMM_WORLD, inde
 
     new_boundary_cellsID = TI[g2l[boundary_cellsID[f]] for f ∈ bfaces]
 
-    lmesh = _mesh_like(mesh,
+    lmesh = _embedded(_mesh_like(mesh,
         new_cells, new_cell_nodes, new_cell_faces, new_cell_neighbours, new_cell_nsign,
         new_faces, new_face_nodes, new_boundaries, new_nodes, new_node_cells, new_boundary_cellsID,
-        mesh.cell_group[local_cells], copy(mesh.groups), _renumbered(mesh.face_groups, f2l))
+        mesh.cell_group[local_cells], copy(mesh.groups), _renumbered(mesh.face_groups, f2l)), mesh, local_cells)
 
     # global block renumbering: new id = part offset + position within part (orig order)
     l2g = GlobalInt[offs[parts[c]] + pos[c] for c ∈ local_cells]
@@ -378,7 +378,7 @@ end
 Online mesh distribution: rank 0 partitions `mesh` (Metis k-way) and scatters one
 `DistributedMesh` per rank; other ranks may pass `nothing` as `mesh`.
 
-`periodic_patches` takes patch-name pairs, e.g. `[(:top, :bottom)]`, for meshes with
+`periodic_patches` takes patch-name pairs, e.g. `[(:top, :bottom)]`, or `Periodic(:a, :b; axis)`, for meshes with
 periodic boundaries: matched owner cells are contracted in the partition graph so each
 periodic pair lands on one rank, and each rank's part connects the pairs it holds (`connect`).
 `Periodic(a, b)` conditions then work per rank exactly as in serial.

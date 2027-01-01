@@ -1,7 +1,7 @@
-# Cell-based gradient limiters (Barth-Jespersen family, cf. OpenFOAM cellLimitedGrad): one factor in [0,1] per cell, the
-# minimum over its faces of a ratio keeping the extrapolated face value within the min/max of the cell and its neighbours.
+# Cell-based gradient limiters (Barth-Jespersen family): one factor in [0,1] per cell and component, the minimum over
+# its faces of a ratio keeping the extrapolated face value within the min/max of the cell and its neighbours.
 
-export limit!, limiter_ratio, limiter_work
+export limit!, limited, limiter_ratio
 export CellBased
 
 """
@@ -22,27 +22,37 @@ end
 Adapt.adapt_structure(to, l::CellBased) = (level = adapt(to, l.level); CellBased{typeof(level)}(level))
 
 """
-    limit!(limiter::GradientLimiter, ∇φ::Grad, φ, work)
+    limited(limiter::GradientLimiter, G, i, φ, around)
 
-Limits the gradient `∇φ` of `φ` in place and exchanges it in parallel runs. `work` is what
-`limiter_work(limiter, mesh)` returned. A limiter of the neighbour min/max kind implements `limiter_ratio`
-only and inherits this pass; others (`FaceBased`, `MFaceBased`) implement `limit!` itself.
+The gradient `G` of `φ` in cell `i`, limited. A limiter that scales `G` by the smallest factor any face asks for within the largest and smallest value of the cells
+around needs [`limiter_ratio`](@ref) only; another has a method of its own, with `fold_neighbours` over the cells `around`.
 """
-limit!(::NoLimiter, ∇φ, φ, work) = nothing
-limit!(lim::GradientLimiter, ∇φ, φ, work) = (_limit_cells!(lim, ∇φ, φ); exchange!(∇φ.mesh, ∇φ.result))
+@inline function limited(lim::GradientLimiter, G, i, φ, around)
+    φP, cell = φ[i], LimiterCell(around.cells.volume[i], dimensions(around))
+    hi, lo = fold_neighbours(((hi, lo), d, j) -> (φN = φ[j]; (max.(hi, φN), min.(lo, φN))), (φP, φP), i, around)
+    λ = fold_neighbours(one.(φP), i, around) do λ, d, j
+        min.(λ, map((Δmax, Δmin, Δface, x) -> limiter_ratio(lim, Δmax, Δmin, Δface, cell, x), hi - φP, lo - φP, reconstruct(G, d), φP))
+    end
+    λ .* G
+end
+@inline limited(::NoLimiter, G, i, φ, around) = G
 
 """
-    limiter_work(limiter::GradientLimiter, mesh)
+    limit!(limiter, ∇φ::Grad, φ)
 
-Work arrays that `limit!(limiter, ...)` needs, made when the gradient is bound; `nothing` by default.
+Sets `∇φ.result` to the limited values of `∇φ`, or of its raw gradient, with the bounds of `φ`; the ghost cells take those of their owners.
 """
-limiter_work(::GradientLimiter, mesh) = nothing
+function limit!(lim, ∇φ, φ)
+    (; mesh, result), G, around = ∇φ, unlimited(∇φ), Around(∇φ.mesh)
+    lim isa NoLimiter && G === result && return nothing
+    foreach_cell(i -> result[i] = (@inline limited(lim, G[i], i, φ, around)), result)
+    exchange!(mesh, result) # the faces of a ghost cell are not all here
+end
 
 """
     limiter_ratio(limiter::GradientLimiter, Δmax, Δmin, Δface, cell)
 
-The limiting factor one face asks of its cell, for limiters that inherit the neighbour min/max pass of
-`limit!`. `Δmax` and `Δmin` are the largest and smallest neighbour value minus the cell value, `Δface` the
+The limiting factor one face asks of its cell, for limiters that take [`limited`](@ref) as it is. `Δmax` and `Δmin` are the largest and smallest neighbour value minus the cell value, `Δface` the
 change extrapolated from the cell centre to the face centre with the unlimited gradient (non-zero), and `cell`
 gives `cell.volume` and `cell.h`, the cell length scale (cube root of the volume, square root of the area on 2D
 meshes). The cell keeps the smallest factor over its faces, and at most 1.
@@ -51,68 +61,16 @@ meshes). The cell keeps the smallest factor over its faces, and at most 1.
     r = (Δface > zero(Δface) ? Δmax : Δmin)/Δface
     one(r) - oftype(r, l.level)*(one(r) - r)
 end
+# 1 where the extrapolated change is round-off of the cell value
+@inline limiter_ratio(l, Δmax, Δmin, Δface, cell, φ) =
+    abs(Δface) > 10*eps(φ) ? limiter_ratio(l, Δmax, Δmin, Δface, cell) : one(φ)
 
 # length scale computed only by the limiters that read it
-struct LimiterCell{V,P}
+struct LimiterCell{V,D}
     volume::V
-    power::P
+    dims::Val{D}
 end
 @inline Base.getproperty(c::LimiterCell, s::Symbol) =
-    s === :h ? getfield(c, :volume)^getfield(c, :power) : getfield(c, s)
-
-# exponent turning the cell measure into a length (2D meshes store the cell area as volume)
-_cell_length_power(mesh) = 1//_mesh_dim(mesh)
-
-function _limit_cells!(lim, ∇φ, φ::ScalarField)
-    mesh = ∇φ.mesh
-    (; cells, cell_neighbours, cell_faces, faces) = mesh
-    power = _cell_length_power(mesh)
-    (; x, y, z) = ∇φ.result
-    launch!(_cell_limiter!, length(cells), lim, power, x, y, z, φ, cells, cell_neighbours, cell_faces, faces)
-end
-
-function _limit_cells!(lim, ∇φ, φ::VectorField)
-    mesh = ∇φ.mesh
-    (; cells, cell_neighbours, cell_faces, faces) = mesh
-    power = _cell_length_power(mesh)
-    (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = ∇φ.result
-    n = length(cells)
-    launch!(_cell_limiter!, n, lim, power, xx, xy, xz, φ.x, cells, cell_neighbours, cell_faces, faces)
-    launch!(_cell_limiter!, n, lim, power, yx, yy, yz, φ.y, cells, cell_neighbours, cell_faces, faces)
-    launch!(_cell_limiter!, n, lim, power, zx, zy, zz, φ.z, cells, cell_neighbours, cell_faces, faces)
-end
-
-@kernel function _cell_limiter!(lim, power, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
-    cID = @index(Global)
-
-    @inbounds begin
-        faces_range = cells.faces_range[cID]
-        phiP = F[cID]
-        phiMax = phiP
-        phiMin = phiP
-
-        for fi ∈ faces_range
-            phiN = F[cell_neighbours[fi]]
-            phiMax = max(phiN, phiMax)
-            phiMin = min(phiN, phiMin)
-        end
-
-        grad0 = SVector{3}(x[cID], y[cID], z[cID])
-        cc = cells.centre[cID]
-        cell = LimiterCell(cells.volume[cID], oftype(cells.volume[cID], power))
-        limiter = one(phiP)
-        ϵ = 10 * eps(phiP)
-
-        for fi ∈ faces_range
-            δϕ = (faces.centre[cell_faces[fi]] - cc)⋅grad0
-            if abs(δϕ) > ϵ
-                limiter = min(limiter, limiter_ratio(lim, phiMax - phiP, phiMin - phiP, δϕ, cell))
-            end
-        end
-        grad0 *= limiter
-        x.values[cID] = grad0[1]
-        y.values[cID] = grad0[2]
-        z.values[cID] = grad0[3]
-    end
-end
-
+    s === :h ? _length_scale(getfield(c, :volume), getfield(c, :dims)) : getfield(c, s)
+@inline _length_scale(V, ::Val{2}) = sqrt(V) # 2D meshes store the cell area as volume
+@inline _length_scale(V, ::Val{3}) = cbrt(V)

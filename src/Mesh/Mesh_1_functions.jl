@@ -1,5 +1,5 @@
 export get_boundaries
-export value_type, float_type, with_value_type, carries_derivatives, n_owned_cells, global_cell_index, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, float_type, with_value_type, carries_derivatives, n_owned_cells, global_cell_index, _get_int, _get_backend, _mesh_dim, n_components
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -7,7 +7,7 @@ export norm_static
 export wall_normal_distance
 export is_boundary
 export convert_mesh_float
-export validate_single_precision_mesh
+export faces_around
 # export x, y, z # access cell centres
 # export xf, yf, zf # access face centres
 
@@ -33,9 +33,13 @@ n_owned_cells(mesh) = length(mesh.cells)
 global_cell_index(mesh, i) = i
 # the cell of each boundary face of `faces`
 owner_cells(mesh, faces) = view(mesh.boundary_cellsID, faces)
-_get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
+_get_backend(mesh) = _active_backend(get_backend(mesh.boundary_cellsID))
 _mesh_dim(::Mesh2) = 2
 _mesh_dim(::Mesh3) = 3
+# a mesh of a surface in space (`surface_mesh`), whose vectors have three components
+const SurfaceMesh = Mesh2{<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:AbstractArray}
+n_components(mesh) = _mesh_dim(mesh)
+n_components(::SurfaceMesh) = 3
 
 _index_capacity_error(::Type{TI}, what) where TI = ArgumentError(
     "$what does not fit the mesh integer type $TI; read the mesh with integer_type=Int64")
@@ -92,19 +96,92 @@ function boundary_cell_faces!(cells, ranges, faces, owners)
     I = eltype(faces)
     perm = sortperm(owners; alg=MergeSort) # stable: faces stay ascending within a cell
     j = 0
-    for k ∈ eachindex(perm)
-        f = perm[k]
-        faces[k] = I(f)
-        if k == 1 || owners[f] != owners[perm[k - 1]]
+    for (k, f) ∈ enumerate(perm)
+        faces[k] = f
+        cell = owners[f]
+        if j == 0 || cells[j] != cell
             j += 1
-            cells[j] = owners[f]
-            ranges[j] = I(k):I(k)
+            cells[j] = cell
+            ranges[j] = UnitRange{I}(k, k)
         else
-            ranges[j] = first(ranges[j]):I(k)
+            ranges[j] = UnitRange{I}(first(ranges[j]), k)
         end
     end
     j == length(cells) || throw(ArgumentError("boundary cell count changed"))
     cells, ranges, faces
+end
+
+# `f` of the lists of the faces of each cell with those on the boundary after the interior ones, and of what is derived from
+# them; the entries outside the ranges of `cells` are not read, so the lists of a mesh may be given
+function _with_outer_faces(f, cells, cell_faces, cell_neighbours, cell_nsign, boundary_cellsID)
+    cells, grouping = _soa(cells), boundary_cell_faces(boundary_cellsID)
+    interior, faces, neighbours, signs = map(Array, (cells.faces_range, cell_faces, cell_neighbours, cell_nsign))
+    boundary_cells, boundary_ranges, boundary_faces = map(Array, grouping)
+    n = sum(length, interior; init=0) + length(boundary_faces)
+    F, N, S = similar(faces, n), similar(neighbours, n), Vector{Int8}(undef, n)
+    ranges, sides = similar(interior), similar(interior)
+    k, b = 0, 1
+    for (i, r) ∈ enumerate(interior)
+        start = k + 1
+        for j ∈ r
+            k += 1
+            F[k], N[k], S[k] = faces[j], neighbours[j], signs[j]
+        end
+        ranges[i] = typeof(r)(start, k)
+        if b <= length(boundary_cells) && boundary_cells[b] == i
+            for j ∈ boundary_ranges[b]
+                k += 1
+                F[k], N[k], S[k] = boundary_faces[j], i, 1
+            end
+            b += 1
+        end
+        sides[i] = typeof(r)(start, k)
+    end
+    ranges, F, N, S, sides = map(x -> _like(boundary_cellsID, x), (ranges, F, N, S, sides))
+    f(CellArrays(cells.centre, cells.volume, cells.nodes_range, ranges), F, N, S, grouping..., sides)
+end
+
+# NEW SECTION: the faces of a cell, in a kernel
+
+"""
+    faces_around(mesh)
+
+The faces of each cell for a loop over the cells: `for (f, s) ∈ around[i]` visits the faces `f` of cell `i`, interior ones first and then those on the
+boundary, each list in face order, with `s = 1` where the normal of `f` points out of the cell and `-1` where it points into it. A ghost cell of a distributed
+mesh has some of its faces only.
+
+```julia
+around, V = faces_around(mesh), mesh.cells.volume
+foreach_cell(divF) do i
+    outflow = zero(divF[i])
+    for (f, s) ∈ around[i]
+        outflow += s*F[f]
+    end
+    divF[i] = outflow/V[i]
+end
+```
+"""
+faces_around(mesh) = FacesAround(mesh.cell_sides, mesh.cell_faces, mesh.cell_nsign)
+struct FacesAround{R,F,S}
+    ranges::R
+    faces::F
+    signs::S
+end
+Adapt.@adapt_structure FacesAround
+Base.@propagate_inbounds Base.getindex((; ranges, faces, signs)::FacesAround, i) = FacesOfCell(ranges[i], faces, signs)
+
+struct FacesOfCell{R,F,S}
+    range::R
+    faces::F
+    signs::S
+end
+Base.length(o::FacesOfCell) = length(o.range)
+Base.eltype(::Type{FacesOfCell{R,F,S}}) where {R,F,S} = Tuple{eltype(F),eltype(S)}
+@inline function Base.iterate((; range, faces, signs)::FacesOfCell, state...)
+    next = iterate(range, state...)
+    next === nothing && return nothing
+    k, state = next
+    @inbounds (faces[k], signs[k]), state
 end
 
 # the cells around each node, ascending: (cells, range of each node in it)
@@ -124,8 +201,43 @@ end
 function joined(n, pairs)
     root = collect(1:n)
     find(a) = root[a] == a ? a : (root[a] = find(root[a]))
-    foreach(((a, b),) -> root[find(a)] = find(b), pairs)
+    foreach(((a, b, _...),) -> root[find(a)] = find(b), pairs)
     find.(1:n)
+end
+
+# the rotation of each item of `links`, (a, b, R) with R from the axes of a to those of b, to the axes of `root[a]`, the item
+# standing for it, and, by root, the turn whose four powers average a value over the copies of a sector that meet at the axis,
+# where the links do not close
+function turns_to_root(root, links::Vector{Tuple{Int,Int,M}}) where M
+    next = Dict{Int,Vector{Tuple{Int,M}}}()
+    for (a, b, R) ∈ links
+        push!(get!(next, a, Tuple{Int,M}[]), (b, R'))
+        push!(get!(next, b, Tuple{Int,M}[]), (a, R))
+    end
+    to_root, quarter, seen = fill(one(M), length(root)), fill(one(M), length(root)), falses(length(root))
+    for r ∈ unique(root[a] for a ∈ keys(next))
+        seen[r], todo = true, [r]
+        while !isempty(todo)
+            a = pop!(todo)
+            for (b, R) ∈ next[a]
+                Q = to_root[a]*R
+                if !seen[b]
+                    seen[b], to_root[b] = true, Q
+                    push!(todo, b)
+                elseif norm(Q - to_root[b]) > 1e-4
+                    quarter[r] = _quarter_turn(Q*to_root[b]')
+                end
+            end
+        end
+    end
+    to_root, quarter
+end
+# a vector or tensor averaged over the powers of the rotation L is that over a quarter turn about its axis n, unless L is a
+# half turn: L + Lᵀ - (tr L - 1) I = 2(1 - cos θ) n nᵀ
+function _quarter_turn(L::SMatrix{3,3,F}) where F
+    tr(L) < -1 + 1e-4 && return L
+    N = L + L' - (tr(L) - 1)*I
+    SMatrix{3,3,F}(_rotation(normalize(SVector{3,Float64}(N[:, argmax(diag(N))])), pi/2))
 end
 
 _like(::Array, x::Array) = x
@@ -165,10 +277,15 @@ end
 weight_delta_e(C1F1, normal, distance) = begin
     weight = one(eltype(C1F1))
     d = norm(C1F1)
-    e = d > zero(d) ? C1F1/d : normal
     delta = max(distance, oftype(d, 0.001)*d)
     delta = max(delta, eps(one(delta))) # keep delta > 0 for degenerate faces (area is 0 there)
-    return weight, delta, e
+    return weight, delta, _to_face_centre(C1F1/delta, normal)
+end
+# d/δ of a boundary face: exactly its normal where the foot of the normal from the cell is the centre of the face, to the precision of the coordinates.
+# Where that foot is outside the face δ is more than d⋅n, and the correction with the rest of d is not stable: it fades out as d⋅n falls from 0.8δ to 0.5δ
+function _to_face_centre(e, normal)
+    offset = norm(e - normal)
+    offset <= sqrt(eps(typeof(offset))) || !isfinite(offset) ? normal : normal + clamp((e⋅normal - oftype(offset, 0.5))/oftype(offset, 0.3), zero(offset), one(offset))*(e - normal)
 end
 
 # Closest point to p on the segment from a to b
@@ -321,10 +438,6 @@ function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
     return normal, area, centre
 end
 
-function _convert_array!(arr, backend::CPU)
-    return arr
-end
-
 # Function to prevent redundant CPU copy
 function get_boundaries(boundaries::Array)
     return boundaries
@@ -429,9 +542,9 @@ function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
     cells = [Cell(SVector{3,TF}(c.centre), TF(c.volume), c.nodes_range, c.faces_range) for c in mesh.cells]
     faces = [Face2D(f.nodes_range, f.ownerCells, SVector{3,TF}(f.centre), SVector{3,TF}(f.normal),
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
-    Mesh2(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
+    _embedded(Mesh2(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups), deepcopy(mesh.face_groups))
+          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups), deepcopy(mesh.face_groups)), mesh, :)
 end
 
 # Cheap check: volumes/areas/deltas/weights finite & positive and length scales above Float32 spacing.
@@ -453,15 +566,6 @@ function float32_representable(mesh::AbstractMesh)
     end
     spacing = Float64(eps(Float32)) * max(max_coord, 1.0)
     return min_delta > 16 * spacing
-end
-
-# Used by the loaders/tests to reject a Float32 mesh that is not safely representable.
-function validate_single_precision_mesh(mesh::AbstractMesh; source="mesh conversion")
-    float_type(mesh) === Float32 || return mesh
-    float32_representable(mesh) && return mesh
-    throw(ArgumentError("Single-precision mesh validation failed during $source: " *
-        "the Float32 mesh geometry is not reliable (non-positive volumes/areas/deltas, " *
-        "non-finite weights, or length scales below Float32 spacing). Use float_type=Float64."))
 end
 
 function _count_invalid_positive(values)

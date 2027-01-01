@@ -1,57 +1,36 @@
 export Probe
 
-struct Probe{F,O,I,S,P} <: AbstractMonitor
+struct Probe{F,P} <: AbstractMonitor
     field::F
     point::P
-    name::Union{Nothing,String}
-    format::O
-    start
-    stop
-    every
-    index::I
-    source::S
+    function Probe(field::Union{Symbol,AbstractField}, point::Union{AbstractVector,Tuple})
+        length(point) == 3 || throw(ArgumentError("Probe: the point has 3 coordinates, also in 2D; got $point"))
+        p = Tuple(point)
+        (f = _by_name(:Probe, field); new{typeof(f),typeof(p)}(f, p))
+    end
 end
 """
-    Probe(field::Symbol, point; name="probe_<field>", format=CSV(), start=nothing, stop=nothing, every=Iterations(1))
+    Probe(field, point; name="probe_<field>", format=CSV(), start=nothing, stop=nothing, every=Iterations(1))
 
-The value of the field `field` (e.g. `:p`) in the cell whose centre is nearest `point` (3 coordinates, also in
+The value of the field `field`, a name (`:p`) or a formula of names, in the cell whose centre is nearest `point` (3 coordinates, also in
 2D), every `every` within the window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` or `nothing`), written to
 `postProcessing/<name>.csv` (`format`: `CSV()`, `TXT()` or `TextTable()`). The cell is found when the simulation is
 built; on a distributed mesh the rank owning it samples the field and rank 0 writes the file.
 """
-function Probe(field::Union{Symbol,AbstractField}, point::Union{AbstractVector,Tuple}; name=nothing, format=CSV(), start=nothing, stop=nothing, every=nothing)
-    length(point) == 3 || throw(ArgumentError("Probe: the point has 3 coordinates, also in 2D; got $point"))
-    Probe(_by_name(:Probe, field), Tuple(point), name === nothing ? nothing : String(name), format, start, stop, every, nothing, nothing)
-end
+Probe
 units(::Type{<:Probe}) = (point=SI.distance,)
-function setup(prb::Probe, region)
-    φ = _monitor_field(region, prb)
-    m = mesh(region)
-    index, best_centre = find_nearest_cell_index(Array(m.cell_centre), SVector{3,Float64}(prb.point...), m)
-    is_report_rank(m) && @info "Nearest cell centre located at $best_centre "
-    Probe(prb.field, prb.point, prb.name, prb.format, prb.start, prb.stop, prb.every, index, φ)
+@maths function measure((; field, point, self)::Probe)
+    φ = quantity(field)
+    (; f=value_in(φ, once(nearest_cell, self, φ)))
 end
-
-update!(::Probe, region) = nothing
-
-# only the rank owning the probed cell has index > 0; the others add zero to the sum over ranks
-function row(prb::Probe{F,O,I,<:VectorField}, region) where {F,O,I}
-    (; index) = prb
-    field = prb.source
-    TF = eltype(field.x.values)
-    f = index > 0 ? TF[@allowscalar(field.x.values[index]), @allowscalar(field.y.values[index]),
-        @allowscalar(field.z.values[index])] : zeros(TF, 3)
-    f = allreduce(region, +, f)
-    (fx=f[1], fy=f[2], fz=f[3])
+measure_units(m::Bound{<:Probe}) = (f=units_of(m.region, m.params.field),)
+function nearest_cell((; region, params), φ)
+    check_cells(params, φ)
+    domain = mesh(region)
+    index, best_centre = find_nearest_cell_index(Array(domain.cell_centre), SVector{3,Float64}(params.point...), domain)
+    is_report_rank(domain) && @info "Nearest cell centre located at $best_centre "
+    index
 end
-function row(prb::Probe{F,O,I,<:ScalarField}, region) where {F,O,I}
-    (; index) = prb
-    field = prb.source
-    (f=allreduce(region, +, index > 0 ? @allowscalar(field.values[index]) : zero(eltype(field.values))),)
-end
-
-row_units(prb::Probe{F,O,I,<:VectorField}, region) where {F,O,I} = (d = field_units(region, prb.field); (fx=d, fy=d, fz=d))
-row_units(prb::Probe{F,O,I,<:ScalarField}, region) where {F,O,I} = (f=field_units(region, prb.field),)
 
 # Nearest owned cell centre, ties to the lowest mesh-wide cell id (the serial choice). `centres` are
 # the cell centres on the host, `pmesh` the mesh with the ranks; index is 0 on the other ranks.

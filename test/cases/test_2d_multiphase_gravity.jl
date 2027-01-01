@@ -20,9 +20,8 @@ noSlipVelocity = [0.0, 0.0, 0.0]
 gravity = [0.0, -9.81, 0.0]
 
 model = Physics(
-    time = Transient(),
     flow = VOF(gravity=gravity),
-    material = TwoPhaseMixture(sigma=0.072, phase1=Newtonian(rho=1000.0, mu=1.0e-3), phase2=Newtonian(rho=1.2, mu=1.8e-5)),
+    material = TwoPhaseMixture(tracked=:phase1, sigma=0.072, phase1=Newtonian(rho=1000.0, mu=1.0e-3), phase2=Newtonian(rho=1.2, mu=1.8e-5)),
     domain = mesh_dev
     )
 
@@ -51,47 +50,32 @@ BCs = (
 
 schemes = (
     U =     Schemes(divergence=Upwind(), laplacian=Corrected()),
-    p =     Schemes(gradient=Gauss(),    laplacian=Corrected()),
     p_rgh = Schemes(gradient=Gauss(),    laplacian=Corrected()),
-    alpha = Schemes(divergence=Upwind(), laplacian=Corrected()),
+    alpha = Schemes(),
 )
 
 solvers = (
     U = SolverSetup(
         solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1.0,
         rtol        = 0.0,
         atol        = 1.0e-5
     ),
     p_rgh = SolverSetup(
         solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1.0,
-        rtol        = 0.0,
-        atol        = 1.0e-5
-    ),
-    alpha = SolverSetup(
-        solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1.0,
         rtol        = 0.0,
         atol        = 1.0e-5
     )
 )
 
-runtime = Runtime(iterations=1000, dt=1.0e-4)
+time = Transient(dt=1.0e-4, iterations=1000)
 # Water column: bottom-left corner up to (0.3, 0.4) m
 water = Box([0.0, 0.0, -0.5], [0.3, 0.4, 0.5]; inside=1.0)
 config  = Configuration(algorithm=VOFPISO(cAlpha=1.0), solvers=solvers, schemes=schemes, boundaries=BCs,
-    initial = (p = operating_pressure, U = noSlipVelocity, alpha = water), time = Euler())
+    initial = (p = operating_pressure, U = noSlipVelocity, alpha = water))
 
 GC.gc()
 
-sim = Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup, progress = false)
+sim = Simulation(model, config; time = time, output = Output(every = Iterations(500)), workgroup = workgroup, progress = false)
 
 # Total water volume before the solve
 cell_volumes = [c.volume for c ∈ mesh.cells]

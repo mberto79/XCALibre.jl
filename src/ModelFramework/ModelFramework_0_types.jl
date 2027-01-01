@@ -1,6 +1,6 @@
-export AbstractOperator, AbstractSource, AbstractFieldSource, AbstractEquation, source
-export Operator, Source, Production, AbstractSourceTerm, source_field
-export Time, Laplacian, Divergence, ViscousStress, Si, One
+export AbstractOperator, AbstractSource, AbstractEquation, source
+export Operator, Source, AbstractSourceTerm, source_field
+export Time, Laplacian, Divergence, ViscousStress, ElasticStress, FaceFlux, Si, One
 export Model, ScalarEquation, VectorEquation, ModelEquation, ScalarModel, VectorModel
 export nzval_index
 export spindex, spindex_csc
@@ -11,36 +11,25 @@ export spindex, spindex_csc
     AbstractSource
 
 A source `S = Su + Sp·φ` of the equation of a solved field, given in `Physics(sources = (φ = (...),))`, with
-`Sp ≤ 0` for stability (`+ Si(D, φ)` on the left-hand side is the same with `D = -Sp`). Three forms:
+`Sp ≤ 0` for stability (`+ Si(D, φ)` on the left-hand side is the same with `D = -Sp`): a number or vector, a formula of the names of fields `@field(...)`, a function
+`(x, t) -> Su` of the cell centre and the time, a [`LinearSource`](@ref XCALibre.Equations.LinearSource), or a type of your own whose [`source`](@ref) gives the formulas.
 
-- a function `(x, t) -> Su` of the cell centre and the time (explicit);
-- a pointwise source, a subtype with `source(src, cell, data, step)` returning `(Su, Sp)`, run inside the assembly
-  kernel; `data` holds its `dependencies` by local name (`(nu = :nu, gT = grad(:T))`) and the cell centres `centre`.
-  On a vector field `Sp` may be a number, a vector (one coefficient per component) or a 3×3 matrix (its diagonal implicit, the rest explicit);
-- a field source, an `AbstractFieldSource` with `update!(src, S, data, clock)` filling the explicit cell field `S`
-  before each assembly (batched work such as network inference).
-
-A source with a field `group` (a type parameter, given a cell group's name) acts in that cell group only
-(`add_cellgroup!`); the name becomes the group's index at bind. The key `continuity` gives a source of the continuity
-equation, `alpha` one of the volume fraction.
+A source with a field `group`, a cell group's name (`add_cellgroup!`), acts in that group only. The key `continuity` gives a source of the continuity
+equation, `alpha` one of the volume fraction. A model with a source for another equation lists it in `sources(model, physics)`.
 
 `test_source(src)` checks the contract (`XCALibre.Testing`); template `docs/templates/source_template.jl`.
 """
 abstract type AbstractSource end
 
 """
-    AbstractFieldSource <: AbstractSource
+    @maths source((; names...)::MySource) = (Su, Sp)
 
-A source that fills a whole cell field `S` with `update!(src, S, data, clock)` before each assembly of its
-equation; `S` is added explicitly, `+∫ S dV`.
-"""
-abstract type AbstractFieldSource <: AbstractSource end
+The source `S = Su + Sp φ` per unit volume, `Sp ≤ 0`, as formulas of the parameters of the source, the fields of the region and their gradients; or `Su` alone. In the equation of a vector `Sp`
+may be a number, a vector (a coefficient for each component) or a 3×3 matrix (its diagonal implicit, the rest explicit).
 
-"""
-    source(src, cell, data, step)
-
-`(Su, Sp)` of the pointwise source `src` in cell `cell`, `S = Su + Sp·φ` per unit volume, `Sp ≤ 0`; `data`
-holds the dependencies of `src` by local name, `step` the time (`step.time`, `step.dt`).
+# Example
+    # heat given to a fluid at T∞
+    @maths source((; hv, T_inf)::Cooling) = (hv*T_inf, -hv)
 """
 function source end
 
@@ -109,9 +98,17 @@ Divergence(scheme, flux, phi) = Operator(flux, phi, 1, Divergence(scheme))
 # schemes without a face reconstruction ignore the gradient (see `LinearUpwind`)
 Divergence(scheme, flux, phi, grad) = Divergence(scheme, flux, phi)
 
-Si(flux, phi) = Operator(
-    flux, phi, 1, Si()
-)
+Si(flux, phi) = Operator(coefficient(flux, phi), phi, 1, Si())
+
+"""
+    FaceFlux(F, φ)
+
+The term `∇⋅F` of an equation of `φ`: `F` a face field with the flux along each face normal, already times the area. It takes part in
+what an equation does with its fluxes: the flux through each face, a `FluxCorrected` bound.
+"""
+struct FaceFlux end
+Adapt.adapt_structure(to, t::FaceFlux) = t
+FaceFlux(F, φ) = Operator(F, φ, 1, FaceFlux())
 
 # DESCRIPTIONS
 
@@ -143,21 +140,33 @@ Unbound{K}(scheme) where K = Unbound{K,typeof(scheme)}(scheme)
 
 """
     Time(coefficient, φ)
+    Time(f::Function, φ)
     Time(φ)
 
-Time derivative `∂(coefficient φ)/∂t` of the unknown `φ`; the time scheme is bound from the
-schemes of `φ` when the equation is bound.
+Time derivative `∂(coefficient φ)/∂t` of the unknown `φ`, the coefficient a field or a number; the time scheme is bound
+from the schemes of `φ` when the equation is bound. With a function `f` it is `∂f(φ)/∂t`, what a unit volume stores at `φ`, linearised
+about the current values at each assembly.
 """
-Time(flux, phi) = Operator(flux, phi, 1, Unbound{Time}(nothing))
+Time(flux, phi) = Operator(uniform(flux), phi, 1, Unbound{Time}(nothing))
+Time(f::Function, phi) = Operator(Stored(f), phi, 1, Unbound{Time}(nothing))
+# the coefficient of a time derivative of f(φ)
+struct Stored{F}
+    f::F
+end
+Adapt.adapt_structure(to, s::Stored) = s
+# the coefficient of a term on φ: a field, a uniform value, or a function of the unknown
+coefficient(Γ, φ) = uniform(Γ)
+coefficient(f::Function, φ) = map(f, φ)
 Time(phi::AbstractField) = Time(One(), phi)
 
 """
     Laplacian(Γ, φ; scheme=nothing)
 
-Diffusion `∇·(Γ∇φ)` of the unknown `φ` with face coefficient `Γ`. The scheme is bound from the
-schemes of `φ` unless `scheme` is given.
+Diffusion `∇·(Γ∇φ)` of the unknown `φ`: `Γ` is a face field, a number, or a value in the cells interpolated to the faces before each
+assembly: a cell field, an expression `map(f, a, b)` of cell fields, or a function `f` of the unknown, `Laplacian(φ -> 1 + φ^2, φ)`. The
+scheme is bound from the schemes of `φ` unless `scheme` is given.
 """
-Laplacian(flux, phi; scheme=nothing) = Operator(flux, phi, 1, Unbound{Laplacian}(scheme))
+Laplacian(flux, phi; scheme=nothing) = Operator(coefficient(flux, phi), phi, 1, Unbound{Laplacian}(scheme))
 
 """
     Divergence(ṁ, φ; scheme=nothing)
@@ -176,7 +185,17 @@ flux evaluated at every assembly from the cell gradient of `U` (on boundary face
 each boundary law).
 """
 struct ViscousStress end
-ViscousStress(mu, U) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell=nothing)))
+ViscousStress(mu, U) = Operator(uniform(mu), U, 1, Unbound{ViscousStress}((; cell=nothing)))
+
+"""
+    ElasticStress(λ, μ, u)
+
+The divergence of the stress of a linear elastic solid, `∇·[μ(∇u + ∇uᵀ) + λ(∇·u)I]`, of the displacement `u`, `λ` and `μ` the Lamé
+constants (numbers, or fields in the cells). It is bound as an implicit `Laplacian(2μ + λ, u)` plus the explicit rest, a face flux from the cell
+gradient of `u`; `newton!` of a `System` solves for both together. `Traction` gives the force on a patch.
+"""
+struct ElasticStress end
+ElasticStress(lambda, mu, u) = Operator((λ=uniform(lambda), μ=uniform(mu)), u, 1, Unbound{ElasticStress}(nothing))
 
 # SOURCES
 
@@ -184,39 +203,27 @@ ViscousStress(mu, U) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell=nothing
     AbstractSourceTerm
 
 Explicit source on the right-hand side of an equation, `∫ S dV` with `S` read per cell from
-`source_field(t)`. A subtype tags the role of a source (`Production`); every subtype is assembled
-as a `Source` of the same field and sign.
+`source_field(t)`. A subtype tags the role of a source, for the conditions that set it in their cells (`cell_source`),
+such as the `Production` of a turbulence model; every subtype is assembled as a `Source` of the same field and sign.
 """
 abstract type AbstractSourceTerm <: AbstractSource end
 
 """
     Source(field)
 
-Explicit source `+∫ field dV` (`-Source(field)` subtracts it). `field` is a cell field.
+Explicit source `+∫ field dV` (`-Source(field)` subtracts it). `field` is a cell field, or a uniform value: a number,
+or a vector `(0, 0, -9.81)`; of a state, those of its quantities by name, `(; rhoU=..., rhoE=...)`.
 """
 struct Source{F,S} <: AbstractSourceTerm
     field::F
     sign::S
 end
 Adapt.@adapt_structure Source
-Source(f) = Source(f, 1)
-
-"""
-    Production(field)
-
-A `Source` tagged as the production of a transported quantity (e.g. `Pk` of the k equation),
-assembled exactly as `Source(field)`.
-"""
-struct Production{F,S} <: AbstractSourceTerm
-    field::F
-    sign::S
-end
-Adapt.@adapt_structure Production
-Production(f) = Production(f, 1)
+Source(f) = Source(uniform(f), 1)
+Source(by_quantity::NamedTuple) = Source(by_quantity, 1) # of a state
 
 source_field(s::AbstractSourceTerm) = s.field
-_flip(s::Source) = Source(s.field, -s.sign)
-_flip(s::Production) = Production(s.field, -s.sign)
+_flip(s::AbstractSourceTerm) = @set s.sign = -s.sign
 
 # MODEL TYPE
 struct Model{TN,SN,T,S}
@@ -316,7 +323,23 @@ function ScalarEquation(s::Sparsity, (R, Fx))
     ScalarEquation(A, _build_opA(A), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
 end
 
-struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP, ST} <: AbstractEquation
+# the values of the parts of a vector in their own arrays, as one vector per cell
+struct Columns{N,T,V<:AbstractVector{T}} <: AbstractVector{SVector{N,T}}
+    arrays::NTuple{N,V}
+end
+Adapt.@adapt_structure Columns
+# the first N parts of a vector field
+Columns(φ, ::Val{N}) where N = Columns(ntuple(k -> Fields.arrays(φ)[k], Val(N)))
+Base.size(c::Columns) = size(first(c.arrays))
+Base.@propagate_inbounds Base.getindex(c::Columns{N}, i::Int) where N = SVector(ntuple(k -> c.arrays[k][i], Val(N)))
+Base.@propagate_inbounds Base.setindex!(c::Columns{N}, v, i::Int) where N = (ntuple(k -> (c.arrays[k][i] = v[k]; nothing), Val(N)); v)
+KernelAbstractions.get_backend(c::Columns) = KernelAbstractions.get_backend(first(c.arrays))
+Fields.arrays(c::Columns) = c.arrays
+Multithread.kernel_index_array(c::Columns) = first(c.arrays)
+Base.fill!(c::Columns, v) = (foreach((a, x) -> fill!(a, x), c.arrays, Tuple(convert(eltype(c), v))); c)
+
+# one matrix for the three components: no condition, relaxation or connection tells them apart
+struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP, TP} <: AbstractEquation
     A::ASA
     opA::OP
     bx::VTf
@@ -326,27 +349,30 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
     Fx::VTf
     diag_nz::VTi
     face_nz::VTi
-    assembled::ST # the assembled entries a component changes, put back before each further component
+    turned::TP    # `TurnedPairs` on a mesh with a connection that turns, else nothing
 end
 Adapt.@adapt_structure VectorEquation
+
+# per boundary face on a connection that turns: the coefficient a_N of the vector across, and of a_N φ_N what the matrix does
+# not hold, on the right-hand side while it is solved
+struct TurnedPairs{V,R}
+    coefficient::V
+    rest::R
+end
+Adapt.@adapt_structure TurnedPairs
+function turned_pairs(mesh, like)
+    turns(mesh) || return nothing
+    face_values() = zeros_like(like, length(mesh.boundary_cellsID))
+    TurnedPairs(face_values(), Columns(ntuple(_ -> face_values(), 3)))
+end
+turned_pairs(::AbstractEquation) = nothing
+turned_pairs(e::VectorEquation) = e.turned
 
 VectorEquation(mesh::AbstractMesh) = VectorEquation(Sparsity(mesh), residual_scratch(mesh), mesh)
 function VectorEquation(s::Sparsity, (R, Fx), mesh)
     A = s.A
     VectorEquation(A, _build_opA(A), _zeros(s), _zeros(s), _zeros(s), R, Fx, s.diag_nz, s.face_nz,
-        Stash(component_entries(s, mesh); like=_nzval(A)))
-end
-
-# nzval positions the boundary conditions and relaxation of a component may change: every diagonal and every
-# entry of a boundary-cell row (a connection adds to them), so a law left off a list cannot give a wrong matrix
-function component_entries(s::Sparsity, mesh)
-    rowptr = Array(_rowptr(s.A))
-    kept = falses(rowptr[end] - 1)
-    kept[Array(s.diag_nz)] .= true
-    for c ∈ Array(mesh.boundary_cellsID), k ∈ rowptr[c]:rowptr[c + 1] - 1
-        kept[k] = true
-    end
-    adapt(_get_backend(mesh), eltype(s.diag_nz).(findall(kept)))
+        turned_pairs(mesh, _nzval(A)))
 end
 
 # the pattern and residual scratch an equation was built on

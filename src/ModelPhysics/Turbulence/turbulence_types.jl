@@ -18,3 +18,5 @@ check_time_model(::Steady, m::AbstractLESModel) = throw(ArgumentError(
 # an LES model resolves eddies that the face memory of the flux would drain
 default_flux_memory(turbulence) = FullFluxMemory()
 default_flux_memory(::AbstractLESModel) = NoFluxMemory()
+
+update!(::Bound{<:AbstractTurbulenceModel}) = nothing # an algebraic one is its derived!

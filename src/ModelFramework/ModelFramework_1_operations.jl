@@ -1,4 +1,3 @@
-export →
 
 # Terms and sources combine into tuple wrappers: inferred and allocation-free, no piracy on Tuple
 struct TermSum{T<:Tuple}
@@ -34,5 +33,5 @@ Base.:(==)(a::AnyTerm, b::Integer) = iszero(b) ? Model{length(_terms(a)),0}(_ter
 _model_kind(::AbstractScalarField) = ScalarModel()
 _model_kind(::AbstractVectorField) = VectorModel()
 
-(→)(model::Model, eqn::AbstractEquation) =
+ModelEquation(model::Model, eqn::AbstractEquation) =
     ModelEquation(_model_kind(first(model.terms).phi), model, eqn, (), ())

@@ -54,9 +54,8 @@ function host_reference_vcycle(operators, Ps, omegas, invdiags, coarse_solve, b,
         else
             x .+= c
         end
-        post_rhs = l == 1 ? rhss[l] : r_pre                  # invariant 1: rhs aliasing
         for _ in 1:post
-            host_jacobi_sweep!(tmp, x, post_rhs, Al, invdiags[l], omegas[l]); x, tmp = tmp, x
+            host_jacobi_sweep!(tmp, x, rhss[l], Al, invdiags[l], omegas[l]); x, tmp = tmp, x
         end
         xs[l] = x
     end
@@ -193,7 +192,7 @@ function host_frozen_rap_oracle(handle, A2)
         cols = [Int(cpos[rm[k]]) for k in 1:n]; vals = [iw[rm[k]] for k in 1:n]
         Pperm = sparse(collect(1:n), cols, vals, n, nc)
         push!(ops, _amg_matrix(sparse(Pperm') * _csr_to_csc(ops[l]) * Pperm))
-        _, invd = _diag_inverse(ops[l]); push!(omegas, _estimate_lambda_max(ops[l], invd))
+        _, invd = _diag_inverse(ops[l]); push!(omegas, _lambda_bound!(similar(invd), ops[l], invd))
     end
     return ops, omegas
 end

@@ -47,18 +47,20 @@ XCALibre.jl ships with algorithms for steady and transient simulations. A case p
 * [Transient weakly compressible and compressible flows](@ref XCALibre.Solvers.CPISO): `CPISO()`
 * [Density-based compressible flows with shock capturing](@ref XCALibre.Solvers.Godunov): `Godunov()`
 * [Heat conduction in solids](@ref XCALibre.Solvers.HeatConduction): `HeatConduction()`
-* Two-phase flows (`VOFPISO()`), thin films (`FilmPISO()`), and rotating zones (multiple reference frames, `RotatingZone`) in every pressure-based algorithm but `VOFPISO`
+* Two-phase flows with a sharp interface (`VOFPISO()`) or a dispersed phase (`DriftFluxPISO()`), thin films (`FilmPISO()`), alone or under a gas and on curved surfaces, and rotating zones (multiple reference frames, `RotatingZone`) in every pressure-based algorithm but the two-phase ones
 
 ### Turbulence and energy models
 The list of turbulence models available is expected to expand. The following turbulence models are already available in XCALibre.jl:
 
 * Reynolds-Averaged Navier-Stokes (RANS)
   - ``k-\omega`` - available in low-Reynolds (wall-resolving) and in high-Reynolds (wall functions) mode
+  - ``k-\omega`` SST - blends ``k-\omega`` near walls with ``k-\epsilon`` in the free stream
   - ``k-\omega`` LKE - transitional model using the Laminar Kinetic Energy concept to model transition onset
   
 * Large Eddy Simulation (LES with implicit filtering)
   * Smagorinsky - classic eddy-viscosity sub-grid scale Smagorinsky model
   * WALE - Wall-Adapting Local Eddy-viscosity sub-grid scale model
+  * KEquation - transport equation for the sub-grid kinetic energy
 
 ### Boundary conditions 
 * User defined functions
@@ -71,44 +73,46 @@ The list of turbulence models available is expected to expand. The following tur
 * LinearUpwind (divergence) - second order upwind scheme (deferred correction); `Limited(s)` bounds the face value of any convection scheme
 * TVD(limiter) (divergence) - bounded second order scheme with the `VanLeer()`, `MinMod()` or `Superbee()` limiter
 * Midpoint - skew-corrected scheme for gradient calculations
+* LsqMidpoint - skew-corrected scheme from the least-squares gradient, exact for linear fields
+* SkewCorrected - linear interpolation taken to the centre of a skewed face, for the flux of the velocity on tetrahedra (`Schemes(interpolation=...)`)
 * LeastSquares - inverse-distance weighted least-squares gradient scheme, exact for linear fields on skewed meshes
-* SteadyState - dummy scheme used to dispatch solvers for operation in steady mode
 * Euler - first order semi-implicit time scheme
 * CrankNicolson, GeneralizedAlpha(ρ∞) - second order midpoint time schemes; BDF2 - second order backward differentiation; TRBDF2, ESDIRK3, ESDIRK4 - multi-stage implicit schemes of second, third and fourth order with an error estimate for adaptive steps (PISO, CPISO, Coupled, transient HeatConduction, implicit Godunov)
 
-### Simple API for transport equations
+### Models written as their equations
 
-Code example
+A model is a struct with its parameters, the fields it owns, and its equations. This one transports a scalar with the flow:
 
 ```julia
-U_eqn = Equation(Time(U) + Divergence(mdotf, U) - Laplacian(nueff, U) == -Source(∇p.result); region)
+import XCALibre.ModelFramework: fields, update!
+
+struct PassiveScalar <: AbstractModel
+    Sc_t::Float64
+end
+fields(::PassiveScalar) = (phi=FieldSpec(ScalarField),)
+@maths update!((; phi, phif, nu, nut, Sc_t)::PassiveScalar) =
+    solve!(Time(phi) + Divergence(phif, phi) - Laplacian(nu + nut/Sc_t, phi) == 0)
 ```
 
-The schemes, boundary conditions and solver of `U` are bound from the case's `Configuration`.
+The schemes, boundary conditions and solver of `phi` are those of the case, and the model runs on every backend and on distributed meshes. The [Contributor Guide](contributor_guide.md) describes the form.
 
 ## Planned development
 ---
 
-### Capabilities, solvers, algorithms, models, etc.
-* Solver for highly compressible flows (including shockwaves)
-* Implement multithreaded sparse-matrix multiply for better multithreaded performance (done in v0.3.3)
-* Conjugate heat transfer
-- ``k-\epsilon`` turbulence model
-* Implement parallel versions of more efficient preconditioners
+The architecture leaves room for the following, none of which needs a new solver loop or a change of the case file:
 
-### API
-* Pass boundary conditions as a separate object. The current approach results in some internal methods/objects not being fully compatible with GPU kernels, and results is some performance degradation (due to unnecessary data transfer between GPU and host device when boundary condition information is needed/applied). A separation of boundary conditions from field data (scalar and vector fields primarily) would address both of these issues.
-* There are no immediate plans for changing the user API
-* Fine-tuning of the public API expected based on of user feedback
+* Moving and deforming meshes, adaptive refinement
+* Solid mechanics and fluid-structure interaction
+* Species transport and combustion, radiation in participating media
+* Euler-Euler multiphase flow and Lagrangian particles
+* The ``k-\epsilon`` turbulence model
 
-### Internals
-* Overhaul of field data. Currently, both vectors and tensors are built on the primitive scalar field object. Whilst this was convenient during the early development stage, the package has reached a level of maturity that makes this approach hard to maintain, adding unneeded complexity when working with tensors. We plan to define separate internals (how tensors are defined and stored in memory). It is anticipated that this will ease the implementation of models working with tensors, give some performance gains and allow all fields to participate in Julia's broadcasting framework.
-
+The API may still change with user feedback; every change comes with a message that gives the new form and an entry in the migration guide.
 
 ## Main dependencies
 ---
 
-XCALibre.jl is possible (and relies) on the functionality provided by other packages in the Julia ecosystem. For a full list of direct dependencies please refer to the Project.toml file included with this repository. We are thankful to the teams that have helped develop and maintain every single of our dependencies. Major functionally is provided by the following:
+XCALibre.jl is possible (and relies) on the functionality provided by other packages in the Julia ecosystem. For a full list of direct dependencies please refer to the Project.toml file included with this repository. We are thankful to the teams that have helped develop and maintain every single of our dependencies. Major functionality is provided by the following:
 
 * KernelAbstractions.jl - provides a unified parallel programming framework for CPUs and GPUs
 * Krylov.jl - provide solvers for linear systems at the heart of XCALibre.jl

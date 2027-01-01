@@ -2,7 +2,7 @@
 # gives it back, hotter and at the same mass flow plus the fuel, at the nozzle
 using XCALibre
 # using CUDA # Run this if using NVIDIA GPU
-import XCALibre.ModelFramework: ports, fields, update!, residuals, set!
+import XCALibre.ModelFramework: ports, fields, update!, set!
 include("nacelle_mesh.jl")
 
 backend = CPU() # CUDABackend()
@@ -19,20 +19,14 @@ domain = adapt(backend, nacelle_mesh())
     heating_value::T = 43e6  # J/kg
 end
 ports(::EngineCore) = (:inlet, :nozzle)
-fields(::EngineCore) = (mdot=ScalarSpec(), mdot_fuel=ScalarSpec(), change=ScalarSpec())
+fields(::EngineCore) = (mdot=ScalarSpec(), mdot_fuel=ScalarSpec())
 
-function update!(core::Bound{<:EngineCore})
-    (; corrected_flow, T05, cp, heating_value) = core.params
-    (; inlet, nozzle) = core
-    mdot = corrected_flow*(inlet.p0/101325)/sqrt(inlet.T0/288.15)
-    fuel = mdot*cp*(T05 - inlet.T0)/heating_value
-    set!(core.change, abs(mdot - core.mdot[])/mdot)
-    set!(core.mdot, mdot)
-    set!(core.mdot_fuel, fuel)
+@maths function update!((; mdot, mdot_fuel, corrected_flow, T05, cp, heating_value, inlet, nozzle)::EngineCore)
+    mdot .= corrected_flow*(inlet.p0/101325)/sqrt(inlet.T0/288.15)
+    mdot_fuel .= mdot*cp*(T05 - inlet.T0)/heating_value
     set!(inlet; mdot)
-    set!(nozzle; mdot=mdot + fuel, T0=T05, k=10.0, omega=2000.0)
+    set!(nozzle; mdot=mdot + mdot_fuel, T0=T05, k=10.0, omega=2000.0)
 end
-residuals(core::Bound{<:EngineCore}) = (; mdot=core.change[])
 
 # NEW SECTION: the flow
 
@@ -40,7 +34,6 @@ omega_fan = 200.0 # rad/s
 U∞, T∞, p∞, k∞, ω∞ = [80.0, 0.0, 0.0], 288.15, 101325.0, 2.0, 1000.0
 
 model = Physics(;
-    time = Steady(),
     flow = WeaklyCompressible(),
     material = IdealGas(nu=1.5e-5, cp=1005.0, gamma=1.4, kappa=PrandtlNumber(0.7)),
     turbulence = KOmega(),
@@ -51,22 +44,22 @@ model = Physics(;
 
 # the patches that are not ports: `inlet` and `outlet` of the domain, then slip and no-slip surfaces
 conditions(inlet, outlet, wall) = [inlet, outlet, Slip(:farfield), Slip(:hub), wall.((:nacelle, :blades, :casing))...]
-blades = RotatingWall(:blades; omega=omega_fan, centre=[0.0, 0.0, 0.0], axis=[1.0, 0.0, 0.0])
+blades = RotatingWall(:blades; omega=omega_fan, origin=[0.0, 0.0, 0.0], axis=[1.0, 0.0, 0.0])
 boundaries = (
     U = conditions(Dirichlet(:inlet, U∞), Zerogradient(:outlet), w -> w === :blades ? blades : Wall(w, [0.0, 0.0, 0.0])),
     p = conditions(Zerogradient(:inlet), Dirichlet(:outlet, p∞), Wall),
-    he = conditions(FixedTemperature(:inlet, T∞), Zerogradient(:outlet), Zerogradient),
+    T = conditions(Dirichlet(:inlet, T∞), Zerogradient(:outlet), Zerogradient),
     k = conditions(Dirichlet(:inlet, k∞), Zerogradient(:outlet), KWallFunction),
     omega = conditions(Dirichlet(:inlet, ω∞), Zerogradient(:outlet), OmegaWallFunction),
     nut = conditions(Dirichlet(:inlet, k∞/ω∞), Zerogradient(:outlet), NutWallFunction)
 )
 
 upwind = Schemes(divergence=Upwind())
-setup(relax) = SolverSetup(; solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-5, relax, rtol=1e-2)
+setup(relax) = SolverSetup(; solver=Bicgstab(), relax, rtol=1e-2)
 numerics = Configuration(;
     algorithm = CSIMPLEC(),
-    schemes = (rho=Schemes(), U=upwind, p=Schemes(), he=upwind, k=upwind, omega=upwind),
-    solvers = (U=setup(0.7), p=setup(0.5), he=setup(0.7), k=setup(0.6), omega=setup(0.6)),
+    schemes = (U=upwind, p=Schemes(), T=upwind, k=upwind, omega=upwind),
+    solvers = (U=setup(0.7), p=setup(0.5), T=setup(0.7), k=setup(0.6), omega=setup(0.6)),
     boundaries,
     initial = (U=U∞, p=p∞, T=T∞, rho=p∞/(287*T∞), k=k∞, omega=ω∞, nut=k∞/ω∞)
 )
@@ -80,7 +73,7 @@ sim = Simulation(
         intake = Interface(:air => :compressor_face, :core => :inlet; law=FlowPort(control=:mass_flow), map=Averaged(weight=MassFlux()), relax=0.5),
         exhaust = Interface(:core => :nozzle, :air => :nozzle; law=FlowPort(control=:mass_flow), map=Averaged(), relax=0.5)
     ),
-    runtime = Runtime(iterations=1000),
+    time = Steady(iterations=1000, stop_when=Converged(1e-5)),
     output = Output(every=Iterations(500)),
     monitors = [InterfaceBalance(:intake), InterfaceBalance(:exhaust)],
     overwrite = true

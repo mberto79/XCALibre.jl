@@ -65,18 +65,17 @@ struct NNInlet{P,N,T} <: AbstractBoundary
 end
 
 # at bind: storage for the patch, on the device, in the mesh float type
-XCALibre.Discretise.setup(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
+XCALibre.Discretise.fields(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
 
 # at start-up and on every outer pass: one batched inference for the patch
-function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)
-    H = bc.H # bound locally: the closure must not capture bc
-    map!(centre -> centre[2]/H, vec(data.height), patch.centres)
-    data.Ux .= bc.Umax .* vec(bc.network(data.height))
+@maths function XCALibre.Discretise.prepare!((; height, Ux, network, Umax, H, centre)::NNInlet)
+    map!(x -> x[2]/H, vec(height), centre)
+    Ux .= Umax .* vec(network(height))
 end
 
 # per face, in the framework's kernels, which receive the BC without its network
 XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Umax, bc.H)
-@inline XCALibre.Discretise.boundary_law(bc::NNInlet, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
+@maths XCALibre.boundary_law((; Ux)::NNInlet) = Value(SVector(Ux, 0, 0))
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 grid = "backwardFacingStep_5mm.unv"
@@ -89,7 +88,6 @@ nu = 1e-3
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh
     )
@@ -117,23 +115,17 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.7,
         rtol = 1e-4
     ),
     p = SolverSetup(
-        solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.3,
         rtol = 1e-4
     )
 )
 
-runtime = Runtime(iterations=500)
-# runtime = Runtime(iterations=1) # hide
+time = Steady(iterations=500, stop_when=Converged(1e-8))
+# time = Steady(iterations=1, stop_when=Converged(1e-8)) # hide
 
 
 config = Configuration(
@@ -142,4 +134,4 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = 1024))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(500)), workgroup = 1024))

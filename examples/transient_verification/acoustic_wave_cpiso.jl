@@ -11,7 +11,6 @@ edges = [line!(points, 1, 2, n), line!(points, 3, 4, n),
 patches = [Patch(:left, [3]), Patch(:right, [4]), Patch(:bottom, [1]), Patch(:top, [2])]
 blocks = [quad(edges, [1, 2, 3, 4])]
 mesh = generate!(MeshBuilder2D(points, edges, patches, blocks))
-mesh = XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64)
 
 backend = CPU(); workgroup = 1024
 
@@ -25,7 +24,6 @@ tend = 64*dt_coarse
 
 function run_case(timeScheme, dt; outer_loops)
     model = Physics(
-        time = Transient(),
         flow = Compressible(), material = IdealGas(nu=1e-3, cp=1005.0, gamma=1.4, kappa = PrandtlNumber(0.7)),
         energy = SensibleEnthalpy(Tref=0.0),
         domain = mesh
@@ -34,32 +32,31 @@ function run_case(timeScheme, dt; outer_loops)
     BCs = (
             U = [periodic_x..., periodic_y...],
             p = [periodic_x..., periodic_y...],
-            he = [periodic_x..., periodic_y...]
+            T = [periodic_x..., periodic_y...]
         )
 
     schemes = (
         U = Schemes(divergence=Linear(), gradient=Gauss()),
         p = Schemes(gradient=Gauss()),
-        he = Schemes(divergence=Linear(), gradient=Gauss())
+        T = Schemes(divergence=Linear(), gradient=Gauss())
     )
 
     # tight tolerances: the solver error must stay below the temporal error
     tight = SolverSetup(
         solver = Bicgstab(),
         preconditioner = Jacobi(),
-        convergence = 1e-12,
         relax = 1.0,
         rtol = 1e-12,
         atol = 1e-15
     )
-    solvers = (U = tight, p = tight, he = tight)
+    solvers = (U = tight, p = tight, T = tight)
 
-    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt, outer_loops=outer_loops)
+    time = Transient(timeScheme(); dt, iterations=round(Int, tend/dt), outer_loops)
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = x -> p_inf*(1 + 0.01*cos(2pi*x[1])), T = T_inf), time = timeScheme())
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = x -> p_inf*(1 + 0.01*cos(2pi*x[1])), T = T_inf))
 
-    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
+    sim = run!(Simulation(model, config; time, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
     return copy(sim[:p].values)
 end

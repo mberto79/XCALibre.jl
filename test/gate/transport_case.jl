@@ -19,27 +19,27 @@ struct Transport{T,I,R} <: AbstractModel
     integrator::I
     relaxation::R
 end
-MF.fields(::Transport) = (phi=FieldSpec(ScalarField), mdotf=FieldSpec(FaceScalarField))
-function MF.setup(m::Transport, state)
-    (; phi, mdotf, region) = state
-    (; face_normal, face_area) = SI.mesh(region)
-    u = SVector(m.u, 0.0, 0.0)
-    mdotf.values .= dot.(Ref(u), face_normal) .* face_area
-    flux = Divergence(mdotf, phi) - Laplacian(ConstantScalar(m.D), phi)
-    (; eqn=isnothing(m.integrator) ? Equation(flux == 0; region, m.relaxation) : Equation(Time(phi) + flux == 0; region, m.integrator))
+MF.fields(::Transport) = (phi=FieldSpec(ScalarField), phif=FieldSpec(FaceScalarField))
+@maths function MF.update!((; phi, phif, D, u, integrator, relaxation, normal, area)::Transport)
+    phif .= ($(SVector(u, zero(u), zero(u))) ⋅ normal)*area
+    if isnothing(integrator)
+        phi_eqn = Divergence(phif, phi) - Laplacian(D, phi) == 0
+        solve!(phi_eqn; relaxation)
+        relaxation isa FieldRelaxation && relax!(phi_eqn)
+    else
+        advance!(Time(phi) + Divergence(phif, phi) - Laplacian(D, phi) == 0; integrator)
+    end
 end
-MF.update!(m::MF.Bound{<:Transport{<:Any,Nothing}}) = (solve!(m.eqn); m.eqn.relaxation isa Explicit && relax!(m.eqn))
-MF.update!(m::MF.Bound{<:Transport}) = advance!(m.eqn)
 
 tight(; solver=Bicgstab(), preconditioner=Jacobi(), kw...) =
-    SolverSetup(; solver, preconditioner, convergence=1e-13, relax=1.0, rtol=1e-13, atol=1e-15, kw...)
-function transport(p, m; setup=tight(), output=nothing, u=1.0, integrator=nothing, right=0.0, initial=(;), schemes=Schemes(), runtime=Runtime(iterations=2),
+    SolverSetup(; solver, preconditioner, rtol=1e-13, atol=1e-15, kw...)
+function transport(p, m; setup=tight(), output=nothing, u=1.0, integrator=nothing, right=0.0, initial=(;), schemes=Schemes(), time=Steady(iterations=2, stop_when=Converged(1e-13)),
         relaxation=DiagonalDominance(), boundaries=(phi=[Dirichlet(:left, p[2]), Dirichlet(:right, right), Zerogradient(:bottom), Zerogradient(:top)],), kw...)
     D = p[1]
     explicit = !isnothing(integrator)
-    Simulation(Physics(time=explicit ? Transient() : Steady(), domain=m, sources=explicit ? (phi=(x, t) -> D*x[1],) : (;), models=(Transport(promote(D, u)..., integrator, relaxation),)),
+    Simulation(Physics(domain=m, sources=explicit ? (phi=(x, t) -> D*x[1],) : (;), models=(Transport(promote(D, u)..., integrator, relaxation),)),
         Configuration(; solvers=(phi=setup,), schemes=(phi=schemes,), initial, boundaries);
-        runtime, output, value_type=eltype(p), kw...)
+        time, output, value_type=eltype(p), kw...)
 end
 energy(φ, cell, p) = p[1]*φ^2*cell.volume
 function J(p, m; kw...)

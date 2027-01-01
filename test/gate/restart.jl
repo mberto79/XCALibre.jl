@@ -21,20 +21,26 @@ const EXTRA = [
         K0, nothing),
     "cpiso_bdf2" => (cell(compressible, 0, (time_scheme=BDF2(),)), K0, nothing),
     "godunov_sst_trbdf2" => (cell(godunov, 0, (turbulence=KOmegaSST(), time_scheme=TRBDF2(), dt=1e-5, outer_loops=2)), K0, nothing),
-    "godunov_lts" => (cell(godunov, 0, (dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=6),)), K0, nothing),
+    "godunov_lts" => (cell(godunov, 0, (dt=nothing, pseudo_time=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=6))), K0, nothing),
     "godunov_forces" => (cell(godunov, 0), K0, (Forces(:bottom; every=Iterations(2)),)),
-    "simple_amg" => (cell(incompressible, 0, (p_preconditioner=AMG(),)), K0, nothing),
+    "film_front" => (cell(film, 0, (ridge=x -> x[1] > 0.02 ? -1.0 : 0.0,)), K0, nothing), # a front that wets dry cells
+    "piso_amg" => (cell(incompressible, 0, (transient=true, p_preconditioner=AMG())), K0, nothing),
+    # a pressure with convection
+    "csimplec_amg" => (cell(compressible, 0, (flow=Compressible(), transient=false, algorithm=CSIMPLEC(),
+        p_solver=tight(Bicgstab(), 0.3; preconditioner=AMG(coarsest=8)))), K0, nothing),
     "piso_monitors" => (cell(incompressible, 0, (transient=true,)), K0, pp_2d),
     "simple_hex_monitors" => (cell(channel_3d, 0), K0, pp_3d),
 ]
 # one cell per algorithm and model kind: restart is a property of the state a kind carries, and each kind costs its
-# own compile (cpu) or device and halo work (cuda, mpi); the cpu adds LKE, the one model state the device rows leave out
+# own compile (cpu) or device and halo work (cuda, mpi)
 const KIND_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_hex", "piso_komega",
     "piso_cn", "les_wale", "csimple_he_variant", "cpiso_he", "mrf", "godunov_laminar", "film", "vof", "mixture", "vof_melting")
 const CPU_KIND_CELLS = ("simple_lke_variant",)
+# off the cpu the arrays of each kind of state go to the host and back: wall functions, old levels, energy, a phase change
+const DEVICE_KIND_CELLS = ("simplec_sst_wallfn", "piso_cn", "cpiso_he", "vof_melting")
 # restart-only variants compile solvers nothing else uses: the device runs those with state of their own
-const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "godunov_sst_trbdf2", "simple_amg", "piso_monitors")
-const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if name ∈ KIND_CELLS || TB.name === :cpu && name ∈ CPU_KIND_CELLS];
+const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "godunov_sst_trbdf2", "piso_amg", "csimplec_amg", "piso_monitors")
+const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if name ∈ (TB.name === :cpu ? (KIND_CELLS..., CPU_KIND_CELLS...) : DEVICE_KIND_CELLS)];
     [r for r ∈ EXTRA if TB.name === :cpu || first(r) ∈ DEVICE_EXTRA]]
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # row names, for a partial run
 
@@ -51,7 +57,7 @@ end
 steps!(sim, n, K) = (for _ ∈ 1:n; step!(sim); end; after(sim, K))
 # this rank's part of checkpoint `p`
 part(p) = is_distributed(TB) ? joinpath("checkpoints", "processor$(D.MPI.Comm_rank(TB.comm))", p) : joinpath("checkpoints", p)
-region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
+region_fields(sim) = (ns = keys(sim.region.fields); NamedTuple{ns}(map(n -> XCALibre.Testing._arrays(sim[n]), ns)))
 
 @testset "snapshot, 10 steps, restore!, the same 10 steps: bitwise" begin
     for (name, (c, K, pp)) ∈ ROWS
@@ -122,10 +128,10 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l �
             @test same(r.s1.fields, r.s2.fields)
             @test same(Base.structdiff(r.s1.state, (; files=0)), Base.structdiff(r.s2.state, (; files=0))) # run 2 logs its header
             # a frozen PETSc GAMG preconditioner rebuilt in a new solver: up to 1e-8 of the field (solve tolerance)
-            @test is_distributed(TB) && name == "simple_amg" ?
+            @test is_distributed(TB) && endswith(name, "_amg") ?
                 all(k -> all(map((a, b) -> isapprox(a, b; rtol=1e-6, nans=true), r.F[k], F0[k])), keys(F0)) : isequal(r.F, F0)
             @test r.latest == K + 2
-            is_distributed(TB) && (D.MPI.Barrier(TB.comm); name == "simple_amg") && continue # rank 0 closed its files; residuals as the fields
+            is_distributed(TB) && (D.MPI.Barrier(TB.comm); endswith(name, "_amg")) && continue # rank 0 closed its files; residuals as the fields
             @test series_files(split) == series_files(straight)
             @test report_lines(split) == report_lines(straight)
         end
@@ -165,7 +171,7 @@ end
             msg(() -> restart("heat_transient_tri")))
         oriented(f) = occursin("oriented", read(part(joinpath("1", f)), String)) # as OpenFOAM reads a flux
         write1("film")
-        @test oriented("mdotf") && oriented("phif_U") && !oriented("hf")
+        @test oriented("film_flux") && oriented("phif_U") && !oriented("h")
         write1("simple_laminar")
         @test oriented("phi") && !oriented("U")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
@@ -176,6 +182,12 @@ end
         latest = joinpath(part(read("checkpoints/latest", String)), "uniform", "xcalibre", "manifest.toml")
         write(latest, replace(read(latest, String), r"julia = \"[^\"]*\"" => "julia = \"1.0.0\""))
         @test occursin("binary state written by Julia 1.0.0", msg(() -> restart("simple_orthogonal")))
+    end
+    cd(shared_dir(TB)) do # the solver state of an equation is that of its solver: with another one it starts afresh
+        plain, amg = (cell(incompressible, 0, (transient=true, p_preconditioner=pc)) for pc ∈ (Jacobi(), AMG()))
+        run(c; kw...) = finish!(step!(start_run!(case_on(c, 1, nothing; kw..., overwrite=true)))).clock.step
+        @test run(amg; checkpoint=Checkpoint(every=Iterations(1))) == 1 && run(plain; restart=LatestCheckpoint()) == 2
+        @test run(plain; checkpoint=Checkpoint(every=Iterations(1))) == 1 && run(amg; restart=LatestCheckpoint()) == 2
     end
     cd(shared_dir(TB)) do # killed while writing: a directory left behind that `latest` does not name is ignored
         write1("heat_steady")
@@ -240,7 +252,7 @@ const BOX = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), jitter=0.1)
 const BOX_WALLS = (:bottom, :top, :back, :front)
 
 function restart_case(; transient, sst, iterations, every)
-    model = Physics(time=transient ? Transient() : Steady(), flow=Incompressible(), material=Newtonian(nu=1e-5),
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-5),
         turbulence=sst ? KOmegaSST() : nothing, domain=backend_mesh(TB, BOX))
     walls(v) = [Dirichlet(w, v) for w ∈ BOX_WALLS]
     boundaries = (U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), [Wall(w, [0.0, 0.0, 0.0]) for w ∈ BOX_WALLS]...],
@@ -252,12 +264,12 @@ function restart_case(; transient, sst, iterations, every)
         boundaries = (; boundaries..., k=[Dirichlet(:left, K_IN), Zerogradient(:right), walls(1e-12)...],
             omega=[Dirichlet(:left, W_IN), Zerogradient(:right), walls(W_IN)...],
             nut=[Dirichlet(:left, K_IN/W_IN), Extrapolated(:right), walls(0.0)...])
-        solvers = (; solvers..., k=tight(Bicgstab(), 0.6), omega=tight(Bicgstab(), 0.6), y=tight(Cg(), 1.0))
-        schemes = (; schemes..., k=Schemes(divergence=Upwind()), omega=Schemes(divergence=Upwind()), y=Schemes())
+        solvers = (; solvers..., k=tight(Bicgstab(), 0.6), omega=tight(Bicgstab(), 0.6))
+        schemes = (; schemes..., k=Schemes(divergence=Upwind()), omega=Schemes(divergence=Upwind()))
         initial = (; initial..., k=K_IN, omega=W_IN, nut=K_IN/W_IN)
     end
-    config = Configuration(; solvers, schemes, time=transient ? Euler() : nothing, boundaries, initial)
-    model, config, (; runtime=Runtime(; iterations, dt=transient ? 2e-4 : nothing), output=Output(; format=OpenFOAM(), every))
+    config = Configuration(; solvers, schemes, boundaries, initial)
+    model, config, (; time=run_time(; dt=transient ? 2e-4 : nothing, iterations, stop_when=nothing), output=Output(; format=OpenFOAM(), every))
 end
 
 # on the GPU one row per reader (cell and face fields): its sums run in another order, so the rows agree to round-off
@@ -277,9 +289,9 @@ end
         else
             @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N]
             # the flow's face flux is filled by the restart only; the algorithm's is compared below
-            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf,)})
+            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:phif,)})
             @test isequal(solution(resumed), solution(straight))
-            @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
+            @test flux_of(resumed).values == flux_of(straight).values
         end
         rank = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
         rank == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))
@@ -288,7 +300,7 @@ end
         last_time = argmax(d -> something(tryparse(Float64, d), -Inf), readdir(part))
         model, config, kw = restart_case(; transient, sst, iterations=N, every=nothing)
         from = FromFile(abspath(joinpath("results", last_time)))
-        started = cd(() -> Simulation(model, Configuration(; config.solvers, config.schemes, config.time, config.boundaries,
+        started = cd(() -> Simulation(model, Configuration(; config.solvers, config.schemes, config.boundaries,
             initial=from); kw...), shared_dir(TB)) # a new run, in its own directory
         @test all(n -> same(cells(started, n), cells(straight, n)), (:U, :p))
     end

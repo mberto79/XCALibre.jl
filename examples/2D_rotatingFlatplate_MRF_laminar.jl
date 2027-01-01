@@ -21,7 +21,6 @@ omega, x0, rotaxis = 10, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]
 zone = RotatingZone(:rotor_zone; omega, axis=rotaxis, origin=x0)
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     sources = (U = (zone,),),
     domain = mesh_dev
@@ -29,7 +28,7 @@ model = Physics(
 
 BCs = (
         U = [
-            RotatingWall(:rotor, omega=omega, centre=x0, axis=rotaxis),
+            RotatingWall(:rotor, omega=omega, origin=x0, axis=rotaxis),
             Wall(:walls, [0.0, 0.0, 0.0])
         ],
         p = [
@@ -40,29 +39,23 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=Upwind()),
-    p = Schemes(divergence=Upwind())
+    p = Schemes()
 )
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-6,
         relax       = 0.3,
         rtol = 1e-2,
         atol = 1e-10
     ),
     p = SolverSetup(
-        solver      = Cg(), #Gmres(), #Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-6,
         relax       = 0.3,
         rtol = 1e-3,
         atol = 1e-10
     )
 )
 
-runtime = Runtime(iterations=500)
+time = Steady(iterations=500, stop_when=Converged(1e-6))
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
@@ -71,5 +64,5 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup,
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(500)), workgroup = workgroup,
     monitors = (CylindricalVelocity(:U; axis=rotaxis, origin=x0),))) # Up: radial, tangential and axial velocity

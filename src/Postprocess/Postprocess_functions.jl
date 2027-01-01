@@ -19,10 +19,10 @@ force on the whole patch.
 function pressure_force(patch::Symbol, model, config)
     mesh = model.domain
     p = model.momentum.p
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     # incompressible p is kinematic (p/ρ) so scale by reference density; compressible p is absolute
     rhoref = model.fluid isa AbstractIncompressible ? model.fluid.rho : ConstantScalar(one(TF))
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
 
     ID = boundary_index(model.boundary_info, patch)
     @info "calculating pressure force on patch: $patch at index $ID"
@@ -34,10 +34,7 @@ function pressure_force(patch::Symbol, model, config)
     fy = KernelAbstractions.zeros(backend, TF, n)
     fz = KernelAbstractions.zeros(backend, TF, n)
 
-    kernel! = _pressure_force!(backend)
-    kernel!(fx, fy, fz, p, rhoref, faces, boundary_cellsID, IDs_range;
-        _dynamic_setup(backend, workgroup, n)...)
-    KernelAbstractions.synchronize(backend)
+    launch!(_pressure_force!, n, fx, fy, fz, p, rhoref, faces, boundary_cellsID, IDs_range)
 
     Fp = global_sum(TF[sum(fx), sum(fy), sum(fz)], mesh) # patch faces are split over the ranks
     @info "Pressure force on $patch: ($(Fp[1]), $(Fp[2]), $(Fp[3]))"
@@ -95,9 +92,9 @@ function viscous_force(patch::Symbol, model, config; time=0)
     U = model.momentum.U
     nu = model.fluid.nu
     rho = model.fluid.rho
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face nut (wall funcs)
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
 
     ID = boundary_index(model.boundary_info, patch)
     @info "calculating viscous force on patch: $patch at index $ID"
@@ -116,10 +113,7 @@ function viscous_force(patch::Symbol, model, config; time=0)
     fy = KernelAbstractions.zeros(backend, TF, n)
     fz = KernelAbstractions.zeros(backend, TF, n)
 
-    kernel! = _viscous_force!(backend)
-    kernel!(fx, fy, fz, U, gradU, BC, nu, nut, rho, faces, boundary_cellsID, IDs_range, TF(time);
-        _dynamic_setup(backend, workgroup, n)...)
-    KernelAbstractions.synchronize(backend)
+    launch!(_viscous_force!, n, fx, fy, fz, U, gradU, BC, nu, nut, rho, faces, boundary_cellsID, IDs_range, TF(time))
 
     Fv = global_sum(TF[sum(fx), sum(fy), sum(fz)], mesh)
     @info "Viscous force on $patch: ($(Fv[1]), $(Fv[2]), $(Fv[3]))"
@@ -152,14 +146,16 @@ end
 
 # Cell gradient of U as the solvers compute it (gradient scheme and limiter of U in
 # `config.schemes`, Gauss without a limiter if the configuration has no U schemes); returns
-# the mesh-free values for the kernels
+# the gradient tensor field
 function _velocity_gradient(U, time, config)
     schemes = config.schemes
     hasU = schemes isa NamedTuple && haskey(schemes, :U)
-    gradU = hasU ? Grad{schemes.U.gradient}(U) : Grad{Gauss}(U)
-    grad!(gradU, FaceVectorField(U.mesh), U, config.boundaries.U, time, config)
-    hasU && limit_gradient!(schemes.U.limiter, gradU, U, config)
-    return field_values(gradU.result)
+    mesh = U.mesh
+    clock = Clock(value_type(mesh); time)
+    gradU = hasU ? Grad(U, schemes.U; mesh, bcs=config.boundaries.U, clock) :
+        Grad(U; mesh, bcs=config.boundaries.U, clock)
+    grad!(gradU)
+    return gradU.result
 end
 
 # Host-side lookup of the velocity condition of a boundary ID (BCs is a heterogeneous tuple);
@@ -202,17 +198,17 @@ function boundary_average(patch::Symbol, field, fieldBCs, config; time=0)
     (; IDs_range) = get_boundaries(mesh.boundaries)[ID]
 
     faceField = field isa VectorField ? FaceVectorField(mesh) : FaceScalarField(mesh)
-    interpolate!(faceField, field, config)
+    interpolate!(faceField, field)
     correct_boundaries!(faceField, field, fieldBCs, time, config)
 
-    area = _get_float(mesh)[f.area for f ∈ Array(view(mesh.faces, IDs_range))]
+    area = Array(mesh.faces.area[IDs_range])
     sums = global_sum(vcat(_area_weighted_sums(faceField, IDs_range, area), sum(area)), mesh)
     return _patch_mean(faceField, sums)
 end
 
-_area_weighted_sums(f::FaceScalarField, r, area) = [sum(Array(view(f.values, r)) .* area)]
+_area_weighted_sums(f::FaceScalarField, r, area) = [sum(Array(f.values[r]) .* area)]
 _area_weighted_sums(f::FaceVectorField, r, area) =
-    [sum(Array(view(c.values, r)) .* area) for c ∈ (f.x, f.y, f.z)]
+    [sum(Array(c.values[r]) .* area) for c ∈ (f.x, f.y, f.z)]
 _patch_mean(::FaceScalarField, sums) = sums[1]/sums[2]
 _patch_mean(::FaceVectorField, sums) = SVector{3}(sums[1], sums[2], sums[3])/sums[4]
 
@@ -238,11 +234,11 @@ vector.
 """
 wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     mesh = model.domain
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face νtf
     (; nu) = model.fluid
     (; U) = model.momentum
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
     (; boundary_cellsID, faces) = mesh
     ID = boundary_index(model.boundary_info, patch)
     IDs_range = get_boundaries(mesh.boundaries)[ID].IDs_range
@@ -257,10 +253,7 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
 
     if !(BC isa Union{Slip,Symmetry}) # mirror conditions carry no shear (as in viscous_force)
         gradU = _velocity_gradient(U, TF(time), config)
-        kernel! = _wall_shear_stress!(backend)
-        kernel!(tauw, U, gradU, BC, nu, nut, faces, boundary_cellsID, IDs_range, TF(time);
-            _dynamic_setup(backend, workgroup, n)...)
-        KernelAbstractions.synchronize(backend)
+        launch!(_wall_shear_stress!, n, tauw, U, gradU, BC, nu, nut, faces, boundary_cellsID, IDs_range, TF(time))
     end
 
     pos = Array(faces.centre[IDs_range])
@@ -296,12 +289,10 @@ Function to calculate the stress tensor.
 """
 stress_tensor(U, ν, νt, config; time=0) = begin
     mesh = U.mesh
-    TF = _get_float(mesh)
-    gradU = Grad{Midpoint}(U)
+    TF = value_type(mesh)
+    gradU = Grad(U; mesh, scheme=Midpoint(), bcs=config.boundaries.U, clock=Clock(TF; time))
     gradUT = T(gradU)
-    Uf = FaceVectorField(U.mesh)
-    grad!(gradU, Uf, U, config.boundaries.U, TF(time), config)
-    # grad!(gradU, Uf, U, boundaries.U, , config)
+    grad!(gradU)
     nueff = ScalarField(U.mesh) # temp variable
     nueff.values .= ν .+ νt.values
     Reff = TensorField(U.mesh)

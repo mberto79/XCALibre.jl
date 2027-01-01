@@ -42,7 +42,7 @@ end
 # Model initialisation
 """
     function initialise(
-        turbulence::Laminar, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+        turbulence::Laminar, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
         ) where {T,F,SO,M,Tu,E,D,BI}
     return LaminarModel(), config
 end
@@ -62,7 +62,7 @@ Initialisation of turbulent transport equations.
 
 """
 function initialise(
-    turbulence::Laminar, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+    turbulence::Laminar, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
     ) where {T,F,SO,M,Tu,E,D,BI}
     state = ModelState((), true) # stores residual and convergence information
     return LaminarModel(state), config
@@ -70,37 +70,11 @@ end
 
 # Model solver call (implementation)
 """
-    turbulence!(rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
-    ) where {T,F,SO,M,Tu<:Laminar,E,D,BI}
+    turbulence!(rans::LaminarModel, model, S, time, config)
 
-Run turbulence model transport equations.
-
-### Input
-- `rans::LaminarModel` -- Laminar turbulence model.
-- `model`  -- Physics model defined by user.
-- `S`   -- Strain rate tensor.
-- `prev`  -- Previous field.
-- `time`   -- 
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-              hardware structures set.
-
+Nothing to solve for laminar flow.
 """
-function turbulence!(rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time,config
-    ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-    (; U, Uf, gradU) = S
-    grad!(gradU, Uf, U, config.boundaries.U, time, config)
-    limit_gradient!(config.schemes.U.limiter, gradU, U, config)
-    nothing
-end
-
-function turbulence!(
-    rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
-    ) where {T,F<:AbstractCompressible,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-    (; U, Uf, gradU) = S
-    grad!(gradU, Uf, U, config.boundaries.U, time, config)
-    limit_gradient!(config.schemes.U.limiter, gradU, U, config)
-    nothing
-end
+turbulence!(rans::LaminarModel, model::Physics, S, time, config) = nothing
 
 # Specialise VTK writer
 function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config

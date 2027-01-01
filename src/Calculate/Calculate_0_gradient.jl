@@ -1,81 +1,108 @@
-export Grad
+export Grad, Prefilled
 export grad!, source!
 export get_scheme
-export grad_old!
 
-# Define Gradient type and functionality
+"""
+    Grad(φ; region, scheme=Gauss(), limiter=NoLimiter(), bcs, buffer, raw=nothing)
+    Grad(φ; mesh, clock=Clock(F), kwargs...)
 
-struct Grad{S<:AbstractScheme,F,R,I,M} <: AbstractField
+The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
+computes and limits it. A raw gradient has `limiter=NoLimiter()`; a limited gradient bound over the
+raw gradient `raw` of the same field limits a copy of it, so the field's gradient is computed once. `buffer` is the
+face field the boundary values are written to (a new one if not given); with `bcs=Prefilled()` the
+caller fills it and `grad!` uses it as it is. With `region=` (inside a simulation) the gradient takes
+the region's mesh and clock, whose time the time-dependent boundary values read, and its mesh-derived
+data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
+gradient.
+"""
+struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C,G} <: AbstractField
     field::F
     result::R
     correctors::I
-    correct::Bool
     mesh::M
+    limiter::L
+    bcs::B
+    buffer::FB
+    work::W
+    clock::C
+    raw::G
 end
-function Adapt.adapt_structure(to, itp::Grad{S}) where {S}
-    field = Adapt.adapt_structure(to, itp.field); F = typeof(field)
-    result = Adapt.adapt_structure(to, itp.result); R = typeof(result)
-    correctors = Adapt.adapt_structure(to, itp.correctors); I = typeof(correctors)
-    correct = Adapt.adapt_structure(to, itp.correct)
-    mesh = Adapt.adapt_structure(to, itp.mesh); M = typeof(mesh)
-    Grad{S,F,R,I,M}(field, result, correctors, correct, mesh)
+function Adapt.adapt_structure(to, g::Grad{S}) where {S}
+    a(x) = Adapt.adapt_structure(to, x)
+    args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), a(g.bcs), a(g.buffer),
+        a(g.work), g.clock, a(g.raw))
+    Grad{S,map(typeof, args)...}(args...)
 end
+Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
+Base.broadcastable(g::Grad) = g.result
+
+"""
+    Prefilled()
+
+Boundary conditions of a gradient whose face buffer the caller fills: `grad!` uses the buffer as it is.
+"""
+struct Prefilled end
 
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
-_grad_correctors(::Type{S}, mesh) where S = one(_get_int(mesh))
-_grad_correctors(::Type{LeastSquares}, mesh) = _lsq_geometry(mesh)
-
-# Grad outer constructor for scalar field definition
-Grad{S}(phi::ScalarField) where S= begin
-    # Retrieve mesh and define grad as vector field
-    mesh = phi.mesh
-    grad = VectorField(mesh)
-
-    # Retrieve user-selected types
-    F = typeof(phi)
-    R = typeof(grad)
-    correctors = _grad_correctors(S, mesh)
-    I = typeof(correctors)
-    M = typeof(mesh)
-
-    # Construct Grad
-    Grad{S,F,R,I,M}(phi, grad, correctors, false, mesh)
+_grad_correctors(::Type{S}, mesh, region) where S = one(_get_int(mesh))
+function _grad_correctors(::Type{LeastSquares}, mesh, region)
+    g = _lsq_geometry(mesh)
+    on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh))
+    g
 end
 
-# Grad outer constructor for vector field definition
-Grad{S}(psi::VectorField) where S = begin
-    # Retrieve mesh and define grad as tensor field
-    mesh = psi.mesh
-    tgrad = TensorField(mesh)
+_grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
+_grad_result(::VectorField, mesh) = TensorField(mesh)
+_grad_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
+_grad_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 
-    # Retrieve user-selected types
-    F = typeof(psi)
-    R = typeof(tgrad)
-    correctors = _grad_correctors(S, mesh)
-    I = typeof(correctors)
-    M = typeof(mesh)
+function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientScheme=Gauss(),
+        limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, mesh),
+        clock=region_clock(region, mesh))
+    S = typeof(scheme)
+    correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
+    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, bcs, buffer, limiter_work(limiter, mesh), clock, raw)
+end
+Grad{S}(args...) where S = Grad{S,map(typeof, args)...}(args...)
 
-    # Construct Grad
-    Grad{S,F,R,I,M}(psi, tgrad, correctors, false, mesh)
+_raw_buffer(::Nothing, φ, mesh) = _grad_buffer(φ, mesh)
+_raw_buffer(raw, φ, mesh) = raw.buffer
+
+# the gradient scheme and limiter of a field's `Schemes`, until gradients bind by field name
+Grad(φ, schemes::Schemes; bcs, kw...) =
+    Grad(φ; scheme=schemes.gradient, limiter=schemes.limiter, bcs, kw...)
+
+"""
+    grad!(∇φ::Grad)
+
+Computes the bound gradient `∇φ` from its field, boundary conditions and clock, then limits it. A
+limited gradient bound over a raw one copies the raw one and limits the copy, without computing the
+raw one: the caller refreshes the raw gradient first. The gradient is exchanged in parallel runs.
+"""
+function grad!(∇φ::Grad)
+    _compute!(∇φ, ∇φ.raw, ∇φ.bcs)
+    limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
+    nothing
 end
 
-# Grad outer constructor for face scalar field definition
-Grad{S}(phi::FaceScalarField) where S= begin
-    # Retrieve mesh and define grad as vector field
-    mesh = phi.mesh
-    grad = VectorField(mesh)
+_compute!(∇φ, ::Nothing, ::Prefilled) =
+    _grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.clock.time, launch_config(∇φ.result))
+_compute!(∇φ, ::Nothing, bcs) =
+    _grad!(∇φ, ∇φ.buffer, ∇φ.field, bcs, ∇φ.clock.time, launch_config(∇φ.result))
+_compute!(∇φ, raw::Grad, bcs) = _copy!(∇φ.result, raw.result)
 
-    # Retrieve user-selected types
-    F = typeof(phi)
-    R = typeof(grad)
-    correctors = _grad_correctors(S, mesh)
-    I = typeof(correctors)
-    M = typeof(mesh)
+_copy!(a::VectorField, b::VectorField) = (copyto!(a.x.values, b.x.values); copyto!(a.y.values, b.y.values);
+    copyto!(a.z.values, b.z.values))
+_copy!(a::TensorField, b::TensorField) = foreach(n -> copyto!(getfield(a, n).values, getfield(b, n).values),
+    (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz))
 
-    # Construct Grad
-    Grad{S,F,R,I,M}(phi, grad, correctors, false, mesh)
-end
+"""
+    limit!(∇φ::Grad)
+
+Limits the bound gradient `∇φ` in place with its limiter.
+"""
+limit!(∇φ::Grad) = (limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work); nothing)
 
 Base.getindex(grad::Grad{S,F,R,I,M}, i::Integer) where {S,F,R<:VectorField,I,M} = begin
     @inbounds SVector{3}(
@@ -85,7 +112,7 @@ Base.getindex(grad::Grad{S,F,R,I,M}, i::Integer) where {S,F,R<:VectorField,I,M} 
         )
 end
 
-Base.getindex(grad::Grad{S,F,R,I,M}, i::Integer) where {S,F,R<:AbstractTensorField,I,M} = begin
+Base.@propagate_inbounds Base.getindex(grad::Grad{S,F,R,I,M}, i::Integer) where {S,F,R<:AbstractTensorField,I,M} = begin
     Tf = eltype(grad.result.xx.values)
     tensor = grad.result
     SMatrix{3,3,Tf,9}(
@@ -101,7 +128,7 @@ Base.getindex(grad::Grad{S,F,R,I,M}, i::Integer) where {S,F,R<:AbstractTensorFie
         )
 end
 
-Base.getindex(t::T{Grad{S,F,R,I,M}}, i::Integer) where {S,F,R<:AbstractTensorField,I,M} = begin
+Base.@propagate_inbounds Base.getindex(t::T{<:Grad{S,F,R,I,M}}, i::Integer) where {S,F,R<:AbstractTensorField,I,M} = begin
     tensor = t.parent.result
     return tensor[i]'
 end
@@ -111,19 +138,20 @@ end
 
 ## Gauss (uncorrected) gradient calculation
 
-function grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time, config) where {F,R<:VectorField,I,M}
-    interpolate!(phif, phi, config)
+function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time, config) where {F,R<:VectorField,I,M}
+    interpolate!(phif, phi)
     correct_boundaries!(phif, phi, BCs, time, config)
     green_gauss!(grad, phif, config)
-    sync!(grad.result, grad.result.mesh, config) # self-syncing seam (no-op serial)
+    exchange!(grad.result)
 end
 
 # Tensor field function definition
 
-function grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time, config) where {F,R<:TensorField,I,M}
-    interpolate!(psif, psi, config)
+function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time, config) where {F,R<:TensorField,I,M}
+    interpolate!(psif, psi)
     correct_boundaries!(psif, psi, BCs, time, config)
     green_gauss!(grad, psif, config)
+    exchange!(grad.result)
 end
 
 ## Mid-point gradient calculation
@@ -131,17 +159,8 @@ end
 # Scalar field calculation definition
 
 function interpolate_midpoint!(phif::FaceScalarField, phi::ScalarField, config)
-    # Extract required variables for function
-    (; mesh) = phi
-    (; faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # Launch interpolate midpoint kernel for scalar field
-    ndrange = length(faces)
-    kernel! = _sized(interpolate_midpoint_scalar!, backend, workgroup, ndrange)
-    kernel!(faces, phif, phi)
-    # # KernelAbstractions.synchronize(backend)
+    (; faces) = phi.mesh
+    launch!(interpolate_midpoint_scalar!, length(faces), faces, phif, phi)
 end
 
 # Interpolate kernel for scalar field definition
@@ -166,17 +185,8 @@ end
 # Scalar field calculation definition
 
 function interpolate_midpoint!(phif::FaceVectorField, phi::VectorField, config)
-    # Extract required variables for function
-    (; mesh) = phi
-    (; faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # Launch interpolate midpoint kernel for scalar field
-    ndrange = length(faces)
-    kernel! = _sized(interpolate_midpoint_vector!, backend, workgroup, ndrange)
-    kernel!(faces, phif, phi)
-    # # KernelAbstractions.synchronize(backend)
+    (; faces) = phi.mesh
+    launch!(interpolate_midpoint_vector!, length(faces), faces, phif, phi)
 end
 
 @kernel function interpolate_midpoint_vector!(
@@ -213,17 +223,11 @@ function correct_interpolation!(grad, phif, phi, config)
     (; mesh) = phif
     (; faces, cells) = mesh
     nbfaces = length(mesh.boundary_cellsID)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     # Set initial weight using the field storage type.
-    weight = eltype(phif)(0.5)
+    weight = value_type(phif)(0.5)
 
-    # Launch correct interpolation kernel
-    ndrange = length(faces) - nbfaces
-    kernel! = _sized(correct_interpolation_kernel!, backend, workgroup, ndrange)
-    kernel!(faces, cells, nbfaces, phi, weight, grad, phif)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(correct_interpolation_kernel!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
 end
 
 # Correct interpolation kernel definition
@@ -269,7 +273,7 @@ end
       
 end
 
-function grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
+function _grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
     interpolate_midpoint!(phif, phi, config)
     correct_boundaries!(phif, phi, BCs, time, config)
     green_gauss!(grad, phif, config)
@@ -279,36 +283,30 @@ function grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where
         correct_interpolation!(grad, phif, phi, config)
         green_gauss!(grad, phif, config)
     end
+    exchange!(grad.result)
 end
 
 # This is a gradient method that does not take BCs as arguments (implicitly assuming the the gradient at boundaries is 0)
-function grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, time, config) where {F,R<:VectorField,I,M}
+function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, time, config) where {F,R<:VectorField,I,M}
     green_gauss!(grad, phif, config)
-    sync!(grad.result, grad.result.mesh, config) # self-syncing seam (no-op serial)
+    exchange!(grad.result)
 end
 
-function grad!(grad::Grad{Gauss,F,R,I,M}, phif, config) where {F,R<:VectorField,I,M}
-    green_gauss!(grad, phif, config)
-end
-
-function grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, time, config) where {F,R<:TensorField,I,M}
+function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, time, config) where {F,R<:TensorField,I,M}
     green_gauss!(grad, psif, config)
+    exchange!(grad.result)
 end
 
 ## Least-squares gradients (LeastSquares). See Calculate_1_least_squares.jl
 
-function grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
-    interpolate!(phif, phi, config)
+function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
+    interpolate!(phif, phi)
     correct_boundaries!(phif, phi, BCs, time, config)
     _lsq_empty_faces!(phif, phi, BCs, config)
     least_squares!(grad, phif, phi, config)
 end
 
 # Without BCs: boundary faces use the values already stored in the face field
-function grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, time, config) where {F,R,I,M}
+function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, time, config) where {F,R,I,M}
     least_squares!(grad, phif, phi, config)
-end
-
-function grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, config) where {F,R,I,M}
-    error("grad!: LeastSquares needs the cell field, use grad!(grad, phif, phi, time, config)")
 end

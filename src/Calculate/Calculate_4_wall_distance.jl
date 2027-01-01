@@ -54,87 +54,10 @@ function wall_distance_config(mesh, walls, config)
         )
 end
 
-function wall_distance!(method::Poisson, model, walls, config)
-    (; iterations) = method
-    mesh = model.domain
-    is_report_rank(mesh) && @info "Calculating wall distance (Poisson)..."
-    (; y) = model.turbulence
-    new_config = wall_distance_config(mesh, walls, config)
-    (; solvers, schemes, boundaries) = new_config
-    
-    phi = ScalarField(mesh)
+# wall_distance!(::Poisson, ...) solves a bound Equation: it is defined in Equations
 
-    phi_eqn = (
-        -Laplacian{schemes.y.laplacian}(ConstantScalar(1.0), phi) 
-        == 
-        Source(ConstantScalar(1.0))
-    # ) → ScalarEquation(phi, wallBCs.y) # wallBCs are used when setting up BCs for the user
-    ) → ScalarEquation(phi, boundaries.y)
-
-    # @reset phi_eqn.preconditioner = set_preconditioner(
-    #     solvers.y.preconditioner, phi_eqn, wallBCs.y, config)
-
-    # Krylov preconditioner/workspace are serial-only (distributed solves through PETSc PCs)
-    if !is_distributed_mesh(mesh)
-        @reset phi_eqn.preconditioner = set_preconditioner(solvers.y, phi_eqn)
-        @reset phi_eqn.solver = _workspace(solvers.y, phi_eqn)
-    end
-    distributed = is_distributed_mesh(mesh)
-    phi_deqn = wrap_eqn(phi_eqn, mesh, solvers.y, config; label="y")
-    phi_eqn = unwrap_eqn(phi_deqn)
-
-    TF = _get_float(mesh)
-
-    phiGrad = Grad{schemes.y.gradient}(phi)
-    phif = FaceScalarField(mesh)
-    # grad!(phiGrad, phif, phi, wallBCs.y, zero(TF), config) # assuming time=0
-    grad!(phiGrad, phif, phi, boundaries.y, zero(TF), config) # assuming time=0
-
-    n_cells = length(mesh.cells)
-    prev = similar(phi.values)
-    # R_phi = ones(TF, iterations)
-
-    for iteration ∈ 1:iterations
-        @. prev = phi.values
-        discretise!(phi_eqn, phi, config)
-        # apply_boundary_conditions!(phi_eqn, wallBCs.y, nothing, 0.0, config) # wrong BCs!!
-        # apply_boundary_conditions!(phi_eqn, wallBCs.y, nothing, 0.0, config)
-        apply_boundary_conditions!(phi_eqn, boundaries.y, nothing, 0.0, config)
-
-        distributed || update_preconditioner!(phi_eqn.preconditioner, mesh, config)
-        # implicit_relaxation!(phi_eqn, phi.values, solvers.y.relax, nothing, config)
-        phi_res = solve_system!(phi_deqn, solvers.y, phi, nothing, config)
-        explicit_relaxation!(phi, prev, solvers.y.relax, config)
-
-        if phi_res < solvers.y.convergence 
-            is_report_rank(mesh) && @info "Wall distance converged in $iteration iterations ($phi_res)"
-            break
-        elseif iteration == iterations
-            is_report_rank(mesh) && @info "Wall distance calculation did not converge ($phi_res)"
-        end
-    end
-    
-    # explicit_relaxation! overwrote ghost phi after the last solve synced it
-    sync!(phi, mesh, config)
-    # grad!(phiGrad, phif, phi, wallBCs.y, zero(TF), config) # assuming time=0
-    grad!(phiGrad, phif, phi, boundaries.y, zero(TF), config) # assuming time=0
-    normal_distance!(y, phi, phiGrad, config)
-    # y.values .= phi.values
-
-    BCs = wallBCs = phi = phi_eqn = phiGrad = phif = prev = nothing
-    GC.gc()
-
-    new_config
-end
-
-function normal_distance!(y, phi, phiGrad, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phi.values)
-    kernel! = _sized(_normal_distance!, backend, workgroup, ndrange)
-    kernel!(y, phi, phiGrad)
-    KernelAbstractions.synchronize(backend)
+function normal_distance!(y, phi, phiGrad)
+    launch!(_normal_distance!, length(phi.values), y, phi, phiGrad)
 end
 
 function wall_distance_BCs(mesh, walls, config)
@@ -193,7 +116,7 @@ end
 @kernel function _normal_distance!(y, phi, phiGrad)
     i = @index(Global)
 
-    gradMag_raw = norm(phiGrad.result[i])
+    gradMag_raw = norm(phiGrad[i])
     gradMag = isfinite(gradMag_raw) ? gradMag_raw : zero(gradMag_raw)
     radicand_raw = gradMag^2 + 2*phi.values[i]
     radicand = isfinite(radicand_raw) ? max(radicand_raw, zero(radicand_raw)) : zero(radicand_raw)
@@ -210,21 +133,21 @@ function wall_distance!(::MeshWave, model, walls, config)
     y_new = ScalarField(mesh)
     origin_new = VectorField(mesh)
     seed_wall_points!(y, origin, mesh, walls)
-    sync!((y, origin), mesh, config)
+    exchange!((y, origin))
 
     sweeps = 0
     changed = true
     while changed
         sweeps += 1
         wall_point_sweep!(y_new, origin_new, y, origin, config)
-        sync!((y_new, origin_new), mesh, config)
+        exchange!((y_new, origin_new))
         changed = global_any(!same_values(y, y_new) || !same_values(origin, origin_new), mesh)
         copyto!(y.values, y_new.values)
         copyto!(origin.x.values, origin_new.x.values)
         copyto!(origin.y.values, origin_new.y.values)
         copyto!(origin.z.values, origin_new.z.values)
     end
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     global_any(any(==(typemax(TF)), y.values), mesh) &&
         error("MeshWave wall distance: some cells are not connected to a wall patch $(Tuple(walls))")
     is_report_rank(mesh) && @info "Wall distance converged in $sweeps sweeps"
@@ -240,7 +163,7 @@ same_values(a::VectorField, b::VectorField) =
 # belong to another rank: `remote_wall_faces` supplies them, so the seed is the same as on the
 # undivided mesh. One pass on the host, copied to the backend.
 function seed_wall_points!(y, origin, mesh, walls)
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     boundaries_cpu = get_boundaries(mesh.boundaries)
     cell_centre = Array(mesh.cell_centre)
     face_centre = Array(mesh.face_centre)
@@ -309,7 +232,7 @@ remote_wall_faces(mesh, wall_faces) = Tuple{eltype(mesh.node_coords),Vector{elty
 # Reads only the previous state, so the result does not depend on cell order or partitioning.
 function wall_point_sweep!(y_new, origin_new, y, origin, config)
     (; cell_centre, cell_faces_range, cell_neighbours) = y.mesh
-    xcal_foreach(y_new, config) do i
+    foreach_cell(y_new) do i
         c = cell_centre[i]
         d = y[i]
         p = origin[i]

@@ -1,20 +1,17 @@
 export radial_mask!
 
 radial_mask!(x0, radius_inner, radius_outer, hardware, mesh; ID = 1, mask=nothing) = begin
-    (; backend, workgroup) = hardware
     cells = mesh.cells
 
     if isnothing(mask)
         mask = ScalarField(mesh)
     end
 
-    ndrange = length(cells)
-    kernel! = _sized(_radial_mask!, backend, workgroup, ndrange)
-    kernel!(x0, radius_inner, radius_outer, mask, cells, ID)
+    launch!(_radial_mask!, length(cells), mask, x0, radius_inner, radius_outer, cells, ID)
     return mask
 end
 
-@kernel function _radial_mask!(x0, radius_inner, radius_outer, mask, cells, ID)
+@kernel function _radial_mask!(mask, x0, radius_inner, radius_outer, cells, ID)
     cID = @index(Global)
 
     r = cells[cID].centre - x0
@@ -28,20 +25,17 @@ end
 end
 
 disc_mask!(x0, x1, radius_inner, radius_outer, hardware, mesh; ID = 1, mask=nothing) = begin
-    (; backend, workgroup) = hardware
     cells = mesh.cells
 
     if isnothing(mask)
         mask = ScalarField(mesh)
     end
 
-    ndrange = length(cells)
-    kernel! = _sized(_disc_mask!, backend, workgroup, ndrange)
-    kernel!(x0, x1, radius_inner, radius_outer, mask, cells, ID)
+    launch!(_disc_mask!, length(cells), mask, x0, x1, radius_inner, radius_outer, cells, ID)
     return mask
 end
 
-@kernel function _disc_mask!(x0, x1, radius_inner, radius_outer, mask, cells, ID)
+@kernel function _disc_mask!(mask, x0, x1, radius_inner, radius_outer, cells, ID)
     cID = @index(Global)
 
     r = cells[cID].centre - x0
@@ -55,5 +49,19 @@ end
         if d_squared < radius_outer && d_squared > radius_inner
             mask[cID] = ID
         end
+    end
+end
+# the zone mask again from the frame definitions, after the mesh geometry changed
+function zone_masks!(rf::RotatingFrames3D, mesh, hardware)
+    fill!(rf.global_mask.values, 0)
+    for (ID, z) ∈ enumerate(rf.zones)
+        disc_mask!(z.x0, z.x1, z.radius_inner, z.radius_outer, hardware, mesh; ID, mask=rf.global_mask)
+    end
+end
+
+function zone_masks!(rf::RotatingFrames2D, mesh, hardware)
+    fill!(rf.global_mask.values, 0)
+    for (ID, z) ∈ enumerate(rf.zones)
+        radial_mask!(z.x0, z.radius_inner, z.radius_outer, hardware, mesh; ID, mask=rf.global_mask)
     end
 end

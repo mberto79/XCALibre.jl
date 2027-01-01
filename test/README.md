@@ -4,7 +4,8 @@
 - `runtests.jl`: tier selector + explicit ordered file registry (`TIERS`), the single index of what runs
 - `unit/<Module>/test_<topic>.jl`: tiny-mesh checks; folder = `src/` module under test
 - `cases/test_<case>.jl`: short end-to-end simulations with physics assertions
-- `distributed/`: MPI tier, entry point `gate.jl`
+- `distributed/`: release-tier MPI files (GPU ranks, 3 ranks, scaling, the full godunov set), not in a tier: `julia --project=<env with MPI, PETSc; CUDA for test_gpu*> test/distributed/runtests_mpi.jl [file...]` runs each at its rank counts
+- `gate/`: fast gate, tier `gate`. One table-driven file per theme, written once and run on the CPU, CUDA and 2-rank MPI (`TB`, helpers in `common.jl`); off the CPU each row also matches the serial host result. `fingerprints.jl`: every algorithm and model for a few iterations, compared with references when `XCAL_FINGERPRINTS=<dir>` is set; any change is reported with its relative size, and a round-off change is accepted by refreshing the references (`XCAL_FINGERPRINT_MAKE=1`). In one `gate.jl` run the cpu backend stores its serial results and the later backends compare against them. All backends: `julia --project=<env with CUDA, MPI, PETSc> test/gate/gate.jl [cpu cuda mpi] [-- themes]`; one backend: `test/gate/run.jl`
 - `gpu/test_<topic>.jl`: CPU/GPU comparisons, not in a tier (need a GPU): `julia --project=<env with XCALibre and CUDA> test/gpu/test_<topic>.jl`
 - `grids/`, `CBC_Data/`, `Fluids_NIST_Data/`: test data
 
@@ -13,7 +14,7 @@
 
 ## Running
 - All tiers (default): `] test XCALibre`
-- Select: `Pkg.test("XCALibre"; test_args=["unit"])` or `["cases", "distributed"]`
+- Select: `Pkg.test("XCALibre"; test_args=["unit"])` or `["cases", "gate"]`
 - Env: `XCAL_TEST_TIER=unit,cases`; direct: `julia --project=test test/runtests.jl unit`
 - Unknown tier names error with the valid list; per-file times and a sorted summary print at the end
 
@@ -23,24 +24,13 @@
 3. Load grids via `pkgdir(XCALibre, ...)`; `workgroupsize(mesh)` comes from `runtests.jl`
 
 ## Budget and conventions
-- CI, no coverage, one parallel job per tier (unit and cases on Julia 1.10 and the latest release, distributed on the latest release only). Job times, 1.10 / latest: unit ~13 / 15 min, cases ~10 / 13 min, distributed ~11 min; the slowest job sets the wall-clock. About 70% of test time is compilation, so cutting steps in a file rarely helps: cut distinct specialisations instead
-- Most unit files take seconds (solver-based checks such as test_crank_nicolson up to ~1 min); each case under ~15 s on a desktop CPU
+- CI, no coverage, one parallel job per tier (unit, cases and gate on Julia 1.10 and the latest release). Job times, 1.10 / latest: unit ~13 / 15 min, cases ~10 / 13 min, gate (CPU and MPI; MPI on the latest release only); the slowest job sets the wall-clock. About 70% of test time is compilation, so cutting steps in a file rarely helps: cut distinct specialisations instead
+- Most unit files take seconds; each case under ~15 s on a desktop CPU
 - Unit: tiny meshes, assert the property (exactness, conservation, sign, types)
 - Cases: assert physics (convergence, reference values), not just "it ran"
 
 ## Index (tier -> folder -> file)
-unit/Mesh: test_mesh_conversion (readers, writers), test_foam_padded_neighbour, test_mesh_reorder, test_face_orientation, test_bounding_box, test_boundary_distance (boundary face delta), test_unv2d_geometry (centroids, face geometry consistency)
-unit/IOFormats: test_foam_writer_unset_bcs
-unit/Multithread: test_kernel_index_pattern (source scan: `@index` bound on its own)
-unit/Preprocess: test_setFields (region initialisation)
-unit/Calculate: test_wall_distance, test_least_squares, test_venkat_limiter
-unit/Discretise: test_physical_boundary_conditions, test_laplace (analytic), test_neumann_sign, test_robin, test_nonorthogonal_flux (flux continuity), test_boundary_accumulation (deterministic sums), test_linear_upwind, test_lustdc, test_lustlu, test_crank_nicolson (temporal order)
-unit/Solve: test_smoothers, test_DILU, test_amg_freeze, test_AMG, test_AMG_matrices, test_xvector, test_bicgstab_shadow, test_krylov_breakdown, test_solve_warning, test_mixed_precision, test_stop_criterion (one stopping rule on every path), test_residual_parity (same outer residual on every linear-solve path), test_preconditioner_paths (preconditioner per solve path)
-unit/Solvers: test_reconstruct (face fluxes), test_potential_flow, test_run_continuation, test_compressible_mass_flux, test_consistent_coupling (SIMPLEC), test_dt_consistent_flux, test_periodic_mass_flux, test_film_dt_consistency
-unit/ModelPhysics: test_wall_function_* and test_wall_production_density (wall functions), test_viscosity_models, test_parallel_cell_updates, test_lke_diffusion, test_lke_production, test_omega_gradient_scheme, test_les_steady_error, test_transpose_stress, test_viscous_work, test_kinetic_energy_flux, test_thermo_psi_time, test_fluidProperties (NIST), test_turbulence_float_types
-unit/Postprocess: test_boundary_average (area weighting), test_field_average, test_field_rms, test_reynolds_stress, test_qcriterion_window, test_post_process_transient, test_post_process_steady, test_viscous_force_bcs, test_probe
+unit/Solvers: test_compressible_mass_flux, test_consistent_coupling (SIMPLEC)
 cases: test_2d_laplace_*, test_transient_verification_examples (runs examples/transient_verification/heat_decay.jl), test_adaptive_dt, test_*incompressible* (pitzdaily_LES: KEquation+Smagorinsky; transient_laminar_BFS: Euler+CrankNicolson), test_2d_taylor_couette_laminar, test_*compressible* (flatplate files hold viscosity/wall-BC variants), test_2d_godunov_supersonic_cylinder (+ _RANS), test_2d_multiphase_*, test_2d_EFM
-distributed: gate.jl (MPI gate: one 2-rank gate_session.jl including each file in its own module; test_halo, test_halo_subcomm and test_turbulence_sst_wallfn at 3 ranks, skipped unless `XCALIBRE_TEST_MAX_RANKS` >= 3, which CI sets). Other files and rank counts: `runtests_mpi.jl`
-
-## Not registered (known issues)
-- unit/ModelPhysics/test_mixture_multiphase.jl: needs `examples/0_GRIDS/unit_test_stage2.unv` (missing)
+gate: bcs (physical constraints, Neumann and Robin conditions, DirichletFunction face values and flux, boundary accumulation, periodic channel), gradients (LeastSquares exactness, boundary values, convergence, limiter bounds and Venkatakrishnan behaviour, float types, 0.7.2 forms), mesh (wall distance, bounding box and LES Empty distance, check_mesh, reordering, readers and OpenFOAM writer, face orientation, boundary distance, UNV2D geometry), fields_launch (broadcast, foreach_cell, launch!, initialise! from a function, setField regions, volume integrals; KernelView, capture check, allocations, launch settings, value types), operators (LinearUpwind/LUSTDC/LUSTLU sources and the viscous stress and work on every backend; Laplacian hand matrix, second-order scheme identities and boundedness, stress exactness, boundary-face gradients, periodic conservation, periodic pair face values and weights, Equation and Bindings), models (wall-function production and empty patches, bound! and ghosts, face compressibility, Sutherland viscosity, schedule independence, KOmegaLKE diffusivities and production, ∇ω scheme, viscous work, kinetic-energy flux and total temperature, film Δt independence, mixture slip, NIST equations of state, LES steady refusal and float types over every registered model), time (dt-mode contract of TimeStepControl, Crank-Nicolson order 2 for conduction, PISO and cpiso!, godunov! local time stepping, Clock, Runtime forms), linear_solvers (stopping rule, outer-residual parity, unconverged warnings and shadow-vector breakdowns over every solver, preconditioner and precision on every backend; smoothers; native AMG solves, settings, hierarchy and matrix-free oracles; path rules, DILU, XVector; PETSc GAMG/hypre mappings), algorithms (face-flux reconstruction, potential flow continuity and pref, periodic face flux, Δt-independent steady state, graded-mesh stability, non-orthogonal flux balance), driver (step! by step equals run!, step! with dt, continuation, stops on every rank, run!(model, config) twice and re-initialised fields, restart on MPI, algorithm contract, log files, divergence, compute_geometry!/update_geometry!/rebind!, SIGINT), io_postprocess (patch integrals by wall condition, wall shear stress, pressure force, area-weighted boundary average; FieldAverage, FieldRMS, ReynoldsStress, Qcriterion and Probe exact against recorded samples in one run, window conversion over every accumulator; OpenFOAM writer, FOAMCase read-back, migration and VTK refusal on MPI), distributed (partition invariants and partition files on the CPU; on MPI halo exchange, reductions, adjoint and communicators, offline/reader/keyed decompositions, unsupported combinations, migration, rank-invariant SIMPLE with ghosts, exchange rounds, allocations and inference, Float32 mesh, failures on some ranks), conventions (coding rules on src/ with a budget per rule that may only go down, `@index` bound alone included; in-memory meshes; test_scheme on every built-in scheme and on broken schemes; runs docs/templates/*.jl), fingerprints
+distributed (release tier): test_godunov_full (2, 3 ranks), test_gpu and test_gpu_godunov (2 GPU ranks), test_halo_subcomm (3 ranks: halos on a sub-communicator smaller than the world), test_scaling (1 2 4 8 ranks, spawns itself); helpers psimple_case, laplace_case, godunov_case

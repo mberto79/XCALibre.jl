@@ -372,7 +372,7 @@ function Solvers.restart_fields!(dm::DistributedMesh, model, restart::Union{Real
         end
         _read_uniform_time(joinpath(dir, "uniform", "time")), fields
     end
-    foreach(f -> sync!(f, dm, config), fields)
+    foreach(exchange!, fields)
     copyto!(config.runtime.dt, fill(eltype(config.runtime.dt)(t.deltaT), 1))
     restart_turbulence!(model.turbulence, model, config, t.value)
     t.index, t.value

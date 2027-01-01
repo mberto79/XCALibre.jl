@@ -34,7 +34,7 @@ Robin(name::Symbol; a=1.0, b=0.0, value=0.0) = begin
 end
 
 adapt_value(value::RobinValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     RobinValue(F(value.a), F(value.b), F(value.value))
 end
 

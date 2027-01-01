@@ -18,14 +18,17 @@ include("Discretise/Discretise.jl")
 include("Solve/Solve.jl")
 include("Simulate/Simulate.jl")
 include("Calculate/Calculate.jl")
+include("Equations/Equations.jl")
 include("IOFormats/IOFormats.jl")
 include("ModelPhysics/ModelPhysics.jl")
 include("Postprocess/Postprocess.jl")
 include("ReferenceFrames/ReferenceFrames.jl")
+include("Driver/Driver.jl")
 include("Solvers/Solvers.jl")
 include("Distribute/Distribute.jl")
 include("Preprocess/Preprocess.jl")
 include("Mesh/BlockMesher2D/BlockMesher2D.jl")
+include("Testing/Testing.jl")
 
 using Reexport
 @reexport using XCALibre.Multithread
@@ -36,10 +39,12 @@ using Reexport
 @reexport using XCALibre.Discretise
 @reexport using XCALibre.Solve
 @reexport using XCALibre.Calculate
+@reexport using XCALibre.Equations
 @reexport using XCALibre.ModelPhysics
 @reexport using XCALibre.Simulate
 @reexport using XCALibre.Postprocess
 @reexport using XCALibre.ReferenceFrames
+@reexport using XCALibre.Driver
 @reexport using XCALibre.Solvers
 @reexport using XCALibre.Distribute
 @reexport using XCALibre.Preprocess
@@ -51,6 +56,8 @@ using Reexport
 using StaticArrays, LinearAlgebra, SparseMatricesCSR, SparseArrays, LinearOperators
 using ProgressMeter, Printf, Adapt
 
-
+include("legacy_api.jl")
+include("deprecations.jl")
+include("precompile.jl")
 
 end # module

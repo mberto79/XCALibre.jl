@@ -3,7 +3,7 @@ using StaticArrays
 
 # Stokes' oscillating wall (piso!): the bottom wall of a periodic channel moves as u = sin(ωt)
 # through a DirichletFunction, so boundary values must be taken at the scheme's time level.
-# Error against CrankNicolson(1) at Δt/16 (no closed form for the start-up on a finite channel).
+# Error against CrankNicolson at Δt/16 (no closed form for the start-up on a finite channel).
 
 ny = 20  # Mesh: 2 × 20 cells, periodic in x
 points = [Point(0.0, 0.0, 0.0), Point(0.1, 0.0, 0.0), Point(0.0, 1.0, 0.0), Point(0.1, 1.0, 0.0)]
@@ -88,8 +88,8 @@ end
 
 # Scheme comparison: max error at t = tend against the reference, observed order
 dts = [0.01, 0.005, 0.0025, 0.00125]
-Ux_ref = run_case(CrankNicolson(1), dts[end]/16)
-time_schemes = ["Euler" => Euler, "CrankNicolson(1)" => CrankNicolson(1)]
+Ux_ref = run_case(CrankNicolson, dts[end]/16)
+time_schemes = ["Euler" => Euler, "CrankNicolson" => CrankNicolson]
 errors = Dict{String,Vector{Float64}}()
 orders = Dict{String,Vector{Float64}}()
 for (name, timeScheme) ∈ time_schemes

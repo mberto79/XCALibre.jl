@@ -3,10 +3,10 @@ module XCALibrePETScExt
 using XCALibre, MPI, PETSc
 using PETSc: LibPETSc
 using XCALibre.Distribute
-import XCALibre.Distribute: PETScSolver, passemble!, psolve!, psolve_transpose!, piterations,
+import XCALibre.Distribute: PETScSolver, passemble!, psolve!, psolve_transpose!, piterations, pconverged,
     _parallel_partition
 import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval
-import XCALibre.Mesh: _get_float
+import XCALibre.Multithread: value_type
 
 # NEW SECTION: PETSc.jl 0.4/0.5 compatibility
 
@@ -240,7 +240,7 @@ end
 # float_type/nzval: a MixedF32 solve selects the Float32 PETSc library and assembles
 # from a Float32 copy of the matrix values; fields stay in the mesh's float type
 function _petsc_solver(eqn, dmesh::DistributedMesh, setup;
-        comm=getfield(dmesh, :comm), petsc_options="", label="", float_type=_get_float(dmesh),
+        comm=getfield(dmesh, :comm), petsc_options="", label="", float_type=value_type(dmesh),
         nzval=nothing, report=true)
     petsc_options = _options_for(petsc_options, label)
     part = dmesh.partition
@@ -824,6 +824,7 @@ function _report_unconverged(s::XPETScSolver)
 end
 
 piterations(s::XPETScSolver) = Int(LibPETSc.KSPGetIterationNumber(s.petsclib, s.ksp))
+pconverged(s::XPETScSolver) = Integer(LibPETSc.KSPGetConvergedReason(s.petsclib, s.ksp)) > 0
 
 _broke_down(s::XPETScSolver) = LibPETSc.KSPGetConvergedReason(s.petsclib, s.ksp) ∈
     (LibPETSc.KSP_DIVERGED_BREAKDOWN, LibPETSc.KSP_DIVERGED_BREAKDOWN_BICG)
@@ -870,7 +871,7 @@ function _parallel_partition(dm::DistributedMesh, method, petsc_options)
         push!(rowptr, length(cols))
     end
     N, nnz = MPI.Allreduce([n, length(cols)], +, comm)
-    petsclib = _petsclib(_get_float(dm), nnz)
+    petsclib = _petsclib(value_type(dm), nnz)
     PETSc.initialize(petsclib; options=String.(split(petsc_options)))
     _petsc_has_pkg(petsclib, string(method)) || error("repartition: this PETSc build has no $method; " *
         "use a PETSc configured with it (conda-forge's petsc has parmetis and ptscotch)")

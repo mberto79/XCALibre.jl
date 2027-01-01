@@ -302,8 +302,7 @@ function extract_subdomain(mesh, parts, part::Integer; comm=MPI.COMM_WORLD, inde
 
     lmesh = _mesh_like(mesh,
         new_cells, new_cell_nodes, new_cell_faces, new_cell_neighbours, new_cell_nsign,
-        new_faces, new_face_nodes, new_boundaries, new_nodes, new_node_cells,
-        mesh.get_float, mesh.get_int, new_boundary_cellsID)
+        new_faces, new_face_nodes, new_boundaries, new_nodes, new_node_cells, new_boundary_cellsID)
 
     # global block renumbering: new id = part offset + position within part (orig order)
     l2g = GlobalInt[offs[parts[c]] + pos[c] for c ∈ local_cells]
@@ -336,9 +335,7 @@ function extract_subdomain(mesh, parts, part::Integer; comm=MPI.COMM_WORLD, inde
     foreach(f -> f2l[f] = 0, local_faces)
     foreach(nd -> n2l[nd] = 0, local_nodes)
 
-    # halo caches are lazily built on first sync! (per rank/backend) so a DistributedMesh can be
-    # MPI.send-ed intact and adapted to a GPU backend without shipping rank-local MPI state
-    DistributedMesh(lmesh, partition, procs, GlobalInt.(local_cells), GlobalInt.(local_faces), HaloCache(), comm)
+    DistributedMesh(lmesh, partition, procs, GlobalInt.(local_cells), GlobalInt.(local_faces), comm)
 end
 
 # NEW SECTION: entry points

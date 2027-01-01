@@ -32,7 +32,7 @@ end
 end
 
 function _amg_axpy!(hierarchy::AbstractAMGHierarchy, x, a, y)
-    _launch_amg_kernel!(hierarchy, _amg_axpy_kernel!, length(x), x, a, y)
+    launch!(_amg_axpy_kernel!, length(x), x, a, y)
     return x
 end
 
@@ -96,17 +96,17 @@ end
 end
 
 function _fill_amg!(hierarchy::AbstractAMGHierarchy, x, value)
-    _launch_amg_kernel!(hierarchy, _amg_fill_kernel!, length(x), x, value)
+    launch!(_amg_fill_kernel!, length(x), x, value)
     return x
 end
 
 function _copy_amg!(hierarchy::AbstractAMGHierarchy, dest, src)
-    _launch_amg_kernel!(hierarchy, _amg_copy_kernel!, length(dest), dest, src)
+    launch!(_amg_copy_kernel!, length(dest), dest, src)
     return dest
 end
 
 function _residual!(hierarchy::AMGHierarchy, r, A::AMGMatrixCSR, x, b)
-    _launch_amg_kernel!(hierarchy, _amg_csr_residual_kernel!, _m(A), r, _rowptr(A), _colval(A), _nzval(A), x, b)
+    launch!(_amg_csr_residual_kernel!, _m(A), r, _rowptr(A), _colval(A), _nzval(A), x, b)
     return r
 end
 
@@ -129,9 +129,7 @@ _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AM
 function _amg_jacobi!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AMGLevel, A::AMGMatrixCSR, b, loops)
     omega = _level_jacobi_omega(smoother, level)
     for _ in 1:loops
-        _launch_amg_kernel!(
-            hierarchy,
-            _amg_jacobi_step_kernel!,
+        launch!(_amg_jacobi_step_kernel!,
             length(level.x),
             level.tmp,
             level.x,
@@ -162,9 +160,7 @@ function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Chebyshe
         center, radius = _chebyshev_bounds(smoother, level)
         alpha = inv(center)
         _residual!(hierarchy, level.tmp, level.A, level.x, b)
-        _launch_amg_kernel!(
-            hierarchy,
-            _amg_chebyshev_first_step_kernel!,
+        launch!(_amg_chebyshev_first_step_kernel!,
             length(level.x),
             level.x,
             level.direction,
@@ -176,9 +172,7 @@ function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Chebyshe
             beta = (T(0.5) * radius * alpha)^2
             alpha = inv(center - beta / alpha)
             _residual!(hierarchy, level.tmp, level.A, level.x, b)
-            _launch_amg_kernel!(
-                hierarchy,
-                _amg_chebyshev_step_kernel!,
+            launch!(_amg_chebyshev_step_kernel!,
                 length(level.x),
                 level.x,
                 level.direction,

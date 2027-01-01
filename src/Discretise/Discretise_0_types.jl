@@ -1,22 +1,67 @@
 export AbstractScheme, AbstractBoundary
+export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-# export Constant, Linear, Upwind, LUST
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, LimitedLinearUpwind
-export BoundedUpwind
+export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind, TVD
+export FluxLimiter, VanLeer, MinMod, Superbee
+export Bounded, BoundedUpwind, bounded, unwrap
+export Orthogonal, Corrected, NoLimiter
 export SteadyState, Euler, CrankNicolson
 export Gauss, Midpoint, LeastSquares
 
 # SUPPORTED DISCRETISATION SCHEMES 
 
 abstract type AbstractScheme end
-# struct Constant <: AbstractScheme end
-struct Linear <: AbstractScheme end
-struct Upwind <: AbstractScheme end
-struct LUST <: AbstractScheme end
+abstract type TimeScheme <: AbstractScheme end
+abstract type InterpolationScheme <: AbstractScheme end
+@doc raw"""
+    ConvectionScheme
+
+Face values of a transported field ``\phi`` for the divergence term
+``\sum_f \dot{m}_f \phi_f``. A scheme writes the face value seen from the cell ``P`` of the
+matrix row, for the flux ``\dot{m}`` leaving ``P``, as implicit weights plus an explicit correction:
+
+``\phi_f = w_P \phi_P + w_N \phi_N + \delta_f``.
+
+Required: a singleton `struct MyScheme <: ConvectionScheme end` and
+`face_weights(::MyScheme, face, flux) -> (wP, wN)` with ``w_P + w_N = 1``.
+Optional: `has_correction(::MyScheme) = true` with `face_correction(::MyScheme, face, flux, c)`
+returning ``\delta_f``, and `requires(::MyScheme) = (CellGradient(),)` when the correction reads
+cell gradients. The assembly, the explicit face value (`face_value`), the `Bounded` wrapper and the
+boundary faces (upwind values unless the boundary condition has code for the scheme) come with it.
+Check a scheme with `XCALibre.Testing.test_scheme`; `docs/templates/scheme_template.jl` is a full example.
+"""
+abstract type ConvectionScheme <: InterpolationScheme end
+abstract type DiffusionScheme <: AbstractScheme end
+abstract type GradientScheme <: AbstractScheme end
+abstract type GradientLimiter <: AbstractScheme end
 
 @doc raw"""
-    LUSTDC <: AbstractScheme
+    Linear <: ConvectionScheme
+
+Linear interpolation, ``\phi_f = w \phi_P + (1 - w) \phi_N`` with the geometric weight ``w`` of
+the face. Second order on uniform meshes, unbounded.
+"""
+struct Linear <: ConvectionScheme end
+
+@doc raw"""
+    Upwind <: ConvectionScheme
+
+The upwind cell value, ``\phi_f = \phi_P`` for ``\dot{m} \ge 0`` and ``\phi_N`` otherwise. First
+order and bounded.
+"""
+struct Upwind <: ConvectionScheme end
+
+@doc raw"""
+    LUST <: ConvectionScheme
+
+Linear-upwind blend, ``\phi_f = \frac{3}{4}\phi_{lin} + \frac{1}{4}\phi_U``, fully implicit. See
+`LUSTDC` and `LUSTLU` for the deferred-correction forms.
+"""
+struct LUST <: ConvectionScheme end
+
+@doc raw"""
+    LUSTDC <: ConvectionScheme
 
 `LUST` in deferred-correction form. The matrix holds the upwind coefficients, so it stays
 diagonally dominant, and the face correction ``\frac{3}{4}(\phi_{lin} - \phi_U)`` is added
@@ -29,10 +74,10 @@ differ from `LUST` by ``O(\Delta t)`` and the stable time step is smaller; use `
 transient and LES runs. This is not OpenFOAM's `LUST`, which keeps the linear part implicit and
 corrects the remaining quarter explicitly with the upwind-cell gradient, as `LinearUpwind` does.
 """
-struct LUSTDC <: AbstractScheme end
+struct LUSTDC <: ConvectionScheme end
 
 @doc raw"""
-    LUSTLU <: AbstractScheme
+    LUSTLU <: ConvectionScheme
 
 `LUST` plus an explicit second-order correction of its upwind share, for transient and LES runs.
 The matrix holds the `LUST` coefficients (75 % linear, 25 % upwind), and the upwind quarter of the
@@ -41,43 +86,141 @@ face value is corrected explicitly with the gradient of the upwind cell, as in `
 ``\phi_f = \frac{3}{4}\phi_{lin} + \frac{1}{4}\left[\phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)\right]``.
 
 The face value is second order on any mesh and `LUST`'s first-order dissipation is removed. The
-gradient is supplied through the equation's operator, `Divergence{LUSTLU}(flux, phi, grad)`; the
-solvers pass the gradient of `U` (limited with `Schemes(limiter=...)`). Boundary faces take the
-`LUST` coefficients; periodic patches also get the correction. Without a gradient the scheme
-reduces to `LUST` (as in the film and multiphase solvers). It is not available for `he`.
+cell gradient is required (limited with `Schemes(limiter=...)`); an `Equation` binds it. Boundary
+faces take the `LUST` coefficients; periodic patches also get the correction.
 """
-struct LUSTLU <: AbstractScheme end
+struct LUSTLU <: ConvectionScheme end
 
 @doc raw"""
-    LinearUpwind <: AbstractScheme
+    LinearUpwind <: ConvectionScheme
 
 Second-order upwind divergence scheme. The matrix holds the upwind coefficients and the face
 value is corrected explicitly (deferred correction) with the gradient of the upwind cell,
-``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``. The gradient is
-supplied through the equation's operator, `Divergence{LinearUpwind}(flux, phi, grad)`; the
-solvers pass the gradient of `U` (limited with `Schemes(limiter=...)`). Boundary faces use
-upwind values. Without a gradient the scheme reduces to `Upwind`.
+``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``. The cell gradient is
+required (limited with `Schemes(limiter=...)`); an `Equation` binds it. Boundary faces use
+upwind values.
 """
-struct LinearUpwind <: AbstractScheme end
+struct LinearUpwind <: ConvectionScheme end
 
 @doc raw"""
-    LimitedLinearUpwind <: AbstractScheme
+    FluxLimiter
 
-Bounded form of `LinearUpwind`. The face correction ``\delta`` is limited per face with the
-downwind value, ``0 \le \delta/\Delta \le \min(r, 1)``, where ``\Delta = \phi_D - \phi_U`` and
-``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta - 1``. The face value then lies
-between the upwind and downwind values and local extrema are convected with upwind values. Steady
-solutions stay bounded on regular meshes, and over- and undershoots are much reduced on irregular
-ones. The limiter is inactive for linear fields on uniform meshes (``r = 1``) and reduces the
-scheme to first order at extrema and discontinuities.
+A limiter function ``\psi(r)`` of the ratio ``r`` of consecutive differences, used by `TVD` and
+`MUSCL`. A limiter is a singleton `struct MyLimiter <: FluxLimiter end` with
+`limiter_value(::MyLimiter, r)`; it is TVD when ``0 \le \psi(r) \le \min(2r, 2)``.
 """
-struct LimitedLinearUpwind <: AbstractScheme end
-struct BoundedUpwind <: AbstractScheme end
-struct Gauss <: AbstractScheme end
-struct Midpoint <: AbstractScheme end
+abstract type FluxLimiter end
+
+@doc raw"""Van Leer limiter: ``\psi(r) = (r + |r|)/(1 + |r|)``."""
+struct VanLeer <: FluxLimiter end
+
+@doc raw"""MinMod limiter (most diffusive TVD): ``\psi(r) = \max(0, \min(1, r))``."""
+struct MinMod <: FluxLimiter end
+
+@doc raw"""Superbee limiter (least diffusive TVD): ``\psi(r) = \max(0, \min(2r, 1), \min(r, 2))``."""
+struct Superbee <: FluxLimiter end
 
 @doc raw"""
-    LeastSquares <: AbstractScheme
+    TVD(limiter::FluxLimiter)
+
+Total variation diminishing convection scheme, e.g. `TVD(VanLeer())`. With the upwind and downwind
+cells ``U`` and ``D`` and ``\Delta = \phi_D - \phi_U``, the face value is
+``\phi_f = \phi_U + \frac{1}{2}\psi(r)\Delta`` with
+``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta - 1``, the ratio of `Limited`.
+It lies between ``\phi_U`` and ``\phi_D`` and is second order on smooth fields away from extrema.
+The matrix holds the upwind coefficients and the limited part is added explicitly, so the cell
+gradient is required.
+"""
+struct TVD{L<:FluxLimiter} <: ConvectionScheme
+    limiter::L
+end
+
+@doc raw"""
+    Limited(scheme::ConvectionScheme)
+
+The face value of `scheme` limited per face with the downwind value. With the upwind and downwind
+cells ``U`` and ``D``, ``\Delta = \phi_D - \phi_U`` and ``\delta = \phi_f - \phi_U``, the face value
+is kept in ``0 \le \delta/\Delta \le \min(r, 1)``, where
+``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta - 1``. It then lies between the
+upwind and downwind values and local extrema are convected with upwind values. Steady solutions stay
+bounded on regular meshes, and over- and undershoots are much reduced on irregular ones. The limit is
+inactive for linear fields on uniform meshes (``r = 1``). The matrix is that of `scheme`; the limited
+part is added explicitly, so the cell gradient is required. `Limited(Bounded(s))` is
+`Bounded(Limited(s))`.
+"""
+struct Limited{S<:ConvectionScheme} <: ConvectionScheme
+    scheme::S
+end
+
+"""
+    LimitedLinearUpwind
+
+`Limited(LinearUpwind())`: the `LinearUpwind` correction kept between the upwind and downwind values.
+"""
+const LimitedLinearUpwind = Limited{LinearUpwind}
+LimitedLinearUpwind() = Limited(LinearUpwind())
+
+@doc raw"""
+    Bounded(scheme::ConvectionScheme)
+
+The convection scheme `scheme` minus ``\phi_P \sum_f \dot{m}_f``, the continuity error of the face
+fluxes times the cell value, added to the diagonal. Face values
+are those of `scheme`. Meant for steady runs, where the fluxes satisfy continuity only at
+convergence. `Bounded(Upwind())` is `BoundedUpwind()`.
+"""
+struct Bounded{S<:ConvectionScheme} <: ConvectionScheme
+    scheme::S
+end
+const BoundedUpwind = Bounded{Upwind}
+BoundedUpwind() = Bounded(Upwind())
+Limited(b::Bounded) = Bounded(Limited(b.scheme))
+
+@doc raw"""
+    bounded(scheme::ConvectionScheme)
+
+`true` for a `Bounded` scheme, whose matrix carries ``-\sum_f \dot{m}_f`` on the diagonal.
+"""
+bounded(::ConvectionScheme) = false
+bounded(::Bounded) = true
+
+"""
+    unwrap(scheme::ConvectionScheme)
+
+The scheme inside the wrappers `Bounded` and `Limited`; any other scheme is returned as it is.
+"""
+unwrap(s::ConvectionScheme) = s
+unwrap(b::Bounded) = unwrap(b.scheme)
+unwrap(l::Limited) = unwrap(l.scheme)
+
+@doc raw"""
+    Orthogonal()
+
+Laplacian scheme without non-orthogonal correction: the face gradient is ``(\phi_N - \phi_P)/|\mathbf{d}|``
+projected on the face normal.
+"""
+struct Orthogonal <: DiffusionScheme end
+
+"""
+    Corrected()
+
+Laplacian scheme with explicit non-orthogonal correction. A pressure equation is corrected in every
+solve, from the gradient of the current iterate; `ncorrectors` in `run!` adds passes that converge the
+correction within the solve. Other equations take the orthogonal part only.
+"""
+struct Corrected <: DiffusionScheme end
+
+struct Gauss <: GradientScheme end
+struct Midpoint <: GradientScheme end
+
+"""
+    NoLimiter()
+
+Gradient limiter that leaves the gradient unchanged (the default).
+"""
+struct NoLimiter <: GradientLimiter end
+
+@doc raw"""
+    LeastSquares <: GradientScheme
 
 Gradient scheme, selected with `Schemes(gradient=LeastSquares)`. The gradient of a cell is the
 weighted least-squares fit ``\min \sum_f w_f (\phi_f - \phi_P - \nabla\phi\cdot\mathbf{d}_f)^2``
@@ -87,26 +230,23 @@ over its faces, with ``\mathbf{d}_f`` the vector from the cell centre to the nei
 linear fields on any mesh, skewed or stretched, where `Gauss` is not, and is computed cell by
 cell from a 3 x 3 normal matrix inverted once per `Grad`.
 """
-struct LeastSquares <: AbstractScheme end
-struct SteadyState <: AbstractScheme end 
-struct Euler <: AbstractScheme end 
+struct LeastSquares <: GradientScheme end
+struct SteadyState <: TimeScheme end
+struct Euler <: TimeScheme end
 """
-    CrankNicolson(ψ=0.9)
+    CrankNicolson(ψ=1)
 
 Crank-Nicolson time scheme in trapezoidal form, with every other term of the equation at tⁿ⁺¹:
 the Time term is the time derivative at tⁿ⁺¹, ddtⁿ⁺¹ = (1 + ψ)(xⁿ⁺¹ - xⁿ)/Δt - ψ ddtⁿ, where
 ddtⁿ is kept from the previous step. `ψ = 1` is the second-order trapezoidal rule, `ψ = 0` is
-backward Euler, and values in between are first order but damp the oscillations the trapezoidal
-rule leaves undamped: with `ψ = 1` the pressure can alternate from step to step by many times its
-value. `CrankNicolson` without arguments is `CrankNicolson(0.9)`. The first time step of a run is
-a backward-Euler step.
+backward Euler, and values in between damp the oscillations the trapezoidal rule leaves
+undamped. `CrankNicolson` without arguments is `CrankNicolson(1)`. The first time step of a run
+is a backward-Euler step.
 """
-struct CrankNicolson <: AbstractScheme
+struct CrankNicolson <: TimeScheme
     ψ::Float64
 end
-CrankNicolson() = CrankNicolson(0.9)
-crank_nicolson_coefficient(::Type{CrankNicolson}) = CrankNicolson().ψ
-crank_nicolson_coefficient(c::CrankNicolson) = c.ψ
+CrankNicolson() = CrankNicolson(1.0)
 
 
 # SUPPORTED BOUNDARY CONDITIONS 
@@ -116,6 +256,10 @@ abstract type AbstractDirichlet <: AbstractBoundary end
 abstract type AbstractNeumann <: AbstractBoundary end
 abstract type AbstractWallFunction <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
+
+# a connection pairs the faces of two patches (periodic.jl); stage 12 moves the pairs to the mesh
+connection(bc) = nothing # (faces, partner faces, transform) on the patch that owns the pairs
+is_connection(bc) = false # true on both patches of a pair
 
 y_plus_laminar(E, kappa) = begin
     yL = 11.0; for i ∈ 1:10; yL = log(max(yL*E, 1.0))/kappa; end
@@ -130,7 +274,7 @@ struct KWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure KWallFunction
 
-@kwdef struct KWallFunctionValue{F<:AbstractFloat}
+@kwdef struct KWallFunctionValue{F<:Real}
     kappa::F
     beta1::F
     cmu::F
@@ -141,7 +285,7 @@ end
 Adapt.@adapt_structure KWallFunctionValue
 
 adapt_value(value::KWallFunctionValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; kappa, beta1, cmu, B, E, yPlusLam) = value
     KWallFunctionValue{F}(
             kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
@@ -160,7 +304,7 @@ struct OmegaWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure OmegaWallFunction
 
-@kwdef struct OmegaWallFunctionValue{F<:AbstractFloat}
+@kwdef struct OmegaWallFunctionValue{F<:Real}
     kappa::F
     beta1::F
     cmu::F
@@ -171,7 +315,7 @@ end
 Adapt.@adapt_structure OmegaWallFunctionValue
 
 adapt_value(value::OmegaWallFunctionValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; kappa, beta1, cmu, B, E, yPlusLam) = value
     OmegaWallFunctionValue{F}(
             kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
@@ -194,7 +338,7 @@ struct NutWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure NutWallFunction
 
-@kwdef struct NutWallFunctionValue{F<:AbstractFloat}
+@kwdef struct NutWallFunctionValue{F<:Real}
     kappa::F
     beta1::F
     cmu::F
@@ -205,7 +349,7 @@ end
 Adapt.Adapt.@adapt_structure NutWallFunctionValue
 
 adapt_value(value::NutWallFunctionValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; kappa, beta1, cmu, B, E, yPlusLam) = value
     NutWallFunctionValue{F}(
             kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
@@ -224,7 +368,7 @@ struct NutMixingLengthWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure NutMixingLengthWallFunction
 
-@kwdef struct NutMixingLengthWallFunctionValue{F<:AbstractFloat}
+@kwdef struct NutMixingLengthWallFunctionValue{F<:Real}
     kappa::F
     E::F
     yPlusLam::F
@@ -232,7 +376,7 @@ end
 Adapt.@adapt_structure NutMixingLengthWallFunctionValue
 
 adapt_value(value::NutMixingLengthWallFunctionValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; kappa, E, yPlusLam) = value
     NutMixingLengthWallFunctionValue{F}(kappa=kappa, E=E, yPlusLam=yPlusLam)
 end

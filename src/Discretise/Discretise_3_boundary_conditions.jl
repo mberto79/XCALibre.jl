@@ -9,24 +9,21 @@
     z, z
 end
 
-# second-order upwind: boundary faces take upwind values, so every condition reuses its Upwind method
+# a convection scheme without boundary code of its own takes upwind values on boundary faces
+# (bounded upwind for Bounded), so every condition reuses its Upwind method
 @inline (bc::AbstractBoundary)(
     term::Operator{F,P,I,Divergence{S}}, colval, rowptr, nzval, cellID, zcellID,
     cells, faces, fID, i, component, time
-    ) where {F,P,I,S<:SecondOrderUpwind} = bc(
-        _upwind(term), colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)
+    ) where {F,P,I,S<:ConvectionScheme} = _upwind_boundary(term.type.scheme, bc,
+        term, colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)
+@inline _upwind_boundary(s, bc, term, args...) = bc(_upwind(term), args...)
+# a condition with no Upwind method itself: the method error, not a recursion
+_upwind_boundary(::Union{Upwind,Bounded{Upwind}}, bc, term, args...) = throw(MethodError(bc, (term, args...)))
 
-# LUSTDC: boundary faces take the LUST coefficients, so the converged state is that of LUST
+# LUSTDC and LUSTLU: boundary faces take the LUST coefficients, so LUSTDC converges to LUST (periodic
+# patches add the LUSTLU correction, periodic.jl)
 @inline (bc::AbstractBoundary)(
-    term::Operator{F,P,I,Divergence{LUSTDC}}, colval, rowptr, nzval, cellID, zcellID,
-    cells, faces, fID, i, component, time
-    ) where {F,P,I} = bc(
-        Operator(term.flux, term.phi, term.sign, Divergence{LUST}()),
-        colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)
-
-# LUSTLU: boundary faces take the LUST coefficients (periodic patches add the correction, periodic.jl)
-@inline (bc::AbstractBoundary)(
-    term::Operator{F,P,I,Divergence{LUSTLU}}, colval, rowptr, nzval, cellID, zcellID,
+    term::Operator{F,P,I,<:Divergence{<:Union{LUSTDC,LUSTLU}}}, colval, rowptr, nzval, cellID, zcellID,
     cells, faces, fID, i, component, time
     ) where {F,P,I} = bc(
         _lust(term), colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)

@@ -1,7 +1,6 @@
 export Periodic, PeriodicParent, PeriodicConnectivity
 export construct_periodic
 export LinearTransform
-export adjust_boundary!
 import XCALibre.ModelFramework._extend_matrix
 
 abstract type AbstractPeriodic <: AbstractPhysicalConstraint end
@@ -48,7 +47,7 @@ Adapt.Adapt.@adapt_structure LinearTransform
 
 adapt_value(value::PeriodicValue, mesh) = begin
     I = _get_int(mesh)
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; patchID, transform, face_map, isparent)  = value
     (; distance) = transform
     @allowscalar PeriodicValue(
@@ -110,7 +109,7 @@ function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1
 
     # empty patch pair (distributed rank owning no periodic faces) → no-op BCs
     if nfaces == 0
-        F = _get_float(mesh)
+        F = value_type(mesh)
         transform = LinearTransform(SVector{3,F}(0, 0, 0))
         values1 = PeriodicValue(
             patchID=idx2, transform=transform, face_map=_get_int(mesh)[], isparent=true)
@@ -203,16 +202,6 @@ function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1
         else
             error("Periodic mismatch at Face $i. \nTarget: $target_pt \nNo match found closer than tolerance $tol")
         end
-        
-        # Map back to Global IDs      
-        orig_local_idx1 = p1_idx[i]
-        orig_local_idx2 = p2_idx[best_match_idx]
-        
-        global_id1 = global_ids1[orig_local_idx1]
-        global_id2 = global_ids2[orig_local_idx2]
-        
-        faceAddress1[orig_local_idx1] = global_id2
-        faceAddress2[orig_local_idx2] = global_id1
     end
 
     # Construct periodic boundaries and adapt to target backend
@@ -265,6 +254,43 @@ function periodic_matrix_connectivity(BC::PeriodicParent, mesh)
     return i, j
 end
 
+# NEW SECTION: connection data
+
+connection(bc::PeriodicParent) = (bc.IDs_range, bc.value.face_map, bc.value.transform)
+is_connection(::AbstractPeriodic) = true
+
+# |E_f| and the cell distance Δ of a face pair, as in the periodic Laplacian
+@inline function connection_distance(faces, cells, fID, cID, pcID, transform)
+    Sf = faces.area[fID]*faces.normal[fID]
+    e = faces.e[fID]
+    Ef = ((Sf⋅Sf)/(Sf⋅e))*e
+    norm(Ef), norm((cells.centre[pcID] - transform.distance) - cells.centre[cID])
+end
+
+# a face pair seen from the parent cell P (face fID) as an interior face to the cell across N, moved back by
+# `transform`: the properties of `OrientedFace`, with the weight defined as for an interior face
+struct ConnectionFace{FS,CS,I,C,T}
+    faces::FS
+    cells::CS
+    fID::I
+    P::C
+    N::C
+    transform::T
+end
+@inline Base.getproperty(f::ConnectionFace, s::Symbol) = _pair_property(f, Val(s))
+@inline _centre_N(f) = getfield(f, :cells).centre[getfield(f, :N)] - getfield(f, :transform).distance
+@inline _face_centre(f) = getfield(f, :faces).centre[getfield(f, :fID)]
+@inline _centre_P(f) = getfield(f, :cells).centre[getfield(f, :P)]
+@inline _normal(f) = getfield(f, :faces).normal[getfield(f, :fID)]
+@inline _pair_property(f, ::Val{:dP}) = _face_centre(f) - _centre_P(f)
+@inline _pair_property(f, ::Val{:dN}) = _face_centre(f) - _centre_N(f)
+@inline _pair_property(f, ::Val{:dPN}) = _centre_N(f) - _centre_P(f)
+@inline _pair_property(f, ::Val{:normal}) = _normal(f)
+@inline _pair_property(f, ::Val{:area}) = getfield(f, :faces).area[getfield(f, :fID)]
+# no getproperty inside: nested getproperty calls defeat GPU inference
+@inline _pair_property(f, ::Val{:weight}) =
+    weight_delta_e(_face_centre(f) - _centre_P(f), _face_centre(f) - _centre_N(f), _centre_N(f) - _centre_P(f), _normal(f))[1]
+
 # the parent face and cell of the pair, and the cell across, seen from either patch
 @inline function _periodic_pair(bc::AbstractPeriodic, faces, cellID, fID, i)
     pfID = bc.value.face_map[i] # face on the other side
@@ -285,14 +311,9 @@ end
     end
 end
 
-# linear interpolation weights of the parent cell (w) and the cell across (wn) at the parent face
-@inline function _periodic_weights(bc, cells, faces, fP, cP, cC)
-    C1 = cells.centre[cP]
-    C2 = cells.centre[cC] - bc.value.transform.distance
-    n = faces.normal[fP]
-    wn = ((faces.centre[fP] - C1)⋅n)/((C2 - C1)⋅n)
-    one(wn) - wn, wn
-end
+# linear interpolation weights of the parent cell and the cell across at the parent face
+@inline _periodic_weights(bc, cells, faces, fP, cP, cC) =
+    face_weights(Linear(), ConnectionFace(faces, cells, fP, cP, cC, bc.value.transform), nothing)
 
 @define_boundary Union{PeriodicParent,Periodic} Laplacian{Linear} begin
     fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
@@ -359,8 +380,6 @@ end
     ap, bp + _periodic_lustlu_source(bc, term, term.grad, cells, faces, cellID, fID, i, component)
 end
 
-_periodic_lustlu_source(bc, term, grad::Nothing, cells::AbstractVector{<:Cell{TF}}, faces, cellID, fID, i, component) where TF = zero(TF)
-
 @inline function _periodic_lustlu_source(
     bc, term, grad, cells::AbstractVector{<:Cell{TF}}, faces, cellID, fID, i, component) where TF
     pfID = bc.value.face_map[i] # face on the other side
@@ -369,7 +388,7 @@ _periodic_lustlu_source(bc, term, grad::Nothing, cells::AbstractVector{<:Cell{TF
     fP, cP, fC, cC = isparent ? (fID, cellID, pfID, pcellID) : (pfID, pcellID, fID, cellID)
     flux = term.sign*term.flux[fP] # out of the parent cell
     fU, uID = flux > zero(flux) ? (fP, cP) : (fC, cC)
-    δ = _component(_reconstruct(grad[uID], faces.centre[fU] - cells.centre[uID]), component)
+    δ = _component(reconstruct(grad[uID], faces.centre[fU] - cells.centre[uID]), component)
     source = -flux*TF(0.25)*δ # into the parent cell
     isparent ? source : -source
 end

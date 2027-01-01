@@ -58,9 +58,9 @@ function patch_and_faces_IDs(BC, mesh)
     error(""""$(BC.ID)" is not a recognised boundary name""")
 end
 
-adapt_value(value::Number, mesh) = _get_float(mesh)(value)
+adapt_value(value::Number, mesh) = value_type(mesh)(value)
 adapt_value(value::Vector, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     @assert length(value) == 3 "Vectors must have 3 components"
     SVector{3,F}(value)
 end

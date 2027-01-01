@@ -20,12 +20,9 @@ function correct!(eqn::ScalarEquation{I,F}, term, corr_flux::FaceScalarField{I,F
     end
 end
 
-function nonorthogonal_correction!(
-    tgrad::Grad{S,I,F}, gradf::FaceVectorField{I,F}, phif::FaceScalarField{I,F}, BCs
-    ) where {S,I,F}
-    (; phi) = tgrad
-    grad!(tgrad, phif, phi, time, BCs)
-    interpolate!(get_scheme(tgrad), gradf, tgrad, BCs)
+function nonorthogonal_correction!(tgrad::Grad, gradf::FaceVectorField, phif::FaceScalarField)
+    grad!(tgrad)
+    interpolate!(get_scheme(tgrad), gradf, tgrad, tgrad.bcs)
     nonorthogonal_flux!(phif, gradf)
 end
 

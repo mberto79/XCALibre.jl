@@ -13,7 +13,7 @@ struct CNState{F,A,S,V,C}
 end
 Adapt.@adapt_structure CNState
 
-# host-side record of the current step; kernels receive the operator without it (`_kernel_type`)
+# host-side record of the current step; kernels receive the operator without it
 struct HostClock
     v::Vector{Float64}
 end
@@ -30,18 +30,16 @@ function _cn_operator(ψ, phi)
     mesh = phi.mesh
     source = _level_like(phi, mesh)
     arrays() = map(similar, _components(source))
-    F = _get_float(mesh)
+    F = value_type(mesh)
     backend = _get_backend(mesh)
     factor = KernelAbstractions.ones(backend, F, 1)
     state = CNState(F(ψ), arrays(), arrays(), source, factor, HostClock([NaN, NaN, NaN]))
     Time{CrankNicolson,typeof(state)}(state)
 end
-ModelFramework.time_operator(T::Type{CrankNicolson}, phi) = _cn_operator(crank_nicolson_coefficient(T), phi)
-ModelFramework.time_operator(T::CrankNicolson, phi) = _cn_operator(crank_nicolson_coefficient(T), phi)
+ModelFramework.time_operator(T::CrankNicolson, phi) = _cn_operator(T.ψ, phi)
 
 # kernels read only 1 + c from a Crank-Nicolson Time term
-_kernel_type(t) = t
-_kernel_type(t::Time{CrankNicolson,<:CNState}) = Time{CrankNicolson,typeof(t.state.factor)}(t.state.factor)
+Adapt.adapt_structure(::KernelView, t::Time{CrankNicolson,<:CNState}) = Time{CrankNicolson,typeof(t.state.factor)}(t.state.factor)
 
 """
     time_level!(term, prev, rho_prev, time, config)

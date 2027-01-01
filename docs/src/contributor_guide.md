@@ -101,6 +101,29 @@ All fields behave (mostly) like regular arrays and can be indexed using the stan
 
 
 
+## Kernel launches
+---
+
+Code that loops over cells or faces runs as one kernel on the backend of its arguments. Two calls cover most cases:
+
+* `foreach_cell(f, field)` and `foreach_face(f, field)` call `f(i)` for every cell or face of `field`. Write `f` as a `do i` block; the fields it captures reach the kernel without their mesh.
+* `launch!(kernel, n, args...)` runs a `KernelAbstractions` kernel over `1:n` on the backend its array and field arguments share (static arrays and ranges carry none; arguments on different backends are an error). Fields passed as arguments are stripped of their mesh, and a `Grad` arrives as its result.
+
+```julia
+foreach_cell(nut) do i
+    nut[i] = k[i]/omega[i]
+end
+```
+
+Both reject a captured variable that is reassigned after capture (a `Core.Box`) or a captured mesh, with an error that names it; the check is resolved from the types, so it costs nothing per launch. The workgroup size comes from the `Hardware` of the run, so neither call takes a backend or a workgroup. Each call synchronises its backend before returning, so no code calls `synchronize` by hand; framework operations that hand device buffers to MPI synchronise themselves rather than rely on this.
+
+```@docs; canonical=false
+launch!
+foreach_cell
+```
+
+On a distributed mesh, framework operations (`solve!`, `grad!`, `relax!`, `H!`, `inverse_diagonal!`, `bound!`) exchange the ghost cells of their results themselves. A hand-written kernel that fills a field on owned cells only, and is followed by a read of neighbour values, calls `exchange!(field)` (a field, or a `(scalar, vector)` tuple sent as one message); it does nothing on a serial mesh.
+
 ## Boundary conditions
 ---
 
@@ -134,12 +157,79 @@ end
 
 A constraint is one of two kinds, defined next to the solver that needs it:
 
-* `CourantCriterion`: implements `courant_rate!(rate, criterion, model, config)`, filling the cell rates λ (1/s) such that the cell Courant number is λ·dt. It is held to `mode.maxCo` unless it specialises `target_courant(criterion, mode)` (`InterfaceCo` uses `maxAlphaCo`).
+* `CourantCriterion`: implements `courant_rate!(rate, criterion, model, config)`, filling the cell rates λ (1/s) such that the cell Courant number is λ·dt. It is held to `mode.maxCo` unless it specialises `target_courant(criterion, mode)` (`InterfaceCo` uses `maxAlphaCo`). A criterion over face fluxes subtypes `FluxCourant` and gives only `face_flux(c, fID)` (≥ 0) and, optionally, `cell_weight(c, cID)`: its rate is ½ w Σ|F_f|/V, which equals the convective rate |U|/Δx for a uniform flow through a uniform cell (`InterfaceCo`, `FilmCo`).
 * `TimeStepLimit`: implements `max_time_step(limit, model, config)`, an upper bound on `dt` applied in every mode, fixed `dt` included (the film capillary limit).
 
-The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `nothing` (a number was given: fixed `dt`), `AdaptiveTimeStepping`, `LocalTimeStepping`, or any subtype of `XCALibre.Solve.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, config, iteration)` and sets the new step with `set_time_step!(ctrl, dt, config)`. The first step is `XCALibre.Solve.initial_time_step(mode)`, which reads the mode's `dt` field unless specialised. Steady solvers call `check_steady_runtime(model, runtime)`, which rejects a mode and warns on a non-integer `time_step`.
+The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `nothing` (a number was given: fixed `dt`), `AdaptiveTimeStepping`, `LocalTimeStepping`, or any subtype of `XCALibre.Solve.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, config, iteration)` and sets the new step with `set_time_step!(ctrl, dt)`. The first step is `XCALibre.Solve.initial_time_step(mode)`, which reads the mode's `dt` field unless specialised. Steady solvers call `check_steady_runtime(model, runtime)`, which rejects a mode and warns on a non-integer `time_step`.
 
 Under `AdaptiveTimeStepping` the next step is `dt·clamp(min_k(Co_k^target/Co_k), minShrink, maxGrow)`. Explicit solvers pass `explicit=true`: the shrink is not clamped, so `dt` never exceeds the stability limit, and `LocalTimeStepping` is allowed (one criterion, then `cell_time_step(dt_control)` holds the per-cell steps). `monitor=false` skips the Courant numbers under a fixed `dt` when the solver does not report them. The rates are reduced over owned cells with `global_max`, which is the identity on a serial mesh, so the same code runs on solvers that are not yet distributed.
+
+## Defining and solving equations
+
+Solvers and models describe each transport equation once, at set-up, and bind it with `Equation`; the loop then calls `solve!`. A term without a scheme takes the one in the `Schemes` of the unknown:
+
+```julia
+bindings = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
+∇p = bind!(bindings, grad(p))     # same object wherever grad(p) is asked for
+∇U = bind!(bindings, grad(U))
+U_eqn = Equation(Time(U) + Divergence(mdotf, U) - ViscousStress(nueff, U) == 0;
+    name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime, bindings)
+p_eqn = Equation(-Laplacian(rDf, p) == -Source(divHv);
+    name=:p, mesh, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
+    relaxation=Explicit(), correctors=ncorrectors, grad=∇p)
+
+solve!(U_eqn, -∇p)    # assemble, relax the matrix, solve; returns SolveStats per component
+solve!(p_eqn)         # ncorrectors + 1 passes, each with the Corrected() non-orthogonal correction from ∇p refreshed before it
+relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solve!; final=true takes final_relax (default 1)
+```
+
+- Matrix relaxation: `DiagonalDominance()` (default) raises each diagonal to ``\max(|a_P|, \sum|a_N|)/\alpha``; `Implicit()` uses ``a_P/\alpha``; `Explicit()` leaves the matrix alone and `relax!` blends the solution instead; `nothing` relaxes neither (an equation solved to convergence each time, such as heat conduction).
+- `ViscousStress(μ, U)` is ``\nabla\cdot(\mu\nabla U) + \nabla\cdot(\mu(\nabla U)^T)``: the first part is implicit, the second an explicit source computed once per time step from the bound gradient of `U`.
+- `Bindings` makes the `grad`, `face` and `div` descriptions into bound objects. Two gradient requests are the same object when they name the same field, gradient scheme and limiter; `grad(φ; limited=false)` is the raw gradient (`NoLimiter()`), and a limited gradient bound after it limits a copy of it, so both come from one computation: `grad!` of the limited one copies and limits without computing the raw one, so its owner refreshes the raw one first (`grad!(∇k); grad!(∇kc)`). A convection scheme that needs a gradient uses the bound one, which its owner refreshes, or the equation binds its own and refreshes it (after its raw one, if declared) before each assembly.
+- The code that changes a field refreshes its shared gradient; `grad!` always computes and nothing is tracked. `pressure_correction!` refreshes ∇p after relaxing p, and the solver refreshes the bound ∇U right after the velocity correction (its face values are `momentum.Uf`). Turbulence models read ∇U; a model computes the gradients of its own fields where it uses them. The driver computes no gradient.
+- A gradient that feeds a face value (a convection correction, a MUSCL state, any ``\phi_P + \nabla\phi \cdot \mathbf{d}``) takes the limiter of its field's `Schemes`: bind it with `grad(φ)` or build it with `Grad(φ, schemes.φ; ...)`. Gradients read only at cells (sources, cross-diffusion, the wall distance, post-processed fields) take what their use needs, often the raw gradient.
+- Errors are raised at bind: more than one `Time` term, terms on different unknowns, `correctors > 0` with an `Orthogonal()` Laplacian or without `grad=`. `relax!` on an equation that is not `Explicit()`, or twice without a solve, is an error.
+- `show(eqn)` prints the equation, its schemes, boundary conditions and solver settings, and the residuals of the last solve. `assemble!`, `relax_matrix!` and `linsolve!` run the steps of `solve!` one at a time.
+
+## Implementing new convection schemes
+
+A convection scheme gives the face value of the transported field seen from the cell ``P`` of the matrix row, for the flux ``\dot{m}`` leaving ``P``: ``\phi_f = w_P \phi_P + w_N \phi_N + \delta_f``. A new scheme is a singleton type and a few methods (see `?ConvectionScheme`):
+
+- `face_weights(::MyScheme, face, flux) -> (wP, wN)`, required, with ``w_P + w_N = 1``.
+- `has_correction(::MyScheme) = true` and `face_correction(::MyScheme, face, flux, c)` for an explicit (deferred) part ``\delta_f``.
+- `requires(::MyScheme) = (CellGradient(),)` when the correction reads `c.∇φ_owner` or `c.∇φ_neighbour`; the equation then binds the gradient for the `Divergence` term and refreshes it.
+
+Assembly, explicit face values (`face_value`), the `Bounded` wrapper and boundary faces (upwind values unless a boundary condition has code for the scheme) need nothing more. `docs/templates/scheme_template.jl` writes QUICK this way. Check a scheme with the conformance tests:
+
+```julia
+using XCALibre.Testing
+test_scheme(MyScheme())      # contract, consistency, assembly, order, Float32, no allocations
+```
+
+`XCALibre.Testing` also builds meshes in memory (`test_mesh_2d`, `test_mesh_3d`) and runs the coding rules of the CI on a file or folder (`check_conventions`).
+
+## Implementing new algorithms
+
+An algorithm (SIMPLE, PISO, ...) is the numerical content of one iteration; the driver, `run!(sim)`, owns the loop, the clock, the run log, stops and output. An algorithm is a struct of options, a subtype of `AbstractAlgorithm`, with these methods (from `XCALibre.Driver`; `?AbstractAlgorithm` has the contract):
+
+- `built_on(::Type{<:MyAlgorithm})`: the part of `Physics` it solves (`:flow`, `:energy`).
+- `setup(algorithm, state)`: equations and work arrays, built once; returns a `NamedTuple`. `state.model` and `state.config` are the case's `Physics` and `Configuration`; `state.region` is the region the algorithm runs on. Equations, gradients and face views are built with `region=state.region`: they then share the run's mesh and clock, and the run log records the equations.
+- `max_outer_loops(::Type{<:MyAlgorithm})`, optional: 1 for an algorithm that advances its own state on each pass, so `Runtime(outer_loops=2)` is refused when the simulation is built.
+- `supports(::Type{<:MyAlgorithm}, scheme)`, optional: time schemes other than `Euler` that a transient algorithm accepts, e.g. `supports(::Type{<:MyAlgorithm}, ::CrankNicolson) = true`. Any other scheme, and `CrankNicolson` in a steady run, is refused when the simulation is built.
+- `start!(solver)`, optional: what the first iteration reads, on the first run of a simulation (a later run continues).
+- `iterate!(solver)`: one outer pass. `solver.params` is the algorithm; the other properties of `solver` are what `setup` returned. Models are updated with `update_models!(solver, slot)` at the slots the algorithm declares with `slots`.
+- `residuals(solver)`, optional: normalised residuals of an algorithm that calls no `solve!`; equations solved with `solve!` are logged without it.
+
+`docs/templates/algorithm_template.jl` writes a small conduction algorithm this way. Run a case with `run!(model, config; algorithm=MyAlgorithm())`, or bind it with `sim = Simulation(model, config; algorithm=MyAlgorithm())` and read `sim.status` and `sim.log` after `run!(sim)`. Check an algorithm with the conformance tests:
+
+```julia
+using XCALibre.Testing
+test_algorithm(MyAlgorithm(), () -> cavity_case(transient=true); outer_loops=(1, 2))
+```
+
+Periodic patches join their faces in pairs (connections): a pair is an interior face whose two cells sit on either side of the seam. Algorithm and model code does not name periodic types (a coding rule): face values of any convection scheme, pairs included, come from `interpolate!(φf, φ, scheme, flux, bcs[, time]; grad)` (with `time`, boundary faces take the values of `bcs`; the `bcs` argument goes in stage 12); face terms that difference the two cells of a face from `face_term!`; anything else per pair from `connection_loop!` (`src/Calculate/Calculate_7_connections.jl`).
+
+Data computed once from the mesh geometry and kept between steps (wall distance, a filter width, zone masks) is registered where it is computed, in `setup` or a model's `initialise`, with `on_geometry!(region, () -> recompute!(...))`; a model's `initialise` receives the region as the keyword `region`. `update_geometry!(sim)` recomputes the mesh geometry after its points move and then runs these functions, so nothing derived from the old points is left behind.
 
 ## Implementing new models
 ---

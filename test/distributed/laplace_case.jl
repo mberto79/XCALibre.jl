@@ -35,19 +35,11 @@ function laplace_case(mesh, bcs; iterations=20, convergence=1e-10, precision=Ful
     model, config
 end
 
-# distributed equation built the way plaplace! builds it (for component-level perf tests)
-function build_deqn(dm, model, config)
-    (; schemes, boundaries) = config
-    (; T) = model.energy
+# the T equation of HeatConduction (component-level perf tests)
+function build_eqn(dm, model, config)
+    (; schemes, boundaries, solvers, runtime) = config
     (; rhocp, rDf) = model.solid
-    T_eqn = (
-        Time{schemes.time}(rhocp, T)
-        - Laplacian{schemes.laplacian}(rDf, T)
-        ==
-        - Source(ScalarField(dm))
-    ) → ScalarEquation(T, boundaries.T)
-    XCALibre.Distribute.DistributedEqn(
-        T_eqn,
-        PETScSolver(T_eqn, dm, config.solvers),
-        dm.partition)
+    T = model.energy.T
+    Equation(Time(rhocp, T) - Laplacian(rDf, T) == -Source(ScalarField(dm));
+        name=:T, mesh=dm, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=nothing)
 end

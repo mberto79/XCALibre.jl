@@ -1,0 +1,31 @@
+# NEW SECTION: field broadcast
+
+# `@. U = Hv - rD*∇p` runs as one pass over the indices of the destination; vector fields are
+# read and written as SVectors, tensor fields as SMatrices
+struct FieldStyle <: Broadcast.BroadcastStyle end
+
+Base.BroadcastStyle(::Type{<:AbstractField}) = FieldStyle()
+Base.BroadcastStyle(::FieldStyle, ::Broadcast.AbstractArrayStyle) = FieldStyle()
+Base.broadcastable(f::AbstractField) = f
+
+Broadcast.materialize!(dest::AbstractField, bc::Broadcast.Broadcasted) = _field_broadcast!(dest, bc)
+Broadcast.materialize!(dest::AbstractField, x) = _field_broadcast!(dest, Broadcast.broadcasted(identity, x))
+
+function _field_broadcast!(dest, bc)
+    _check_lengths(length(dest), bc)
+    foreach_cell(dest) do i
+        @inbounds dest[i] = _bceval(bc, i)
+    end
+    dest
+end
+
+@inline _bceval(x::Number, i) = x
+@inline _bceval(bc::Broadcast.Broadcasted, i) = bc.f(_bcargs(bc.args, i)...)
+@inline _bceval(x, i) = @inbounds x[i]
+@inline _bcargs(args::Tuple, i) = (_bceval(first(args), i), _bcargs(Base.tail(args), i)...)
+@inline _bcargs(::Tuple{}, i) = ()
+
+_check_lengths(n, x::Number) = nothing
+_check_lengths(n, bc::Broadcast.Broadcasted) = foreach(a -> _check_lengths(n, a), bc.args)
+_check_lengths(n, x) = length(x) == n ||
+    throw(DimensionMismatch("field broadcast over $n entries meets an argument of length $(length(x))"))

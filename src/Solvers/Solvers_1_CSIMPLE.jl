@@ -181,6 +181,7 @@ function CSIMPLE(
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     rDt = consistent ? ScalarField(mesh) : rD # consistent coupling coefficient (aliases rD if off)
+    rf = consistent ? FaceScalarField(mesh) : nothing
     Psi = ScalarField(mesh)
     Psif = FaceScalarField(mesh)
 
@@ -203,6 +204,7 @@ function CSIMPLE(
     interpolate!(Uf, U, config)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
     grad!(∇p, pf, p, boundaries.p, time, config)
+    limit_gradient!(schemes.p.limiter, ∇p, p, config)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
     @. rho.values = Psi.values * p.values
     @. rhof.values = Psif.values * pf.values
@@ -267,7 +269,7 @@ function CSIMPLE(
             interpolate!(pf, p, config)
             correct_boundaries!(pf, p, boundaries.p, time, config)
             @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
-            consistent && consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
+            consistent && consistent_flux!(mdotf, rf, rhorDf, rD, p, pf, ∇p, boundaries, ncorrectors > 0, config; rhof)
             div!(divHv, mdotf, config)
 
         elseif typeof(model.fluid) <: WeaklyCompressible
@@ -276,7 +278,7 @@ function CSIMPLE(
             if consistent
                 interpolate!(pf, p, config)
                 correct_boundaries!(pf, p, boundaries.p, time, config)
-                consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
+                consistent_flux!(mdotf, rf, rhorDf, rD, p, pf, ∇p, boundaries, ncorrectors > 0, config; rhof)
             end
             div!(divHv, mdotf, config)
         end

@@ -172,3 +172,9 @@ for p in N2_pressure_configs
         joinpath(pkgdir(XCALibre, "test"), "Fluids_NIST_Data", filename)
     )
 end
+# published saturation values of nitrogen at 1 bar, kJ/(kg K) (Span et al. 2000)
+@testset "N2 at saturation: specific heats and expansion coefficient" begin
+    r = N2_instance(77.244, 1e5)
+    @test all(isapprox.(r.cp, (2.0415, 1.122); rtol=1e-2)) && all(isapprox.(r.cv, (1.084, 0.770); rtol=1e-2))
+    @test isapprox(r.beta[1], 5.63e-3; rtol=1e-2)
+end

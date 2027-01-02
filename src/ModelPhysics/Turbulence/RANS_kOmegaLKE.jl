@@ -37,7 +37,7 @@ Adapt.@adapt_structure KOmegaLKE
 
 # Model type definition (hold equation definitions and internal data)
 struct KOmegaLKEModel{
-    T,E1,E2,E3,F1,F2,F3,S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,V1,V2,State,WS,L}
+    T,E1,E2,E3,F1,F2,F3,S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,V1,V2,State,WS,L,M}
     turbulence::T
     k_eqn::E1
     ω_eqn::E2
@@ -60,6 +60,7 @@ struct KOmegaLKEModel{
     state::State
     wall_scratch::WS
     levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
+    mass::M
 end 
 Adapt.@adapt_structure KOmegaLKEModel
 
@@ -154,8 +155,10 @@ function initialise(
     # unpack turbulent quantities and configuration
     (; k, omega, kl, kf, omegaf, klf, y) = model.turbulence
     (; solvers, schemes, runtime, boundaries) = config
+    (; rho) = model.fluid
     mesh = model.domain
     eqn = peqn.equation
+    mass = MassFlux(mesh, model.fluid, mdotf)
 
     nueffkLS = ScalarField(mesh)
     nueffkS = ScalarField(mesh)
@@ -184,28 +187,28 @@ function initialise(
     ∇ω = Grad{schemes.omega.gradient}(omega)
 
     kl_eqn = (
-            Time{schemes.kl.time}(kl)
-            + Divergence{schemes.kl.divergence}(mdotf, kl) 
+            Time{schemes.kl.time}(rho, kl)
+            + Divergence{schemes.kl.divergence}(mass.flux, kl) 
             - Laplacian{schemes.kl.laplacian}(nueffkL, kl) 
-            + Si(DkLf,kl) # DkLf = 2*nu/y^2
+            + Si(DkLf,kl) # DkLf = 2*rho*nu/y^2
             ==
             Source(PkL)
         ) → eqn
 
     k_eqn = (
-            Time{schemes.k.time}(k)
-            + Divergence{schemes.k.divergence}(mdotf, k) 
+            Time{schemes.k.time}(rho, k)
+            + Divergence{schemes.k.divergence}(mass.flux, k) 
             - Laplacian{schemes.k.laplacian}(nueffk, k) 
-            + Si(Dkf,k) # Dkf = β⁺*omega
+            + Si(Dkf,k) # Dkf = β⁺*rho*omega
             ==
             Source(Pk)
         ) → eqn
     
     ω_eqn = (
-            Time{schemes.omega.time}(omega)
-            + Divergence{schemes.omega.divergence}(mdotf, omega) 
+            Time{schemes.omega.time}(rho, omega)
+            + Divergence{schemes.omega.divergence}(mass.flux, omega) 
             - Laplacian{schemes.omega.laplacian}(nueffω, omega)
-            + Si(Dωf,omega)  # Dωf = β1*omega
+            + Si(Dωf,omega)  # Dωf = rho*β1*omega
             - Si(dkdomegadx, omega)
             ==
             Source(Pω)
@@ -260,7 +263,8 @@ function initialise(
         ∇ω,
         state,
         wall_scratch(mesh, boundaries, config),
-        transport_levels(k_eqn, (k=k, omega=omega, kl=kl), mesh)
+        transport_levels(k_eqn, (k=k, omega=omega, kl=kl), mesh),
+        mass
     ), new_config
 end
 
@@ -287,7 +291,7 @@ function turbulence!(
     mesh = model.domain
     (; momentum) = model
     (; k, omega, kl, nut, y, kf, omegaf, klf, nutf, coeffs, Tu) = rans.turbulence
-    (; nu, nuf) = model.fluid
+    (; rho, rhof, nu, nuf) = model.fluid
     (; boundary_cellsID) = mesh
     (; U, Uf, gradU) = S
     
@@ -310,6 +314,7 @@ function turbulence!(
     kMin = eps()  # set kMin_ value
 
     lagged_coefficients!(rans.levels, (k=k, omega=omega, kl=kl))
+    update_mass_flux!(rans.mass, model.fluid)
     _lke_flow_quantities!(rans, model, S, time, config)
     η = coeffs.η
 
@@ -348,9 +353,12 @@ function turbulence!(
         nueffkL[fID] = nuf[fID] + coeffs.σkL * sqrt(max(klf[fID], 0.0)) * y[cID]
     end
 
+    times_density!(rhof, nueffkL)
+    times_density!(rho, PkL, DkLf)
+
     # Solve kl equation
     prev .= kl.values
-    discretise!(kl_eqn, old_level(rans.levels, :kl, prev), config; time)
+    discretise!(kl_eqn, old_level(rans.levels, :kl, prev), config; rho_prev=rans.mass.rho0, time)
     apply_boundary_conditions!(kl_eqn, boundaries.kl, nothing, time, config)
     implicit_relaxation!(kl_eqn, kl.values, solvers.kl.relax, nothing, config)
     update_preconditioner!(kl_eqn.preconditioner, mesh, config)
@@ -382,9 +390,12 @@ function turbulence!(
         nueffω[fID] = nuf[fID] + coeffs.σω * γ[cID] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
     end
 
+    times_density!(rhof, nueffω)
+    times_density!(rho, Pω, Dωf, dkdomegadx)
+
     # Solve omega equation
     prev .= omega.values
-    discretise!(ω_eqn, old_level(rans.levels, :omega, prev), config; time)
+    discretise!(ω_eqn, old_level(rans.levels, :omega, prev), config; rho_prev=rans.mass.rho0, time)
     apply_boundary_conditions!(ω_eqn, boundaries.omega, nothing, time, config)
     implicit_relaxation!(ω_eqn, omega.values, solvers.omega.relax, nothing, config)
     constrain_equation!(ω_eqn, boundaries.omega, model, config, wall_scratch) 
@@ -421,11 +432,13 @@ function turbulence!(
         cID = boundary_cellsID[fID]
         nueffk[fID] = nuf[fID] + coeffs.σk * γ[cID] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
     end
+    times_density!(rhof, nueffk)
+    times_density!(rho, Pk, Dkf)
     correct_production!(Pk, boundaries.k, model, S.gradU, config, wall_scratch)
 
     # Solve k equation
     prev .= k.values
-    discretise!(k_eqn, old_level(rans.levels, :k, prev), config; time)
+    discretise!(k_eqn, old_level(rans.levels, :k, prev), config; rho_prev=rans.mass.rho0, time)
     apply_boundary_conditions!(k_eqn, boundaries.k, nothing, time, config)
     implicit_relaxation!(k_eqn, k.values, solvers.k.relax, nothing, config)
     update_preconditioner!(k_eqn.preconditioner, mesh, config)
@@ -433,6 +446,8 @@ function turbulence!(
     bound!(k, prev, config)
 
     _lke_eddy_viscosity!(rans, model, time, config)
+
+    store_density!(rans.mass, model.fluid)
 
     # Update Residuals and Convergence Status 
     residuals = ((:k, k_res),(:kl, kl_res),(:omega, ω_res))
@@ -445,6 +460,8 @@ function turbulence!(
     
     return nothing
 end
+
+times_density!(rho, fields...) = foreach(f -> (@. f.values *= rho.values), fields)
 
 # strain rate, vorticity, production and velocity magnitude of the current velocity
 function _lke_flow_quantities!(rans::KOmegaLKEModel, model, S, time, config)

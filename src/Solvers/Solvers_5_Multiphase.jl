@@ -163,7 +163,7 @@ function setup_multiphase_solvers(
     @reset p_eqn.solver = _workspace(solvers.p_rgh, p_eqn)
 
     @info "Initialising turbulence model..."
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
+    turbulenceModel, config = initialise(model.turbulence, model, rhoPhi, p_eqn, config)
 
     residuals = solver_variant(
         model, turbulenceModel, ∇p, ∇p_rgh, U_eqn, p_eqn,
@@ -304,6 +304,11 @@ function MULTIPHASE(
 
     dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
+    dt_prev = time_step(dt_control)
+    if typeof(mp_model) <: Mixture
+        foreach((o, u) -> copyto!(o.values, u.values), (U_prev.x, U_prev.y, U_prev.z), (U.x, U.y, U.z))
+    end
+
     @info "Starting multiphase solver..."
 
     bar = _progress_bar(iterations, progress)
@@ -317,10 +322,6 @@ function MULTIPHASE(
         begin_time_flux!(tflux, mdotf, U, rho, rhof, dt) # old levels before the alpha update
 
         if typeof(mp_model) <: Mixture
-            @. U_prev.x.values = U.x.values
-            @. U_prev.y.values = U.y.values
-            @. U_prev.z.values = U.z.values
-
             grad!(∇U, Uf, U, boundaries.U, time, config)
         end
 
@@ -328,7 +329,9 @@ function MULTIPHASE(
             grad!(∇alpha, alphaf, alpha, boundaries.alpha, time, config)
             limit_gradient!(schemes.alpha.limiter, ∇alpha, alpha, config)
 
-            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
+            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt_prev, config) # ∂U/∂t of the last completed step
+            foreach((o, u) -> copyto!(o.values, u.values), (U_prev.x, U_prev.y, U_prev.z), (U.x, U.y, U.z))
+            dt_prev = dt
             compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
                         phases[main].rho, phases[secondary].rho, phases[main].mu,
                         diameter, tau_d_field, config)
@@ -362,9 +365,10 @@ function MULTIPHASE(
             div_slip_outer!(div_slip_momentum, alphaf, rhof, rho1f, rho2f, Urf, config)
         end
 
+        pressure_face_values!(p_rghf, p_rgh, boundaries.p_rgh, time, config)
         well_balanced_pressure_grad!(
             ∇p_rgh.result, pressure_force_face,
-            p_rgh, rho, ghf, mesh, moments, config;
+            p_rgh, p_rghf, rho, ghf, mesh, moments, config;
             sigma=sigma, kappaf=kappaf, alpha=alpha)
 
         # gradU of the start-of-step velocity (updated by turbulence! below), mueff of the new alpha
@@ -411,7 +415,8 @@ function MULTIPHASE(
             correct_mass_flux_mp!(
                 mdotf, p_eqn, config; previous=prev, time=time)
 
-            pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
+            pressure_face_values!(p_rghf, p_rgh, boundaries.p_rgh, time, config)
+            pressure_grad!(p_rgh, p_rghf, ∇p_rghf_deconstructed, phi_gf, rDf, config)
             reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
 
             correct_velocity_rgh!(U, Hv, ∇p_rghf_reconstructed, rD, config)
@@ -565,15 +570,15 @@ function update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mu
     update_nueff!(nueff, nuf, model.turbulence, config)
     @. mueff.values  = rhof.values * nueff.values
 
-    blend_rhoPhi!(model.fluid.model, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
+    phase_mass_flux!(rhoPhi, alpha_fluxf, mdotf, rho1_val, rho2_val)
     return nothing
 end
 
-blend_rhoPhi!(::Mixture, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
-    @. rhoPhi.values = mdotf.values * rhof.values
-
-blend_rhoPhi!(::VOF, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
-    @. rhoPhi.values = alpha_fluxf.values * (rho1_val - rho2_val) + mdotf.values * rho2_val
+# ρ₁ϕ₁ + ρ₂ϕ₂ of the fluxes that moved alpha, so that rho and rho*U are carried by one mass flux
+function phase_mass_flux!(rhoPhi, alpha_fluxf, mdotf, rho1_val, rho2_val)
+    ρ1, ρ2 = convert.(eltype(rhoPhi.values), (rho1_val, rho2_val))
+    @. rhoPhi.values = alpha_fluxf.values * (ρ1 - ρ2) + mdotf.values * ρ2
+end
 
 
 
@@ -699,8 +704,20 @@ end
     end
 end
 
+# face values of p_rgh; an Empty patch takes the cell value, so it has no jump
+function pressure_face_values!(p_rghf, p_rgh, BCs, time, config)
+    correct_boundaries!(p_rghf, p_rgh, BCs, time, config)
+    _lsq_empty_faces!(p_rghf, p_rgh, BCs, config)
+end
+
+# between the two cells of a face, from the cell to the boundary value on a boundary face
+@inline function pressure_jump(p_rgh, p_rghf, ownerCells, fID)
+    p2 = is_boundary(ownerCells) ? p_rghf[fID] : p_rgh[ownerCells[2]]
+    p2 - p_rgh[ownerCells[1]]
+end
+
 """
-    pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
+    pressure_grad!(p_rgh, p_rghf, ∇p_rghf_deconstructed, phi_gf, rDf, config)
 
 Builds the face-normal pressure-gradient field used to correct the cell
 velocity (Rhie-Chow consistent). On each face computes
@@ -710,27 +727,23 @@ velocity (Rhie-Chow consistent). On each face computes
 The result is a face scalar later reconstructed to a cell vector (`reconstruct!`) 
 and fed to `correct_velocity_rgh!`.
 """
-function pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
+function pressure_grad!(p_rgh, p_rghf, ∇p_rghf_deconstructed, phi_gf, rDf, config)
     (; hardware) = config
     (; backend, workgroup) = hardware
     faces = ∇p_rghf_deconstructed.mesh.faces
 
     ndrange = length(∇p_rghf_deconstructed)
     kernel! = _sized(_pressure_grad!, backend, workgroup, ndrange)
-    kernel!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
+    kernel!(p_rgh, p_rghf, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
 end
-@kernel function _pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
+@kernel function _pressure_grad!(p_rgh, p_rghf, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
     i = @index(Global)
     face = faces[i]
     (; area, normal, ownerCells, delta) = face
 
-    cID1 = ownerCells[1]
-    cID2 = ownerCells[2]
-    p1 = p_rgh[cID1]
-    p2 = p_rgh[cID2]
-    face_grad = area * (p2 - p1) / delta
+    face_grad = area * pressure_jump(p_rgh, p_rghf, ownerCells, i) / delta
 
-    ∇p_rghf_deconstructed[i] = (phi_gf[i] - (face_grad * rDf[i])) / (rDf[i] + eps())
+    ∇p_rghf_deconstructed[i] = (phi_gf[i] - (face_grad * rDf[i])) / (rDf[i] + eps(typeof(rDf[i])))
 end
 
 """
@@ -785,7 +798,7 @@ function reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
 
     n_boundary_cells = length(mesh.boundary_cells)
     if n_boundary_cells > 0
-        # psif is 0 on boundary faces for the multiphase callers, which makes this the constraint n_b⋅u = 0; potential_flow! passes a real boundary flux
+        # psif is 0 on the faces of a Zerogradient or Empty patch, which makes this the constraint n_b⋅u = 0 there
         kernel! = _sized(_reconstruct_boundary_moments!, backend, workgroup, n_boundary_cells)
         kernel!(faces, psif, moments, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
     end
@@ -1297,18 +1310,18 @@ end
 end
 
 """
-    well_balanced_pressure_grad!(grad_field, face_buf, p_rgh, rho, ghf,
+    well_balanced_pressure_grad!(grad_field, face_buf, p_rgh, p_rghf, rho, ghf,
                                   mesh, moments, config; sigma=0, kappaf=nothing,
                                   alpha=nothing)
 
 Overrides `grad_field.values` with a face-snGrad reconstruction of the predictor body force terms:
 
-    face_buf[f] = area_f · ( snGrad(p_rgh) + ghf · snGrad(rho) - sigma·kappaf · snGrad(alpha) )
+    face_buf[f] = area_f · ( snGrad(p_rgh) + ghf · snGrad(rho) + sigma·kappaf · snGrad(alpha) )
 
 *Important for stability.
 """
 function well_balanced_pressure_grad!(
-    grad_field, face_buf, p_rgh, rho, ghf, mesh, moments, config;
+    grad_field, face_buf, p_rgh, p_rghf, rho, ghf, mesh, moments, config;
     sigma=zero(eltype(p_rgh.values)),
     kappaf, alpha,
 )
@@ -1318,13 +1331,13 @@ function well_balanced_pressure_grad!(
 
     ndrange = length(faces)
     kernel! = _sized(_well_balanced_pressure_face!, backend, workgroup, ndrange)
-    kernel!(face_buf, p_rgh, rho, alpha, ghf, kappaf, sigma, faces)
+    kernel!(face_buf, p_rgh, p_rghf, rho, alpha, ghf, kappaf, sigma, faces)
 
     reconstruct!(grad_field, face_buf, moments, config)
 end
 
 @kernel inbounds=true function _well_balanced_pressure_face!(
-    face_buf, p_rgh, rho, alpha, ghf, kappaf, sigma, faces
+    face_buf, p_rgh, p_rghf, rho, alpha, ghf, kappaf, sigma, faces
 )
     i = @index(Global)
     face = faces[i]
@@ -1332,11 +1345,11 @@ end
     c1 = ownerCells[1]
     c2 = ownerCells[2]
 
-    snGrad_p   = (p_rgh[c2] - p_rgh[c1]) / delta
+    snGrad_p   = pressure_jump(p_rgh, p_rghf, ownerCells, i) / delta
     snGrad_rho = (rho[c2]   - rho[c1])   / delta
     snGrad_a   = (alpha[c2] - alpha[c1]) / delta
 
-    face_buf[i] = area * (snGrad_p + ghf[i] * snGrad_rho - sigma * kappaf[i] * snGrad_a)
+    face_buf[i] = area * (snGrad_p + ghf[i] * snGrad_rho + sigma * kappaf[i] * snGrad_a)
 end
 
 
@@ -1501,9 +1514,10 @@ end
 end
 
 
+# α₁α₂ρ₁ρ₂/ρ of the momentum flux Ur⊗Ur that the phases carry relative to the mixture
 @inline function _slip_coeff(alphaf, rhof, rho1f, rho2f, i, TF)
     af = alphaf[i]
-    (af * (one(TF) - af) * (rho1f[i] + rho2f[i])) / (rhof[i] + eps(TF))
+    (af * (one(TF) - af) * rho1f[i] * rho2f[i]) / (rhof[i] + eps(TF))
 end
 
 function div_slip_outer!(vector::VectorField, alphaf, rhof, rho1f, rho2f, Urf, config)

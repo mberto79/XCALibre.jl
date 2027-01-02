@@ -93,3 +93,15 @@ tolerance = diagonal_temp / 10.0
 
 @test wall_R ≈ warm_average atol=tolerance
 @test wall_U ≈ cold_average atol=tolerance
+
+# ρcp ∂T/∂t = ∇·(k∇T): twice the conductivity over half the time gives the same temperature
+function uniform_solid(k, dt)
+    model = Physics(time=Transient(), solid=Solid{Uniform}(k=k, cp=1.0, rho=1.0), energy=Energy{Conduction}(), domain=mesh_dev)
+    setup = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-14)
+    config = Configuration(solvers=setup, schemes=Schemes(time=Euler), runtime=Runtime(iterations=5, write_interval=-1, time_step=dt),
+        hardware=hardware, boundaries=BCs)
+    initialise!(model.energy.T, 100.0)
+    run!(model, config; progress=false)
+    model.energy.T.values
+end
+@test uniform_solid(2.0, 0.005) ≈ uniform_solid(1.0, 0.01) rtol=1e-8

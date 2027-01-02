@@ -129,3 +129,34 @@ Ux_ref, p_ref = bfs_simple(false, 0.2, 1000)
 Ux, p = bfs_simple(true, 1.0, 800)
 @test maximum(abs.(Ux .- Ux_ref)) < 2e-5
 @test maximum(abs.(p .- p_ref)) < 2e-5
+
+# Both couplings reach one solution whatever flux the pressure equation has: with the non-orthogonal part, across
+# periodic pairs whose cells differ, and none on `Empty` patches
+thin_box() = FOAM3D_mesh(write_hex_box(mktempdir(); n=(10, 10, 1), l=(1.0, 1.0, 0.1)); scale=1.0)
+still = [0.0, 0.0, 0.0]
+empty_bcs(mesh) = assign(region=mesh, (
+    U = [Wall(:inlet, still), Wall(:outlet, still), Wall(:bottom, still), Dirichlet(:top, [1.0, 0.0, 0.0]),
+        Empty(:front), Empty(:back)],
+    p = [Zerogradient.((:inlet, :outlet, :bottom, :top))..., Empty(:front), Empty(:back)]))
+uneven_inflow(x, t, i) = SVector(1.0 + 0.5*sin(2pi*x[2]) + 0.4*x[2], 0.3, 0.0)
+function periodic_bcs(mesh)
+    pair = construct_periodic(mesh, CPU(), :bottom, :top)
+    assign(region=mesh, (
+        U = [DirichletFunction(:inlet, uneven_inflow), Zerogradient(:outlet), pair..., Symmetry(:front), Symmetry(:back)],
+        p = [Zerogradient(:inlet), Dirichlet(:outlet, 0.0), pair..., Symmetry(:front), Symmetry(:back)]))
+end
+
+@testset "consistent and default coupling: $name" for (name, mesh, bcs, iterations, p0, tol, options) ∈ (
+        ("triangles", triangle_cavity_mesh, cavity_bcs, 1000, 0.0, 1e-4, (ncorrectors=1, pref=0.0)),
+        ("Empty patches", thin_box, empty_bcs, 500, 100.0, 1e-6, (pref=100.0,)),
+        ("periodic", thin_box, periodic_bcs, 1500, 0.0, 1e-6, (;)))
+    function solution(consistent, p_relax)
+        model, config = incompressible_case(mesh(), bcs; iterations, workgroup=1024)
+        p_solver = Accessors.setproperties(config.solvers.p, relax=p_relax)
+        config = Accessors.@set config.solvers = (U=config.solvers.U, p=p_solver)
+        initialise!(model.momentum.p, p0)
+        simple!(model, config; consistent, progress=false, options...)
+        return Array(model.momentum.U.x.values)
+    end
+    @test maximum(abs, solution(true, 1.0) .- solution(false, 0.2)) < tol
+end

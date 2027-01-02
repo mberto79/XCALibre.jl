@@ -1,4 +1,6 @@
 using XCALibre
+using StaticArrays
+using Test
 
 # Mean of non-zero entries (ignores untouched cells).
 function mean_nonzero(v)
@@ -35,7 +37,7 @@ end
     rho_d, rho_c, mu_c, d, gmag = 2500.0, 1000.0, 1.0e-3, 2.0e-4, 9.81
 
     grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
-    mesh = UNV2D_mesh(joinpath(grids_dir, "unit_test_stage2.unv"), scale=1.0)
+    mesh = UNV2D_mesh(joinpath(grids_dir, "quad40.unv"), scale=0.001)
     backend = CPU(); workgroup = AutoTune()
     activate_multithread(backend)
     mesh_dev = adapt(backend, mesh)
@@ -108,9 +110,64 @@ end
         initialise!(alpha, 0.5)
         initialise!(Ur, [1.0, 2.0, 3.0])
 
-        XCALibre.Solvers.turbulent_dispersion!(Ur, alpha, ∇alpha, Laminar(), 0.7, config)
+        XCALibre.Solvers.turbulent_dispersion!(Ur, alpha, ∇alpha, Laminar(nothing), 0.7, config)
         @test all(Ur.x.values .≈ 1.0)
         @test all(Ur.y.values .≈ 2.0)
         @test all(Ur.z.values .≈ 3.0)
+    end
+
+    # ∇⋅(α₁α₂ρ₁ρ₂/ρ Ur⊗Ur) of Ur = y along y in a uniform mixture: 2y α₁α₂ρ₁ρ₂/ρ
+    @testset "stress of the drift" begin
+        alphaf, rhof, rho1f, rho2f = ntuple(_ -> FaceScalarField(mesh_dev), 4)
+        initialise!(alphaf, 0.8); initialise!(rho1f, rho_c); initialise!(rho2f, rho_d)
+        initialise!(rhof, 0.8*rho_c + 0.2*rho_d)
+        Urf, divJ = FaceVectorField(mesh_dev), VectorField(mesh_dev)
+        Urf.y.values .= [f.centre[2] for f in mesh_dev.faces]
+        XCALibre.Solvers.div_slip_outer!(divJ, alphaf, rhof, rho1f, rho2f, Urf, config)
+        c = 0.8*0.2*rho_c*rho_d/(0.8*rho_c + 0.2*rho_d)
+        @test divJ.y.values ≈ [2c*cell.centre[2] for cell in mesh_dev.cells]
+        @test iszero(divJ.x.values)
+    end
+end
+
+@testset "multiphase! keeps exact solutions" begin
+    mesh = UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/quad40.unv"), scale=0.001)
+    hardware = Hardware(backend=CPU(), workgroup=1024)
+    zg(patches...) = map(Zerogradient, patches)
+    function flow(fluid_model, rho, mu; gravity, U0, alpha0, iterations, BCs, pref=nothing)
+        model = Physics(time=Transient(), fluid=Fluid{Multiphase}(model=fluid_model,
+            phases=(Phase(rho=1000.0, mu=mu), Phase(rho=rho, mu=mu)), gravity=Gravity(gravity)),
+            turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=mesh)
+        s(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-14,
+            relax=1.0, rtol=0.0, atol=1e-12, itmax=5000)
+        config = Configuration(solvers=(U=s(Bicgstab()), p_rgh=s(Cg()), alpha=s(Bicgstab())),
+            schemes=(U=Schemes(time=Euler), p=Schemes(), p_rgh=Schemes(), alpha=Schemes(time=Euler)),
+            runtime=Runtime(iterations=iterations, write_interval=-1, time_step=1e-3),
+            hardware=hardware, boundaries=assign(region=mesh, BCs))
+        initialise!(model.momentum.U, U0); initialise!(model.momentum.p, 0.0)
+        initialise!(model.fluid.alpha, alpha0)
+        run!(model, config; progress=false, pref=pref)
+        model
+    end
+
+    # rho and rho*U are carried by one mass flux: a uniform velocity across the drift stays uniform
+    @testset "a settling suspension carried along x" begin
+        pair = construct_periodic(mesh, CPU(), :inlet, :outlet)
+        closed = (zg(:bottom, :top)..., pair...)
+        model = flow(Mixture(diameter=2.0e-4), 2500.0, 1e-3; gravity=[0.0, -9.81, 0.0], U0=[1.0, 0.0, 0.0],
+            alpha0=0.8, iterations=5, pref=0.0,
+            BCs=(U=[Slip(:bottom), Slip(:top), pair...], p_rgh=[closed...], alpha=[closed...]))
+        @test maximum(model.fluid.alpha.values) - minimum(model.fluid.alpha.values) > 1e-4 # it settles
+        @test maximum(abs, model.momentum.U.x.values .- 1) < 1e-6
+    end
+
+    # U = t Δp/(ρL) in every cell, those at the ends too
+    @testset "a liquid between two fixed pressures: $(nameof(typeof(fluid_model)))" for fluid_model in
+            (VOF(cAlpha=0.0, sigma=0.0), Mixture(diameter=2.0e-4))
+        ends = zg(:inlet, :outlet)
+        model = flow(fluid_model, 1.2, 1e-9; gravity=[0.0, 0.0, 0.0], U0=[0.0, 0.0, 0.0], alpha0=1.0, iterations=5,
+            BCs=(U=[ends..., Slip(:bottom), Slip(:top)], alpha=[ends..., zg(:bottom, :top)...],
+                p_rgh=[Dirichlet(:inlet, 8.0), Dirichlet(:outlet, 0.0), zg(:bottom, :top)...]))
+        @test all(isapprox.(model.momentum.U.x.values, 5e-3*8.0/1000; rtol=1e-6))
     end
 end

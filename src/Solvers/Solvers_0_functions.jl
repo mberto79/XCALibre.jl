@@ -117,38 +117,31 @@ end
     end
 end
 
-# Face part of the consistent correction, ρ_f (rDt - rD)_f (p_N - p_P) gDiff_f, with the face
-# coefficient of the pressure Laplacian; boundary faces use the owner cell and the boundary
-# pressure in pf. rhof = nothing for incompressible (volumetric) fluxes.
-function consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
+# Face part of the consistent correction, (rDt - rD)_f (∇p)_f·S, with the face coefficient rDtf and the face
+# gradient of the pressure equation, whose explicit `nonorthogonal` part is optional. `rDf` is a work field;
+# `rhof`: face density of a mass flux (`nothing`: volume flux).
+function consistent_flux!(mdotf, rDf, rDtf, rD, p, pf, ∇p, boundaries, nonorthogonal, config; rhof=nothing)
     (; backend, workgroup) = config.hardware
-    ndrange = length(mdotf)
-    kernel! = _sized(_consistent_flux!, backend, workgroup, ndrange)
-    kernel!(mdotf, rhof, rDt, rD, p, pf)
+    interpolate!(rDf, rD, config)
+    correct_interpolation_periodic(rDf, rD, boundaries.U, config)
+    r = isnothing(rhof) ? one(eltype(rDf.values)) : rhof.values
+    @. rDf.values = r*rDf.values - rDtf.values
+    compact_pressure_flux!(mdotf, p, ∇p, rDf, boundaries.p, nonorthogonal, config)
+    (; face_gDiff, boundary_cellsID) = p.mesh
+    for BC ∈ boundaries.p
+        BC isa Union{AbstractPeriodic,Empty} && continue # done above; no flux
+        kernel! = _sized(_consistent_boundary_flux!, backend, workgroup, length(BC.IDs_range))
+        kernel!(mdotf.values, rDf.values, p.values, pf.values, face_gDiff, boundary_cellsID, BC.IDs_range)
+    end
 end
 
-@kernel function _consistent_flux!(mdotf, rhof, rDt, rD, p, pf)
-    fID = @index(Global)
-    @uniform begin
-        (; faces, boundary_cellsID, face_gDiff) = p.mesh
-        n_bfaces = length(boundary_cellsID)
-    end
+@kernel function _consistent_boundary_flux!(mdotf, rDf, p, pf, face_gDiff, boundary_cellsID, IDs_range)
+    i = @index(Global)
     @inbounds begin
-        (; ownerCells, weight) = faces[fID]
-        rho = _face_rho(rhof, fID, weight)
-        if fID <= n_bfaces
-            c = boundary_cellsID[fID]
-            mdotf[fID] += rho*(rDt[c] - rD[c])*(pf[fID] - p[c])*face_gDiff[fID]
-        else
-            c1, c2 = ownerCells
-            drD = weight*(rDt[c1] - rD[c1]) + (one(weight) - weight)*(rDt[c2] - rD[c2])
-            mdotf[fID] += rho*drD*(p[c2] - p[c1])*face_gDiff[fID]
-        end
+        fID = IDs_range[i]
+        mdotf[fID] -= rDf[fID]*face_gDiff[fID]*(pf[fID] - p[boundary_cellsID[fID]])
     end
 end
-
-@inline _face_rho(rhof, fID, w) = rhof[fID]
-@inline _face_rho(::Nothing, fID, w) = one(w)
 
 # Cell part of the consistent correction, H/a_P + (rDt - rD) ∇p, so that U = Hv - rDt ∇p.
 function consistent_H!(Hv, rDt, rD, ∇p, config)
@@ -282,7 +275,7 @@ function old_pressure_flux!(phi, op::OldPressure, tf, rD, BCs, time, config)
 end
 
 # phif -= rD_f·(∇p)_f·S with the face gradient of the pressure Laplacian, whose explicit `nonorthogonal`
-# part takes the cell gradient ∇p; on interior faces and periodic parent faces
+# part takes the cell gradient ∇p; on interior faces and periodic pairs
 function compact_pressure_flux!(phif, p, ∇p, rDf, BCs, nonorthogonal, config)
     (; backend, workgroup) = config.hardware
     mesh = p.mesh
@@ -321,7 +314,9 @@ end
         cID = faces.ownerCells[fID][1]
         pcID = faces.ownerCells[face_map[i]][1]
         Ef_mag, Δ = periodic_face_distance(faces, cells, fID, cID, pcID, distance)
-        phif[fID] -= (rDf[fID]*Ef_mag)/Δ*(p[pcID] - p[cID])
+        flux = (rDf[fID]*Ef_mag)/Δ*(p[pcID] - p[cID])
+        phif[fID] -= flux
+        phif[face_map[i]] += flux
     end
 end
 

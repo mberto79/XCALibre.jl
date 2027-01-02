@@ -173,6 +173,7 @@ function SIMPLE(
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     rDt = consistent ? ScalarField(mesh) : rD # consistent coupling coefficient (aliases rD if off)
+    rf = consistent ? FaceScalarField(mesh) : nothing
     nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
 
     # Pre-allocate auxiliary variables
@@ -240,7 +241,7 @@ function SIMPLE(
         if consistent # face and cell parts, after the fluxes were built from H/a_P
             interpolate!(pf, p, config)
             correct_boundaries!(pf, p, boundaries.p, time, config)
-            consistent_flux!(mdotf, nothing, rDt, rD, p, pf, config)
+            consistent_flux!(mdotf, rf, rDf, rD, p, pf, ∇p, boundaries, ncorrectors > 0, config)
             consistent_H!(Hv, rDt, rD, ∇p, config)
         end
         div!(divHv, mdotf, config)

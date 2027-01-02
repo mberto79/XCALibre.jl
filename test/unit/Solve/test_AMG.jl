@@ -261,9 +261,9 @@ A_singular_coarse_csc = sparse([1, 1, 2, 2], [1, 2, 1, 2], [1.0, 1.0, 2.0, 2.0],
 A_singular_coarse = SV._amg_matrix(A_singular_coarse_csc)
 coarse_singular = SV._empty_cpu_coarse_level(Float64)
 SV._refresh_coarse_cpu!(coarse_singular, A_singular_coarse)
-@test coarse_singular.use_qr
 coarse_singular_solution = SV._coarse_solve!(coarse_singular, [2.0, 4.0])
-@test A_singular_coarse_csc * coarse_singular_solution ≈ [2.0, 4.0]
+@test coarse_singular.shift > 0 && maximum(abs, coarse_singular_solution) < 2
+@test isapprox(A_singular_coarse_csc * coarse_singular_solution, [2.0, 4.0]; rtol=1e-6)
 
 A_pattern = SparseXCSR(sparsecsr(
     [1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5],

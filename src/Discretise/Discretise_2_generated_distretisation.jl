@@ -42,9 +42,9 @@ function discretise!(
     # Sparse array fields accessors
     nzval = _nzval(A)
     nzval0 = _nzval(A0)
-    (; diag_nz, face_nz) = eqn.equation
+    (; diag_nz, face_nz, shared) = eqn.equation
 
-    _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0, config)
+    shared && fill_nzval!(nzval0, config)
 
     _sync_gradients!(model.terms, mesh, config)
     terms, sources = _kernel_model(model, mesh)
@@ -52,13 +52,13 @@ function discretise!(
     ndrange = length(cells)
     kernel! = _sized(_discretise_vector_model!, backend, workgroup, ndrange)
     kernel!(terms, sources, cells, faces, cell_faces, cell_neighbours, cell_nsign, nzval0,
-        diag_nz, face_nz, bx, by, bz, _kernel_field(prev), runtime, _kernel_field(rho_prev))
+        diag_nz, face_nz, bx, by, bz, _kernel_field(prev), runtime, _kernel_field(rho_prev), shared)
     # # KernelAbstractions.synchronize(backend)
 end
 
 @kernel function _discretise_vector_model!(
     terms::TERMS, sources::SRCS, cells, faces, cell_faces, cell_neighbours, cell_nsign,
-    nzval0::AbstractArray{F}, diag_nz, face_nz, bx, by, bz, prev, runtime, rho_prev) where {F,TERMS,SRCS}
+    nzval0::AbstractArray{F}, diag_nz, face_nz, bx, by, bz, prev, runtime, rho_prev, shared) where {F,TERMS,SRCS}
     i = @index(Global)
 
     @inbounds begin
@@ -83,7 +83,7 @@ end
             # Call scheme generated fucntion
             ac, an = _scheme!(terms, nzval0, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
             ac_sum += ac
-            nzval0[nIndex] = an
+            nzval0[nIndex] = shared ? nzval0[nIndex] + an : an
             bf = _scheme_face_source!(terms, bf, cells, faces, i, nID, ns, fID)
         end
 
@@ -119,9 +119,9 @@ function discretise!(
 
     # Sparse array fields accessors
     nzval = _nzval(A)
-    (; diag_nz, face_nz) = eqn.equation
+    (; diag_nz, face_nz, shared) = eqn.equation
 
-    _pattern_extended(nzval, mesh) && fill_nzval!(nzval, config)
+    shared && fill_nzval!(nzval, config)
 
     _sync_gradients!(model.terms, mesh, config)
     terms, sources = _kernel_model(model, mesh)
@@ -129,14 +129,11 @@ function discretise!(
     ndrange = length(cells)
     kernel! = _sized(_discretise_scalar_model!, backend, workgroup, ndrange)
     kernel!(terms, sources, cells, faces, cell_faces, cell_neighbours, cell_nsign, nzval,
-        diag_nz, face_nz, b, _kernel_field(prev), runtime, _kernel_field(rho_prev))
+        diag_nz, face_nz, b, _kernel_field(prev), runtime, _kernel_field(rho_prev), shared)
     # # KernelAbstractions.synchronize(backend)
 end
 
-# the kernels assign every diagonal and one entry per cell face, which is the whole pattern unless a
-# boundary condition added entries (periodic) or two faces share a cell pair; only then is a reset needed
-_pattern_extended(nzval, mesh) = length(nzval) != length(mesh.cells) + length(mesh.cell_faces)
-
+# entries that take more than one face start from zero and add up
 fill_nzval!(nzval, config) = begin
     z = zero(eltype(nzval))
     xcal_foreach(nzval, config) do i
@@ -146,7 +143,7 @@ end
 
 @kernel function _discretise_scalar_model!(
     terms::TERMS, sources::SRCS, cells, faces, cell_faces, cell_neighbours, cell_nsign,
-    nzval::AbstractArray{F}, diag_nz, face_nz, b, prev, runtime, rho_prev) where {F,TERMS,SRCS}
+    nzval::AbstractArray{F}, diag_nz, face_nz, b, prev, runtime, rho_prev, shared) where {F,TERMS,SRCS}
 
     i = @index(Global)
 
@@ -170,7 +167,7 @@ end
             # Call scheme generated fucntion
             ac, an = _scheme!(terms, nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
             ac_sum += ac
-            nzval[nIndex] = an
+            nzval[nIndex] = shared ? nzval[nIndex] + an : an
             bf = _scheme_face_source!(terms, bf, cells, faces, i, nID, ns, fID)
         end
         

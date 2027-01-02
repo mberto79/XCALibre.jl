@@ -58,7 +58,7 @@ end
     if abs(dphi) < eps(typeof(dphi))
         return phi_U
     else
-        r = gp / dphi
+        r = gp / dphi - one(gp) # 1 on a linear profile
         psi = (r + abs(r)) / (one(r) + abs(r))
         return phi_U + psi / 2 * dphi
     end

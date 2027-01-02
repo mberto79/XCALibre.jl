@@ -1,5 +1,5 @@
 export get_boundaries
-export _get_float, _get_int, _get_backend, _convert_array!
+export value_type, _get_int, _get_backend, _convert_array!, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -11,9 +11,11 @@ export validate_single_precision_mesh
 # export x, y, z # access cell centres
 # export xf, yf, zf # access face centres
 
-_get_int(mesh) = eltype(mesh.get_int)
-_get_float(mesh) = eltype(mesh.get_float)
+_get_int(mesh) = eltype(mesh.cell_nodes)
+value_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
+_mesh_dim(::Mesh2) = 2
+_mesh_dim(::Mesh3) = 3
 
 _index_capacity_error(::Type{TI}, what) where TI = ArgumentError(
     "$what does not fit the mesh integer type $TI; read the mesh with integer_type=Int64")
@@ -39,7 +41,9 @@ is_boundary(face::Union{Face2D,Face3D}) = is_boundary(face.ownerCells)
 # Boundary faces keep area/delta (delta is already the wall distance of the cell centre there),
 # as every @define_boundary Laplacian block does.
 _gDiff(ownerCells, normal, e, area, delta) = begin
-    den = is_boundary(ownerCells) ? delta : abs(normal ⋅ e)*delta
+    # not ⋅: StaticArrays' @simd dot fuses or not by call site and flags (--check-bounds), so a mesh read back differed
+    ne = fma(normal[3], e[3], fma(normal[2], e[2], normal[1]*e[1]))
+    den = is_boundary(ownerCells) ? delta : abs(ne)*delta
     den > zero(den) ? area/den : zero(den)
 end
 
@@ -83,8 +87,6 @@ end
 _like(::Array, x::Array) = x
 _like(a, x) = copyto!(similar(a, eltype(x), length(x)), x)
 
-# the 3D readers build the mesh before filling the face geometry, so the array built with it
-# is refreshed once the geometry is final
 update_face_gDiff!(mesh) = (mesh.face_gDiff .= _gDiff.(mesh.faces); mesh)
 
 # Internal face properties from distance vectors: C1F1/C2F1 = cell1/cell2 centre to face centre,
@@ -205,34 +207,6 @@ function _outward_edge_signs(coords, edges)
     return signs, true
 end
 
-# Per face, the sign s such that s*((p2 - p1) × k) points out of its owner cell (0 when neither
-# owner nor neighbour closes up; the caller orients it another way). cells[c].facesID holds
-# internal faces only, so boundary faces are added from the boundaries.
-function _owner_outward_signs_2d(cells, faces, boundaries, nodes)
-    cell_edges = [collect(cell.facesID) for cell in cells]
-    for boundary in boundaries
-        for (c, f) in zip(boundary.cellsID, boundary.facesID)
-            push!(cell_edges[c], f)
-        end
-    end
-    coords = [node.coords for node in nodes]
-    owner_sign = zeros(Int8, length(faces))
-    neighbour_sign = zeros(Int8, length(faces))
-    for (c, fIDs) in enumerate(cell_edges)
-        edges = [(faces[f].nodesID[1], faces[f].nodesID[2]) for f in fIDs]
-        signs, ok = _outward_edge_signs(coords, edges)
-        ok || continue
-        for (i, f) in enumerate(fIDs)
-            if faces[f].ownerCells[1] == c
-                owner_sign[f] = signs[i]
-            else
-                neighbour_sign[f] = signs[i]
-            end
-        end
-    end
-    return [owner_sign[f] != 0 ? owner_sign[f] : -neighbour_sign[f] for f in eachindex(faces)]
-end
-
 # 3D: face_nodes[i] = node IDs of face i in stored order, area_vectors[i] its area vector (right-
 # hand rule on that order) and centres[i] its centre. In a closed cell every edge belongs to two
 # faces that traverse it in opposite directions when both point outwards.
@@ -274,7 +248,7 @@ function _outward_face_signs(face_nodes, area_vectors, centres)
     return signs, true
 end
 
-function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:AbstractFloat}
+function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
     area_vector = SVector{3, TF}(0, 0, 0)
     n_nodes = length(nIDs)
     @inbounds for i in 1:n_nodes
@@ -299,176 +273,6 @@ function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:AbstractFlo
     end
     centre = projected_area > floatmin(TF) ? centre_sum/projected_area : apex
     return normal, area, centre
-end
-
-# Reorders face nodes so every normal points out of the owner cell, from the topology of the
-# owner (or neighbour if the owner does not close up); if neither closes, the estimated cell
-# centres decide, with a warning.
-function _orient_faces_3d!(mesh::Mesh3, centre_estimates)
-    (; cells, faces, face_nodes, boundary_cellsID) = mesh
-    TF = _get_float(mesh)
-    n_cells = length(cells)
-    n_bfaces = length(boundary_cellsID)
-
-    # all faces of every cell, owner and neighbour roles
-    counts = zeros(Int, n_cells + 1)
-    for (fID, face) in enumerate(faces)
-        counts[face.ownerCells[1] + 1] += 1
-        fID > n_bfaces && (counts[face.ownerCells[2] + 1] += 1)
-    end
-    offsets = cumsum(counts) # offsets[c]+1 : offsets[c+1] are the faces of cell c
-    all_cell_faces = Vector{Int}(undef, offsets[end])
-    cursor = offsets[1:n_cells]
-    for (fID, face) in enumerate(faces)
-        c = face.ownerCells[1]; cursor[c] += 1; all_cell_faces[cursor[c]] = fID
-        if fID > n_bfaces
-            c = face.ownerCells[2]; cursor[c] += 1; all_cell_faces[cursor[c]] = fID
-        end
-    end
-
-    owner_sign = zeros(Int8, length(faces))
-    neighbour_sign = zeros(Int8, length(faces))
-    for c in 1:n_cells
-        fIDs = @view all_cell_faces[(offsets[c] + 1):offsets[c + 1]]
-        fnodes = [@view(face_nodes[faces[f].nodes_range]) for f in fIDs]
-        areas = [faces[f].area*faces[f].normal for f in fIDs]
-        centres = [faces[f].centre for f in fIDs]
-        signs, ok = _outward_face_signs(fnodes, areas, centres)
-        ok || continue
-        for (i, f) in enumerate(fIDs)
-            if faces[f].ownerCells[1] == c
-                owner_sign[f] = signs[i]
-            else
-                neighbour_sign[f] = signs[i]
-            end
-        end
-    end
-
-    n_fallback = 0
-    for (fID, face) in enumerate(faces)
-        flip = if owner_sign[fID] != 0
-            owner_sign[fID] < 0
-        elseif neighbour_sign[fID] != 0
-            neighbour_sign[fID] > 0
-        else
-            n_fallback += 1
-            owner = face.ownerCells[1]
-            direction = fID <= n_bfaces ?
-                face.centre - centre_estimates[owner] :
-                centre_estimates[face.ownerCells[2]] - centre_estimates[owner]
-            direction ⋅ face.normal < zero(TF)
-        end
-        flip || continue
-        reverse!(@view face_nodes[face.nodes_range])
-        faces[fID] = Face3D(
-            face.nodes_range, face.ownerCells, face.centre, -face.normal, face.e,
-            face.area, face.delta, face.weight,
-        )
-    end
-    n_fallback > 0 && @warn "compute_3d_geometry!: $n_fallback face(s) belong only to cells whose faces do not close up; they were oriented against estimated cell centres, which can fail on skewed cells."
-    return mesh
-end
-
-# orient_faces=false keeps the stored face orientation, for formats that define it (OpenFOAM:
-# right-hand rule points from owner to neighbour, and out of the domain on boundaries)
-function compute_3d_geometry!(mesh::Mesh3; orient_faces::Bool=true)
-    (; cells, faces, face_nodes, nodes, boundary_cellsID) = mesh
-    TF = _get_float(mesh)
-    n_cells = length(cells)
-    n_bfaces = length(boundary_cellsID)
-
-    for (fID, face) in enumerate(faces)
-        nIDs = @view face_nodes[face.nodes_range]
-        apex = sum(nodes[nID].coords for nID in nIDs)/TF(length(nIDs))
-        normal, area, centre = face_geometry(nodes, nIDs, apex)
-        faces[fID] = Face3D(
-            face.nodes_range, face.ownerCells, centre, normal, face.e,
-            area, face.delta, face.weight,
-        )
-    end
-
-    centre_estimates = fill(SVector{3, TF}(0, 0, 0), n_cells)
-    n_cell_faces = zeros(_get_int(mesh), n_cells)
-    for face in faces
-        owner = face.ownerCells[1]
-        centre_estimates[owner] += face.centre
-        n_cell_faces[owner] += one(eltype(n_cell_faces))
-    end
-    for fID in (n_bfaces + 1):length(faces)
-        face = faces[fID]
-        neighbour = face.ownerCells[2]
-        centre_estimates[neighbour] += face.centre
-        n_cell_faces[neighbour] += one(eltype(n_cell_faces))
-    end
-    for cID in eachindex(cells)
-        centre_estimates[cID] /= TF(n_cell_faces[cID])
-    end
-
-    orient_faces && _orient_faces_3d!(mesh, centre_estimates)
-
-    centre_sums = fill(SVector{3, TF}(0, 0, 0), n_cells)
-    triple_volumes = zeros(TF, n_cells)
-    max_areas = zeros(TF, n_cells)
-    for face in faces
-        owner = face.ownerCells[1]
-        area_vector = face.area*face.normal
-        triple_volume = area_vector ⋅ (face.centre - centre_estimates[owner])
-        pyramid_centre = TF(3/4)*face.centre + TF(1/4)*centre_estimates[owner]
-        centre_sums[owner] += triple_volume*pyramid_centre
-        triple_volumes[owner] += triple_volume
-        max_areas[owner] = max(max_areas[owner], face.area)
-    end
-    for fID in (n_bfaces + 1):length(faces)
-        face = faces[fID]
-        neighbour = face.ownerCells[2]
-        area_vector = face.area*face.normal
-        triple_volume = area_vector ⋅ (centre_estimates[neighbour] - face.centre)
-        pyramid_centre = TF(3/4)*face.centre + TF(1/4)*centre_estimates[neighbour]
-        centre_sums[neighbour] += triple_volume*pyramid_centre
-        triple_volumes[neighbour] += triple_volume
-        max_areas[neighbour] = max(max_areas[neighbour], face.area)
-    end
-
-    fixed = 0
-    for (cID, cell) in enumerate(cells)
-        triple_volume = triple_volumes[cID]
-        centre = abs(triple_volume) > floatmin(TF) ?
-            centre_sums[cID]/triple_volume : centre_estimates[cID]
-        volume = triple_volume/TF(3)
-        if !(isfinite(volume) && volume > zero(TF))
-            estimate = max_areas[cID]^TF(1.5)*TF(1e-3)
-            volume = max(isfinite(volume) ? abs(volume) : zero(TF), estimate)
-            fixed += 1
-        end
-        cells[cID] = Cell(centre, volume, cell.nodes_range, cell.faces_range)
-    end
-    fixed > 0 && @warn "compute_3d_geometry!: $fixed cell(s) had non-positive volume (degenerate/sliver cells); replaced with positive estimates."
-
-    for (fID, face) in enumerate(faces)
-        owner_centre = cells[face.ownerCells[1]].centre
-        if fID <= n_bfaces
-            distance = boundary_distance(
-                nodes, view(face_nodes, face.nodes_range), face.centre, owner_centre,
-            )
-            weight, delta, direction = weight_delta_e(
-                face.centre - owner_centre, face.normal, distance,
-            )
-        else
-            neighbour_centre = cells[face.ownerCells[2]].centre
-            weight, delta, direction = weight_delta_e(
-                face.centre - owner_centre,
-                face.centre - neighbour_centre,
-                neighbour_centre - owner_centre,
-                face.normal,
-            )
-        end
-        faces[fID] = Face3D(
-            face.nodes_range, face.ownerCells, face.centre, face.normal, direction,
-            face.area, delta, weight,
-        )
-    end
-    update_face_gDiff!(mesh)
-    return mesh
 end
 
 function _convert_array!(arr, backend::CPU)
@@ -496,7 +300,7 @@ mesh float type. On a distributed mesh the box encloses the nodes of all ranks.
 """
 function bounding_box(mesh::AbstractMesh)
     (; node_coords) = mesh
-    F = _get_float(mesh)
+    F = value_type(mesh)
     inf = SVector{3,F}(typemax(F), typemax(F), typemax(F))
     pmin = reduce((a, b) -> min.(a, b), node_coords; init=inf)
     pmax = reduce((a, b) -> max.(a, b), node_coords; init=-inf)
@@ -555,33 +359,33 @@ end
 
 # Convert mesh to float type TF, but only after a cheap representability check.
 # Falls back to the original mesh (with a warning) if narrowing would be unsafe.
-function convert_mesh_float(mesh::AbstractMesh, ::Type{TF}) where {TF<:AbstractFloat}
-    _get_float(mesh) === TF && return mesh
+function convert_mesh_float(mesh::AbstractMesh, ::Type{TF}) where {TF<:Real}
+    value_type(mesh) === TF && return mesh
     if TF === Float32 && !float32_representable(mesh)
-        @warn "Mesh geometry is not reliably representable in Float32; keeping $(_get_float(mesh)) mesh."
+        @warn "Mesh geometry is not reliably representable in Float32; keeping $(value_type(mesh)) mesh."
         return mesh
     end
     return _rebuild_mesh_float(mesh, TF)
 end
 
-function _rebuild_mesh_float(mesh::Mesh3, ::Type{TF}) where {TF<:AbstractFloat}
+function _rebuild_mesh_float(mesh::Mesh3, ::Type{TF}) where {TF<:Real}
     nodes = [Node(SVector{3,TF}(n.coords), n.cells_range) for n in mesh.nodes]
     cells = [Cell(SVector{3,TF}(c.centre), TF(c.volume), c.nodes_range, c.faces_range) for c in mesh.cells]
     faces = [Face3D(f.nodes_range, f.ownerCells, SVector{3,TF}(f.centre), SVector{3,TF}(f.normal),
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
     Mesh3(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          zero(TF), mesh.get_int, mesh.boundary_cellsID)
+          mesh.boundary_cellsID)
 end
 
-function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:AbstractFloat}
+function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
     nodes = [Node(SVector{3,TF}(n.coords), n.cells_range) for n in mesh.nodes]
     cells = [Cell(SVector{3,TF}(c.centre), TF(c.volume), c.nodes_range, c.faces_range) for c in mesh.cells]
     faces = [Face2D(f.nodes_range, f.ownerCells, SVector{3,TF}(f.centre), SVector{3,TF}(f.normal),
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
     Mesh2(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          zero(TF), mesh.get_int, mesh.boundary_cellsID)
+          mesh.boundary_cellsID)
 end
 
 # Cheap check: volumes/areas/deltas/weights finite & positive and length scales above Float32 spacing.
@@ -607,7 +411,7 @@ end
 
 # Used by the loaders/tests to reject a Float32 mesh that is not safely representable.
 function validate_single_precision_mesh(mesh::AbstractMesh; source="mesh conversion")
-    _get_float(mesh) === Float32 || return mesh
+    value_type(mesh) === Float32 || return mesh
     float32_representable(mesh) && return mesh
     throw(ArgumentError("Single-precision mesh validation failed during $source: " *
         "the Float32 mesh geometry is not reliable (non-positive volumes/areas/deltas, " *

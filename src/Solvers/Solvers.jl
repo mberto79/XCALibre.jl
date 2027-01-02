@@ -16,26 +16,35 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Multithread: _sized
+using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!
 using XCALibre.Mesh
 using XCALibre.Fields
-import XCALibre.Fields: field_values, transpose_values
-import XCALibre.Calculate: _kernel_values, _boundary_sngrad, _patch_gradient, div_tensor_periodic!
+import XCALibre.Calculate: _boundary_sngrad, _patch_gradient
 using XCALibre.ModelFramework
+using XCALibre.ModelFramework: find_term
 using XCALibre.Discretise
+using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Solve: MinDt, MeanDt, MaxDt
 using XCALibre.Calculate
+using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!,
+    check_shift_perpendicular
+using XCALibre.Equations
+using XCALibre.Equations: transpose_stress!, cell_nueff, cell_mueff, CellViscosity
+using XCALibre.ModelFramework: _viscous_stress
 using XCALibre.ModelPhysics
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames
+using XCALibre.ReferenceFrames: zone_masks!
 
 import XCALibre.ModelPhysics as ModelPhysics
-
-# no display object is built when progress output is off
-_progress_bar(iterations, show::Bool) = show ? Progress(iterations; dt=1.0, showspeed=true) : nothing
+using XCALibre.Driver
+import XCALibre.Driver: run!, setup, start!, iterate!, built_on, writes, residuals, slots,
+    update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
+    unready_models
+using XCALibre.Driver: first_pass, last_pass
 
 include("Solvers_0_functions.jl")
 include("Solvers_0_time_step.jl")

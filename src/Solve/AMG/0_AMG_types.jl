@@ -411,7 +411,6 @@ mutable struct AMGHierarchy{LD,LH,CC,B,RP,CP} <: AbstractAMGHierarchy
     host_levels::LH
     coarse_cpu::CC
     backend::B
-    workgroup::Int
     nrows::Int
     nnz::Int
     rowptr_pattern::RP
@@ -505,7 +504,6 @@ function _empty_hierarchy(backend, ::Type{T}, ::Type{TS}=T, ::Type{TI}=Int) wher
         host_levels,
         coarse_cpu,
         backend,
-        1,
         0,
         0,
         TI[],

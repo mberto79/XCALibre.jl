@@ -1,13 +1,11 @@
 export SolverSetup, Runtime, Schemes
-export explicit_relaxation!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
+export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
-export sync!
+export exchange!
 export wrap_eqn
-export unwrap_eqn
 export is_distributed_mesh
 export is_report_rank
 export global_any, global_sum, global_min, n_owned_cells, global_cell_index
-export solve_equation!
 export AdaptiveTimeStepping, LocalTimeStepping
 
 # time-stepping modes passed as `Runtime(time_step=...)`; a number is a fixed time step.
@@ -17,7 +15,7 @@ abstract type AbstractTimeStepping end
 initial_time_step(mode::AbstractTimeStepping) = mode.dt
 
 struct SolverSetup{
-    F<:AbstractFloat,
+    F<:Real,
     I<:Integer,
     S1<:AbstractLinearSolver,
     S2<:Union{Nothing, AbstractSmoother},
@@ -122,7 +120,7 @@ _set_preconditioner(::AbstractMixedPrecision, setup, eqn) = _inert_preconditione
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn, BCs, config) =
     set_preconditioner(setup.preconditioner, eqn, BCs, config)
 
-struct AdaptiveTimeStepping{F<:AbstractFloat} <: AbstractTimeStepping
+struct AdaptiveTimeStepping{F<:Real} <: AbstractTimeStepping
     dt::F
     maxCo::F
     maxAlphaCo::F
@@ -194,7 +192,7 @@ converged run does not depend on `dt` and the iterations are not a time history.
   `startCo` to `maxCo` (`0` = no ramp). Useful to start from a uniform field.
 - `turbulence_dt::Symbol`: the implicit turbulence equations take one time step, the `:min` (default), `:mean` or `:max` of the cell time steps of the iteration.
 """
-struct LocalTimeStepping{F<:AbstractFloat,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: AbstractTimeStepping
+struct LocalTimeStepping{F<:Real,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: AbstractTimeStepping
     maxCo::F
     startCo::F
     ramp::I
@@ -213,13 +211,17 @@ end
 # pseudo-time: every iteration sets dt from the cell steps before it is used
 initial_time_step(::LocalTimeStepping) = 1.0
 
-struct Runtime{I<:Integer,F<:AbstractFloat, V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping}}
+struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping},C<:Union{Nothing,RunControl}}
     iterations::I
     dt::V
     write_interval::I
     mode::A
+    control::C
 end
 Adapt.@adapt_structure Runtime
+# run control (stops, reports) is read on the host only
+Adapt.adapt_structure(to::KernelView, r::Runtime) =
+    Runtime(r.iterations, adapt(to, r.dt), r.write_interval, adapt(to, r.mode), nothing)
 
 """
     Runtime(; iterations::Integer, write_interval::Integer, time_step)
@@ -235,6 +237,15 @@ This is a convenience function to set the top-level runtime information. The inp
   - a number for a fixed time step in transient simulations;
   - `AdaptiveTimeStepping(dt=..., maxCo=...)` to adjust the time step from the Courant number in transient simulations;
   - `LocalTimeStepping(...)` for local pseudo-time stepping with the density-based solver (`Fluid{SupersonicFlow}`).
+- `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged (default `1`).
+- `end_time`: transient runs stop at this time, or after `iterations` steps if that comes first.
+- `stop_at`: `WallTime(hours=...)` ends the run cleanly before a job limit.
+- `stop_when`: `Converged()` (the default of steady runs), `Diverged(growth=1e3, window=50)` (opt-in),
+  a tuple of both, or `nothing`. Transient runs do not stop on residuals unless asked.
+- `report`: how often a progress line is written to `log.txt` (and printed without a progress bar), `Iterations(n)` or `TimeInterval(t)`.
+
+A file named `STOP` in the working directory ends a run cleanly; a file named `WRITE` writes the fields
+and continues. Ctrl-C ends the run at the end of the current iteration.
 
 # Examples
 
@@ -245,112 +256,59 @@ runtime = Runtime(iterations=1000, write_interval=100,
     time_step=AdaptiveTimeStepping(dt=1e-4, maxCo=0.75))                   # adaptive time step
 ```
 """
-function Runtime(; iterations::I, write_interval::I, time_step, adaptive=nothing) where I<:Integer
+function Runtime(; iterations::I, write_interval::I, time_step, adaptive=nothing,
+    outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10)) where I<:Integer
     isnothing(adaptive) || throw(ArgumentError(
         "`Runtime(adaptive=...)` was removed: pass the mode as `time_step`, e.g. `time_step=AdaptiveTimeStepping(dt=1e-3, maxCo=0.5)`"))
-    Runtime(iterations, [_first_dt(time_step)], write_interval, _mode(time_step))
+    outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
+    control = RunControl(Int(outer_loops), end_time, stop_at, _stop_when(stop_when), report)
+    Runtime(iterations, [_first_dt(time_step)], write_interval, _mode(time_step), control)
 end
+
+_stop_when(s::Union{Symbol,Nothing,Converged,Diverged}) = s
+_stop_when(s::Tuple) = (foreach(_stop_when, s); s)
+_stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Diverged(...) or a tuple of them, got $s"))
 
 _first_dt(dt::Real) = float(dt)
 _first_dt(mode::AbstractTimeStepping) = float(initial_time_step(mode))
 _mode(::Real) = nothing
 _mode(mode::AbstractTimeStepping) = mode
 
-# Set schemes function definition with default set variables
 """
-    Schemes(;
-        # keyword arguments and their default values
-        time=SteadyState,
-        divergence=Linear, 
-        laplacian=Linear, 
-        gradient=Gauss,
-        limiter=nothing) = begin
+    Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
 
-        # Returns Schemes struct used to configure discretisation
-        
-        Schemes(
-            time=time,
-            divergence=divergence,
-            laplacian=laplacian,
-            gradient=gradient,
-            limiter=limiter
-        )   
-    end
-
-The `Schemes` struct is used at the top-level API to help users define discretisation schemes for every field solved.
+The discretisation schemes of one field, given per field name in `Configuration(schemes=(U=Schemes(...), ...))`.
 
 # Inputs
 
-- `time`: is used to set the time schemes (default is `SteadyState`)
-- `divergence`: is used to set the divergence scheme (default is `Linear`) 
-- `laplacian`: is used to set the laplacian scheme (default is `Linear`)
-- `gradient`:  is used to set the gradient scheme (default is `Gauss`)
-- `limiter`: is used to specify if gradient limiters should be used, currently supported limiters include `CellBased`, `Venkatakrishnan`, `FaceBased` and `MFaceBased` (default is `nothing`)
+- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson(ψ)`)
+- `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
+- `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
+- `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
+- `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
+
+Scheme types (`divergence=Upwind`, `time=CrankNicolson`), `limiter=nothing` and `laplacian=Linear`
+are still accepted and turned into the instances above.
 """
-@kwdef struct Schemes
-    time=SteadyState
-    divergence=Linear
-    laplacian=Linear
-    gradient=Gauss
-    limiter=nothing
+struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
+    time::T
+    divergence::D
+    laplacian::L
+    gradient::G
+    limiter::Lim
 end
+Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) =
+    Schemes(_time_scheme(time), _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
 
+# old spellings: scheme types, `nothing` for no limiter, `Linear` as the Laplacian scheme
+_scheme(s::AbstractScheme) = s
+_scheme(::Type{S}) where S<:AbstractScheme = S()
+_scheme(::Nothing) = NoLimiter()
+_time_scheme(::Type{CrankNicolson}) = CrankNicolson()
+_time_scheme(t) = t
+_laplacian_scheme(::Type{Linear}) = Corrected()
+_laplacian_scheme(s) = _scheme(s)
 
-# eqn.model.terms[1].flux implies that the time term must always be defined first when constructing an equation.
-function solve_equation!(
-    eqn::ModelEquation{T,M,E,S,P}, phi, phiBCs, solversetup, config; rho_prev=eqn.model.terms[1].flux, time=nothing, ref=nothing, irelax=nothing
-    ) where {T<:ScalarModel,M,E,S,P}
-
-    discretise!(eqn, phi, config, rho_prev=rho_prev, time=time)
-    apply_boundary_conditions!(eqn, phiBCs, nothing, time, config)
-    if length(eqn.model.terms) == 1 && typeof(eqn.model.terms[1]) <: Laplacian
-        make_symmetric!(eqn, config) # added this to test stability of periodic boundaries
-    end
-    setReference!(eqn, ref, 1, config)
-    if !isnothing(irelax)
-        implicit_relaxation!(eqn, phi.values, irelax, nothing, config)
-        # implicit_relaxation_diagdom!(eqn, phi.values, irelax, nothing, config)
-    end
-    update_preconditioner!(eqn.preconditioner, phi.mesh, config)
-    res = solve_system!(eqn, solversetup, phi, nothing, config)
-    return res
-end
-
-# psiEqn.model.terms[1].flux implies that the time term must always be defined first when constructing an equation.
-function solve_equation!(
-    psiEqn::ModelEquation{T,M,E,S,P}, psi, psiBCs, solversetup, xdir, ydir, zdir, config; rho_prev=psiEqn.model.terms[1].flux, time=nothing
-    ) where {T<:VectorModel,M,E,S,P}
-
-    mesh = psi.mesh
-
-    discretise!(psiEqn, psi, config, rho_prev=rho_prev, time=time)
-    update_equation!(psiEqn, config)
-    
-    apply_boundary_conditions!(psiEqn, psiBCs, xdir, time, config)
-    # implicit_relaxation!(psiEqn, psi.x.values, solversetup.relax, xdir, config)
-    implicit_relaxation_diagdom!(psiEqn, psi.x.values, solversetup.relax, xdir, config)
-    update_preconditioner!(psiEqn.preconditioner, mesh, config)
-    resx = solve_system!(psiEqn, solversetup, psi.x, xdir, config)
-    
-    update_equation!(psiEqn, config)
-    apply_boundary_conditions!(psiEqn, psiBCs, ydir, time, config)
-    # implicit_relaxation!(psiEqn, psi.y.values, solversetup.relax, ydir, config)
-    implicit_relaxation_diagdom!(psiEqn, psi.y.values, solversetup.relax, ydir, config)
-    # update_preconditioner!(psiEqn.preconditioner, mesh, config)
-    resy = solve_system!(psiEqn, solversetup, psi.y, ydir, config)
-    
-    # Z velocity calculations (3D Mesh only)
-    resz = zero(_get_float(mesh))
-    if typeof(mesh) <: Mesh3
-        update_equation!(psiEqn, config)
-        apply_boundary_conditions!(psiEqn, psiBCs, zdir, time, config)
-        # implicit_relaxation!(psiEqn, psi.z.values, solversetup.relax, zdir, config)
-        implicit_relaxation_diagdom!(psiEqn, psi.z.values, solversetup.relax, zdir, config)
-        # update_preconditioner!(psiEqn.preconditioner, mesh, config)
-        resz = solve_system!(psiEqn, solversetup, psi.z, zdir, config)
-    end
-    return resx, resy, resz
-end
 
 solve_system!(phiEqn::ModelEquation, setup, result, component, config) =
     _solve_system!(setup.precision, phiEqn, setup, result, component, config)
@@ -363,7 +321,6 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     (; x) = solver
     
     (; hardware, runtime) = config
-    (; backend, workgroup) = hardware
     (; values, mesh) = result
     
     A = _A(phiEqn)
@@ -371,33 +328,32 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     b = _b(phiEqn, component)
 
     res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
-    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, hardware)
+    r0 = _stop_norm!(setup.smoother, solver, phiEqn, values, b, x, hardware)
 
     (; R, Fx, diag_nz) = phiEqn.equation
     bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
-    r0 = _initial_residual_norm!(solver, phiEqn, values, b, x, config)
     # x₀ already meets the target: Krylov.jl's iterate would be stale
-    !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return res
+    !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return res, 0, true
     # R and Fx are scratch once `residual` has summed them
     scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
     kw = (; _stop_kwargs(solver, precon, scale, atol, rtol, r0)..., itmax=itmax, history=false)
     krylov_solve!(solver, opA, bw, x0; _shadow(solver, phiEqn, x)..., kw...)
+    iterations = Krylov.iteration_count(solver)
     # values still hold x₀: re-solve from there with a dense shadow in R, whose shadow role is over
     if _broke_down(solver, itmax)
         krylov_solve!(solver, opA, bw, x0; c=_fallback_shadow!(_like_workspace(x, R)), kw...)
+        iterations += Krylov.iteration_count(solver)
     end
 
     if _broke_down(solver, itmax)
         @warn "$(nameof(typeof(solver))) broke down twice; the field keeps its previous values" maxlog=10
     else
-        ndrange = length(values)
-        kernel! = _sized(_copy!, backend, workgroup, ndrange)
-        kernel!(values, x)
+        launch!(_copy!, length(values), values, x)
     end
 
-    _krylov_converged(solver) || _warn_unconverged(phiEqn, setup, component,
-        solver.stats.status, Krylov.iteration_count(solver), config)
-    return res
+    converged = _krylov_converged(solver)
+    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations, config)
+    return res, iterations, converged
 end
 
 function _solve_system!(::AbstractMixedPrecision, phiEqn, setup, result, component, config)
@@ -408,7 +364,7 @@ function _solve_system!(::AbstractMixedPrecision, phiEqn, setup, result, compone
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
     iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, result.mesh)
     converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, config)
-    return res
+    return res, iterations, converged
 end
 
 # NEW SECTION: reporting linear solves that stop without meeting atol/rtol
@@ -429,10 +385,8 @@ end
 # serial solves report ‖D⁻¹(b - Ax)‖₂ of the returned iterate, formed in the scratch array R
 function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations, config)
     (; A, R, diag_nz) = eqn.equation
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_initial_residual!, backend, workgroup, length(R))
-    kernel!(R, _rowptr(A), _colval(A), _nzval(A), diag_nz, get_values(get_phi(eqn), component),
-        _b(eqn, component))
+    launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz,
+        get_values(get_phi(eqn), component), _b(eqn, component))
     tag = _component_tag(component)
     _warn_unconverged(_solve_name(setup, tag), reason, iterations, norm(R),
         "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, objectid(eqn.solver), tag))
@@ -443,16 +397,26 @@ _component_tag(::XDir) = "x component"
 _component_tag(::YDir) = "y component"
 _component_tag(::ZDir) = "z component"
 
-# ‖D⁻¹(b - Ax₀)‖₂, leaving D⁻¹(b - Ax₀) in the scratch array R (scratch once `residual` has run), for
-# CG's target and BiCGStab's shadow. GMRES and CGS take it from their own first residual
-_initial_residual_norm!(solver, eqn, x0, b, x, config) = nothing
-function _initial_residual_norm!(::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x, config)
+# ‖D⁻¹(b - Ax₀)‖₂, leaving D⁻¹(b - Ax₀) in R for CG's target and BiCGStab's shadow; GMRES and CGS take it
+# from their own first residual. Without a smoother R holds b - Ax₀ from `residual`, scaled in place
+function _stop_norm!(::Nothing, ::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x, hardware)
     (; A, R, diag_nz) = eqn.equation
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_initial_residual!, backend, workgroup, length(R))
-    kernel!(R, _rowptr(A), _colval(A), _nzval(A), diag_nz, x0, b)
-    r0 = _like_workspace(x, R)
-    sqrt(Krylov.kdotr(length(R), r0, r0))
+    launch!(_jacobi_scale!, length(R), R, _nzval(A), diag_nz)
+    _norm_R(R, x)
+end
+function _stop_norm!(smoother, solver::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x, hardware)
+    (; A, R, diag_nz) = eqn.equation
+    apply_smoother!(smoother, x0, A, b, diag_nz, hardware)
+    launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz, x0, b)
+    _norm_R(R, x)
+end
+_stop_norm!(smoother, solver, eqn, x0, b, x, hardware) =
+    (apply_smoother!(smoother, x0, _A(eqn), b, eqn.equation.diag_nz, hardware); nothing)
+_norm_R(R, x) = (r0 = _like_workspace(x, R); sqrt(Krylov.kdotr(length(R), r0, r0)))
+
+@kernel function _jacobi_scale!(R, @Const(nzval), @Const(dptr))
+    i = @index(Global)
+    @inbounds R[i] = R[i]/abs(nzval[dptr[i]])
 end
 
 # BiCGStab shadow vector D⁻¹(b - Ax₀), Krylov.jl's initial residual under M = D⁻¹ (as PETSc bcgs with
@@ -479,15 +443,14 @@ end
     end
 end
 
-function explicit_relaxation!(phi, phi0, alpha, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+"""
+    relax!(phi, phi0, alpha)
 
-    ndrange = length(phi)
-    kernel! = _sized(explicit_relaxation_kernel!, backend, workgroup, ndrange)
-    kernel!(phi, phi0, alpha)
-    # KernelAbstractions.synchronize(backend)
-    sync!(phi, phi.mesh, config) # self-syncing seam (no-op serial)
+Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)`; ghost cells are exchanged.
+"""
+function relax!(phi, phi0, alpha)
+    launch!(explicit_relaxation_kernel!, length(phi), phi, phi0, alpha)
+    exchange!(phi)
 end
 
 @kernel function explicit_relaxation_kernel!(phi, phi0, alpha)
@@ -503,9 +466,6 @@ end
 # Prepare variables for kernel and call
 function implicit_relaxation!(
     phiEqn::E, field, alpha, component, config) where E<:ModelEquation
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     # Extract sparse matrix properties and values
     A = _A(phiEqn)
     b = _b(phiEqn, component)
@@ -514,10 +474,7 @@ function implicit_relaxation!(
     nzval = _nzval(A)
     diag_nz = phiEqn.equation.diag_nz
 
-    ndrange = length(b)
-    kernel! = _sized(implicit_relaxation_kernel!, backend, workgroup, ndrange)
-    kernel!(colval, rowptr, nzval, diag_nz, b, field, alpha)
-    # KernelAbstractions.synchronize(backend)
+    launch!(implicit_relaxation_kernel!, length(b), colval, rowptr, nzval, diag_nz, b, field, alpha)
 end
 
 @kernel function implicit_relaxation_kernel!(colval, rowptr, nzval, diag_nz, b, field, alpha)
@@ -536,9 +493,6 @@ end
 # Prepare variables for kernel and call
 function implicit_relaxation_diagdom!(
     phiEqn::E, field, alpha, component, config) where E<:ModelEquation
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     # Extract sparse matrix properties and values
     A = _A(phiEqn)
     b = _b(phiEqn, component)
@@ -547,10 +501,7 @@ function implicit_relaxation_diagdom!(
     nzval = _nzval(A)
     diag_nz = phiEqn.equation.diag_nz
 
-    ndrange = length(b)
-    kernel! = _sized(_implicit_relaxation_diagdom!, backend, workgroup, ndrange)
-    kernel!(colval, rowptr, nzval, diag_nz, b, field, alpha)
-    # KernelAbstractions.synchronize(backend)
+    launch!(_implicit_relaxation_diagdom!, length(b), colval, rowptr, nzval, diag_nz, b, field, alpha)
 end
 
 @kernel function _implicit_relaxation_diagdom!(colval, rowptr, nzval, diag_nz, b, field, alpha)
@@ -582,13 +533,8 @@ function setReference!(pEqn::E, pRef, cellID, config) where E<:ModelEquation
     if pRef === nothing
         return nothing
     else
-        (; hardware) = config
-        (; backend, workgroup) = hardware
         (; b, A, diag_nz) = pEqn.equation
-
-        ndrange = 1
-        kernel! = _sized(_setReference!, backend, workgroup, ndrange)
-        kernel!(_nzval(A), diag_nz, b, pRef, cellID)
+        launch!(_setReference!, 1, _nzval(A), diag_nz, b, pRef, cellID)
     end
 end
 
@@ -597,7 +543,7 @@ end
 
     @inbounds begin
         cIndex = diag_nz[cellID]
-        b[cellID] = nzval[cIndex]*pRef
+        b[cellID] += nzval[cIndex]*pRef
         nzval[cIndex] += nzval[cIndex]
     end
 end
@@ -606,22 +552,16 @@ function residual(eqn, component, config)
     (; A, R, Fx) = eqn.equation
     b = _b(eqn, component)
     values = get_values(get_phi(eqn), component)
-    (; backend, workgroup) = config.hardware
 
     rowptr = _rowptr(A)
     colval = _colval(A)
     nzval = _nzval(A)
-    ndrange = length(values)
-    kernel! = _sized(_scaled_residual!, backend, workgroup, ndrange)
-    kernel!(R, Fx, rowptr, colval, nzval, values, b)
+    launch!(_scaled_residual!, length(values), R, Fx, rowptr, colval, nzval, values, b)
 
-    denominator = sum(Fx)
-    denominator = ifelse(denominator > eps(denominator), denominator, one(denominator))
-    Residual = sum(R) / denominator
-
-    # Alternative: OpenFOAM normalised residual T1/(T2 + T3) (not optimised)
-    return Residual
+    return _scaled_residual(sum(abs, R), sum(Fx))
 end
+
+_scaled_residual(num, den) = num / ifelse(den > eps(den), den, one(den))
 
 @kernel function _scaled_residual!(R, Fx, @Const(rowptr), @Const(colval), @Const(nzval), @Const(values), @Const(b))
     i = @index(Global)
@@ -639,22 +579,29 @@ end
     end
 
     @inbounds begin
-        R[i] = abs(b[i] - Ax)
+        R[i] = b[i] - Ax
         Fx[i] = abs(Dx)
     end
 end
 
-# halo-exchange seam: DistributedMesh method lives in Distribute; serial is a free no-op
-@inline sync!(x, mesh::Union{Mesh2,Mesh3}, config) = nothing
+"""
+    exchange!(φ)
 
-# linear-solve seam: setup wraps each eqn so the body calls generic solve_equation!/
-# solve_system!. Serial = identity; Distribute overrides for DistributedMesh (DistributedEqn +
-# PETScSolver). Extra kwargs (petsc_options) are ignored serially.
+Fills the ghost cells of `φ` with their owners' values on a distributed mesh; does nothing on a
+serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one message. Framework
+operations exchange their results themselves; call it only after a hand-written kernel that
+fills a field on owned cells and is followed by a read of neighbour values.
+"""
+@inline exchange!(x) = (exchange!(x, exchange_mesh(x)); nothing)
+@inline exchange!(x, ::Union{Mesh2,Mesh3}) = nothing
+
+exchange_mesh(x::AbstractField) = _mesh(x)
+exchange_mesh(x::Tuple) = exchange_mesh(first(x))
+
+# linear-solve seam: an Equation solves through solve_system! on its wrapped eqn. Serial = identity;
+# Distribute overrides for DistributedMesh (DistributedEqn + PETScSolver). Extra kwargs (petsc_options)
+# are ignored serially.
 wrap_eqn(eqn, mesh, setup, config; kwargs...) = eqn
-
-# raw ModelEquation behind a (possibly wrapped) eqn: solver bodies assemble/discretise on the
-# raw eqn but solve through the wrapper. Serial identity; Distribute unwraps DistributedEqn.
-@inline unwrap_eqn(eqn) = eqn
 
 
 # mesh-kind predicate: Distribute overrides for DistributedMesh. mesh is concrete in bodies so
@@ -678,38 +625,3 @@ n_owned_cells(mesh) = length(mesh.cells)
 
 # mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
 global_cell_index(mesh, i) = i
-
-function make_symmetric!(eqn, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    (; b, A) = eqn.equation
-    mesh = get_phi(eqn).mesh
-    (; faces) = mesh
-    nzval = _nzval(A)
-    colval = _colval(A)
-    rowptr = _rowptr(A)
-
-    nbfaces = mesh.boundary_cellsID |> length
-    ndrange = length(faces) - nbfaces
-    kernel! = _sized(_make_symmetric!, backend, workgroup, ndrange)
-    kernel!(colval, rowptr, nzval, faces, nbfaces)
-end
-
-@kernel function _make_symmetric!(colval, rowptr, nzval, faces, nbfaces)
-    i = @index(Global)
-    fID = i + nbfaces
-
-    face = faces[fID]
-    (; ownerCells) = face
-    # canonical row = min owner: on partitioned meshes owner1 may be a ghost whose CSR
-    # row is garbage; coeff is symmetric so serial value is unchanged
-    cID1 = min(ownerCells[1], ownerCells[2])
-    cID2 = max(ownerCells[1], ownerCells[2])
-
-    cIndex1 = spindex(rowptr, colval, cID1, cID2)
-    cIndex2 = spindex(rowptr, colval, cID2, cID1)
-
-    Apn = nzval[cIndex1]
-    nzval[cIndex2] = Apn
-
-end

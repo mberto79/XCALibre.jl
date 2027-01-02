@@ -7,15 +7,12 @@ Sum of all cell volumes in the mesh domain.  Runs on the mesh backend. On a dist
 call is collective and every rank returns the volume of the whole domain.
 """
 function total_volume(mesh, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    F       = _get_float(mesh)
+    (; backend) = config.hardware
+    F       = value_type(mesh)
     cells   = mesh.cells
     n       = n_owned_cells(mesh)
     vols    = KA.zeros(backend, F, n)
-    kernel! = _sized(_cell_volumes!, backend, workgroup, n)
-    kernel!(vols, cells)
-    KA.synchronize(backend)
+    launch!(_cell_volumes!, n, vols, cells)
     return global_sum(sum(vols), mesh)
 end
 
@@ -48,22 +45,19 @@ not read non-`const` globals or capture arrays. Capture parameters with `let`
 needs no `@inline`.
 """
 function weighted_volume_integral(phi::ScalarField, weight_func::Func, config) where Func<:Function
-    _weighted_sum(phi, weight_func, eltype(phi), config)
+    _weighted_sum(phi, weight_func, value_type(phi), config)
 end
 
 function weighted_volume_integral(phi::VectorField, weight_func::Func, config) where Func<:Function
-    Vector(_weighted_sum(phi, weight_func, SVector{3,eltype(phi.x)}, config))
+    Vector(_weighted_sum(phi, weight_func, SVector{3,value_type(phi)}, config))
 end
 
 function _weighted_sum(phi, weight_func::Func, T, config) where Func
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    (; backend) = config.hardware
     mesh     = phi.mesh
     n        = n_owned_cells(mesh)
     products = KA.zeros(backend, T, n)
-    kernel!  = _sized(_weighted_products!, backend, workgroup, n)
-    kernel!(products, phi, mesh.cells, weight_func)
-    KA.synchronize(backend)
+    launch!(_weighted_products!, n, products, phi, mesh.cells, weight_func)
     return _reduce_sum(sum(products), mesh)
 end
 
@@ -86,18 +80,16 @@ end
 Volume-averaged mean: `(∫ phi dV) / (∫ dV)`. On a distributed mesh the call is collective and
 every rank returns the mean over the whole domain.
 """
-volume_average(phi::ScalarField, config) = _volume_average(phi, eltype(phi), config)
-volume_average(phi::VectorField, config) = Vector(_volume_average(phi, SVector{3,eltype(phi.x)}, config))
+volume_average(phi::ScalarField, config) = _volume_average(phi, value_type(phi), config)
+volume_average(phi::VectorField, config) = Vector(_volume_average(phi, SVector{3,value_type(phi)}, config))
 
 function _volume_average(phi, T, config)
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
     mesh     = phi.mesh
     n        = n_owned_cells(mesh)
     products = KA.zeros(backend, T, n)
     vols     = KA.zeros(backend, eltype(T), n)
-    kernel!  = _sized(_volume_products!, backend, workgroup, n)
-    kernel!(products, vols, phi, mesh.cells)
-    KA.synchronize(backend)
+    launch!(_volume_products!, n, products, vols, phi, mesh.cells)
     sums = global_sum([sum(products)..., sum(vols)], mesh) # one reduction for both sums
     return T(sums[1:end-1]...)/sums[end]
 end

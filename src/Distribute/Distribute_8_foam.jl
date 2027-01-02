@@ -49,13 +49,13 @@ function distribute(case::FOAMCase{TI,TF}; comm=MPI.COMM_WORLD) where {TI,TF}
     dm = _attach_ghosts(mesh, orig, rank, comm)
     TF === Float64 && return dm
     DistributedMesh(convert_mesh_float(getfield(dm, :mesh), TF), getfield(dm, :partition),
-        getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), HaloCache(), comm)
+        getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), comm)
 end
 
 # processor patches become interior faces (owned owner, ghost neighbour) in place, so face ids and the
 # normal out of the owned cell are kept; ghosts carry only interface faces and no nodes
 function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
-    TI, TF = _get_int(mesh), _get_float(mesh)
+    TI, TF = _get_int(mesh), value_type(mesh)
     (; cells, faces, boundaries, cell_faces, cell_neighbours, cell_nsign, boundary_cellsID) = mesh
     n_owned = length(cells)
     iproc = findall(b -> occursin(_PROC_PATCH, string(b.name)), boundaries)
@@ -144,12 +144,12 @@ function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
     end
 
     lmesh = Mesh3(all_cells, mesh.cell_nodes, new_cf, new_cn, new_cs, new_faces, mesh.face_nodes,
-        boundaries[1:nphys], mesh.nodes, mesh.node_cells, mesh.get_float, mesh.get_int, boundary_cellsID[1:nb])
+        boundaries[1:nphys], mesh.nodes, mesh.node_cells, boundary_cellsID[1:nb])
     n_ghost = length(gcells)
     partition = Partition(rank, MPI.Comm_size(comm), n_owned, n_ghost, vcat(l2g_owned, l2g_ghost),
         vcat(fill(TI(rank), n_owned), owner_ghost), row_start, row_start + n_owned - 1)
     procs = [ProcessorPatch(q, collect(TI, fs), sort!(unique(TI[faces[f].ownerCells[1] for f ∈ fs])),
         recv_ghosts[i]) for (i, (q, fs)) ∈ enumerate(patches)]
     DistributedMesh(lmesh, partition, procs, vcat(GlobalInt.(orig_owned), orig_ghost),
-        zeros(GlobalInt, length(new_faces)), HaloCache(), comm)
+        zeros(GlobalInt, length(new_faces)), comm)
 end

@@ -107,7 +107,7 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
     mesh = getfield(dm, :mesh)
     comm = getfield(dm, :comm)
     rank, nranks = MPI.Comm_rank(comm), MPI.Comm_size(comm)
-    TI, TF = _get_int(mesh), _get_float(mesh)
+    TI, TF = _get_int(mesh), value_type(mesh)
     FT, CT, NT = eltype(mesh.faces), eltype(mesh.cells), eltype(mesh.nodes)
     length(dest) == getfield(dm, :partition).n_owned && all(d -> 0 <= d < nranks, dest) ||
         error("repartition: one destination rank in 0:$(nranks-1) per owned cell")
@@ -242,7 +242,7 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
     end
     boundary_cellsID = TI[new_faces[f].ownerCells[1] for f ∈ 1:nb]
     lmesh = _mesh_like(mesh, new_cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, new_faces,
-        face_nodes, boundaries, new_nodes, node_cells, mesh.get_float, mesh.get_int, boundary_cellsID)
+        face_nodes, boundaries, new_nodes, node_cells, boundary_cellsID)
 
     gowner = TI[Int(ghost_info[g][2]) for g ∈ ghosts]
     l2g = vcat(collect(GlobalInt, row_start:row_start+n_owned-1), GlobalInt[new_gid[g] for g ∈ ghosts])
@@ -254,5 +254,5 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
         ProcessorPatch(Int(q), pf, send, TI[n_owned + i for i ∈ eachindex(ghosts) if gowner[i] == q])
     end
     orig_cells = vcat(GlobalInt[r.orig for r ∈ recs], GlobalInt[ghost_info[g][3] for g ∈ ghosts])
-    DistributedMesh(lmesh, partition, procs, orig_cells, GlobalInt[fr.orig for fr ∈ allf], HaloCache(), comm)
+    DistributedMesh(lmesh, partition, procs, orig_cells, GlobalInt[fr.orig for fr ∈ allf], comm)
 end

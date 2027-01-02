@@ -1,17 +1,12 @@
 export laplacian!, surface_gradient!
 
 function surface_gradient!(gradf, phif, phi, BCs, time, config)
-    interpolate!(phif, phi, config)
+    interpolate!(phif, phi)
     correct_boundaries!(phif, phi, BCs, time, config)
 
     mesh = phi.mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(mesh.faces)
     n_bfaces = length(mesh.boundary_cellsID)
-    kernel! = _sized(_surface_gradient!, backend, workgroup, ndrange)
-    kernel!(gradf, phif, phi, mesh.faces, mesh.boundary_cellsID, n_bfaces)
+    launch!(_surface_gradient!, length(mesh.faces), gradf, phif, phi, mesh.faces, mesh.boundary_cellsID, n_bfaces)
 end
 
 @kernel function _surface_gradient!(gradf, phif, phi, faces, boundary_cellsID, n_bfaces)
@@ -36,7 +31,7 @@ end
 end
 
 function laplacian!(phi_out, phif_in ,phi_in, BCs, time, config; disp_warn=true)
-    interpolate!(phif_in, phi_in, config)
+    interpolate!(phif_in, phi_in)
     correct_boundaries!(phif_in, phi_in, BCs, time, config)
     mesh = phi_out.mesh
 

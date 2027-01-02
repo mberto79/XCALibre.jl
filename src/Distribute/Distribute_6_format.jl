@@ -5,7 +5,7 @@ export mesh_info
 # layout: magic, header (Int64 per key), mesh block (raw isbits arrays), partition block (empty
 # when serial); one code path for both kinds, only the format number is checked for layout
 const _XDM_MAGIC = b"XCALMESH"
-const _XDM_FORMAT = 1
+const _XDM_FORMAT = 2
 const _XDM_BOM = 0x0102030405060708
 const _XDM_KEYS = (:bom, :format, :xcalibre_major, :xcalibre_minor, :xcalibre_patch,
     :julia_major, :julia_minor, :julia_patch, :kind, :dim, :TI, :TF,
@@ -37,7 +37,7 @@ _key_hash(key) = key === nothing ? 0 : reinterpret(Int64, hash(key))
 _source(h) = (h.source_cells, h.source_nodes, h.source_hash, h.key_hash)
 
 function _xdm_header(mesh, part, source, key)
-    TI, TF = _get_int(mesh), _get_float(mesh)
+    TI, TF = _get_int(mesh), value_type(mesh)
     xv = pkgversion(parentmodule(@__MODULE__))
     names = join(string.(getfield.(mesh.boundaries, :name)), '\n')
     p = part === nothing ? nothing : getfield(part, :partition)
@@ -70,7 +70,7 @@ end
 function _write_xdm(path, mesh, part=nothing; source=_mesh_fingerprint(mesh), key=nothing)
     h, names = _xdm_header(mesh, part, source, key)
     TI = _get_int(mesh)
-    T = _xdm_types(h.dim, TI, _get_float(mesh))
+    T = _xdm_types(h.dim, TI, value_type(mesh))
     open(path, "w") do io
         write(io, _XDM_MAGIC)
         write(io, collect(values(h)))
@@ -84,9 +84,6 @@ function _write_xdm(path, mesh, part=nothing; source=_mesh_fingerprint(mesh), ke
         _xdm_write_array(io, mesh.nodes, T.node)
         _xdm_write_array(io, mesh.node_cells, TI)
         _xdm_write_array(io, mesh.boundary_cellsID, TI)
-        # type tags only: placeholders keep the part format
-        _xdm_write_array(io, [zero(SVector{3,_get_float(mesh)})], SVector{3,_get_float(mesh)})
-        _xdm_write_array(io, [UnitRange{TI}(0, 0)], UnitRange{TI})
         part === nothing && return
         p = getfield(part, :partition)
         procs = getfield(part, :procs)
@@ -143,10 +140,8 @@ function _read_xdm_body(io, h)
     nodes = _xdm_read_array(io, T.node, h.nnodes)
     node_cells = _xdm_read_array(io, TI, h.nnode_cells)
     boundary_cellsID = _xdm_read_array(io, TI, h.nbfaces)
-    get_float = _xdm_read_array(io, SVector{3,TF}, 1)[1]
-    get_int = _xdm_read_array(io, UnitRange{TI}, 1)[1]
     mesh = T.mesh(cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
-        boundaries, nodes, node_cells, get_float, get_int, boundary_cellsID)
+        boundaries, nodes, node_cells, boundary_cellsID)
     h.kind == 0 && return mesh
     nlocal = h.n_owned + h.n_ghost
     l2g = _xdm_read_array(io, GlobalInt, nlocal)
@@ -161,7 +156,7 @@ function _read_xdm_body(io, h)
     end
     procs = [ProcessorPatch(Int(neighbours[i]), lists[1][i], lists[2][i], lists[3][i]) for i ∈ 1:h.nprocs]
     partition = Partition(h.rank, h.nranks, h.n_owned, h.n_ghost, l2g, owner, h.row_start, h.row_end)
-    DistributedMesh(mesh, partition, procs, orig_cells, orig_faces, HaloCache(), MPI.COMM_NULL)
+    DistributedMesh(mesh, partition, procs, orig_cells, orig_faces, MPI.COMM_NULL)
 end
 
 function _read_xdm(path, check)

@@ -12,25 +12,28 @@ import XCALibre.FoamMesh: read_neighbour
 import XCALibre.Mesh: weight_delta_e
 using XCALibre.Fields
 using XCALibre.Multithread
-using XCALibre.Multithread: _sized
 using XCALibre.ModelFramework
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.ModelPhysics
 using XCALibre.Calculate
+using XCALibre.Equations
+import XCALibre.Equations as Equations
 using XCALibre.Solvers
+import XCALibre.Driver as Driver
 import XCALibre.Fields: initialise!
-import XCALibre.Solvers: global_max, _base_mesh
+import XCALibre.Solvers: global_max
 import XCALibre.Solvers
 import XCALibre.Calculate
-import XCALibre.Mesh: _get_float, bounding_box
+import XCALibre.Mesh: bounding_box
+import XCALibre.Mesh: _host_mesh, _mesh_quality, _mesh_report
 import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, get_phi, get_values
 import XCALibre.Solve
-import XCALibre.Solve: solve_equation!, solve_system!, residual, setReference!,
-    implicit_relaxation!, make_symmetric!
+import XCALibre.Solve: solve_system!, residual, setReference!
 using XCALibre.IOFormats
 import XCALibre.IOFormats: initialise_writer, attach_state!, write_results, copy_to_cpu, copy_scalarfield_to_cpu, get_data, _sync_polyMesh_order
 import XCALibre.Mesh: _get_backend
+import XCALibre.Multithread: kernel_backend
 
 include("Distribute_0_types.jl")
 include("Distribute_1_partition.jl")

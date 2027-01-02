@@ -1,8 +1,8 @@
 using XCALibre
 
 # Acoustic standing wave in a periodic strip of air, p = 101325(1 + 0.01cos(2πx)), with cpiso!:
-# compressible time terms at an acoustic Courant number of about 0.5. CrankNicolson(1) takes several
-# passes per step (outer_loops); error against CrankNicolson(1) at Δt/32 (see README.md).
+# compressible time terms at an acoustic Courant number of about 0.5. CrankNicolson takes several
+# passes per step (outer_loops); error against CrankNicolson at Δt/32 (see README.md).
 
 n = 128  # Mesh: 128 × 2 cells, periodic in x and y
 points = [Point(0.0, 0.0, 0.0), Point(1.0, 0.0, 0.0), Point(0.0, 2/n, 0.0), Point(1.0, 2/n, 0.0)]
@@ -77,8 +77,8 @@ end
 # Scheme comparison: max error of p at t = tend against the reference, observed order
 dts = [dt_coarse, dt_coarse/2, dt_coarse/4]
 cn_outer_loops = 8
-p_ref = run_case(CrankNicolson(1), dt_coarse/32; outer_loops=cn_outer_loops)
-time_schemes = ["Euler" => (Euler, 1), "CrankNicolson(1)" => (CrankNicolson(1), cn_outer_loops)]
+p_ref = run_case(CrankNicolson, dt_coarse/32; outer_loops=cn_outer_loops)
+time_schemes = ["Euler" => (Euler, 1), "CrankNicolson" => (CrankNicolson, cn_outer_loops)]
 errors = Dict{String,Vector{Float64}}()
 orders = Dict{String,Vector{Float64}}()
 for (name, (timeScheme, outer_loops)) ∈ time_schemes
@@ -87,7 +87,7 @@ for (name, (timeScheme, outer_loops)) ∈ time_schemes
 end
 
 println("\nAcoustic wave (cpiso!), error of p [Pa] at t = $tend against a Δt/32 reference")
-println("(Euler with outer_loops = 1, CrankNicolson(1) with outer_loops = $cn_outer_loops)")
+println("(Euler with outer_loops = 1, CrankNicolson with outer_loops = $cn_outer_loops)")
 println(rpad("dt", 12), join((rpad(name, 30) for (name, _) ∈ time_schemes)))
 for i ∈ eachindex(dts)
     row = map(time_schemes) do (name, _)

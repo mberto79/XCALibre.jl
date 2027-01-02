@@ -104,7 +104,7 @@ hardware = Hardware(backend=backend, workgroup=workgroup)
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=ROCBackend(), workgroup=32)
 
-for grad_limiter ∈ [nothing, FaceBased(model.domain), MFaceBased(model.domain)]
+for grad_limiter ∈ [nothing, FaceBased(), MFaceBased(model.domain)] # old spelling still accepted
     
     local schemes = (
         U = Schemes(divergence=Upwind, limiter=grad_limiter),

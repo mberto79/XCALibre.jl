@@ -1,6 +1,6 @@
 export AbstractOperator, AbstractSource, AbstractEquation   
-export Operator, Source, Src
-export Time, Laplacian, Divergence, Si, time_operator
+export Operator, Source, Production, AbstractSourceTerm, source_field
+export Time, Laplacian, Divergence, ViscousStress, Si, time_operator, One
 export Model, ScalarEquation, VectorEquation, ModelEquation, ScalarModel, VectorModel
 export nzval_index
 export spindex, spindex_csc
@@ -46,10 +46,11 @@ function Adapt.adapt_structure(to, itp::Laplacian{T}) where {T}
     Laplacian{T}()
 end
 
-struct Divergence{T} end
-function Adapt.adapt_structure(to, itp::Divergence{T}) where {T}
-    Divergence{T}()
+# `scheme` is the convection scheme instance; its type is the parameter BC methods dispatch on
+struct Divergence{T}
+    scheme::T
 end
+Adapt.adapt_structure(to, d::Divergence) = d
 
 struct Si end
 function Adapt.adapt_structure(to, itp::Si)
@@ -66,36 +67,118 @@ Time{T}(phi) where T = Operator(
     ConstantScalar(one(_get_int(phi.mesh))), phi, 1, time_operator(T, phi)
     )
 
-Laplacian{T}(flux, phi) where T = Operator(
-    flux, phi, 1, Laplacian{T}()
-    )
+# a scheme instance as the parameter (the old spelling with `Schemes` fields) forwards to the instance form
+Laplacian{T}(flux, phi) where T =
+    T isa Type ? Operator(flux, phi, 1, Laplacian{T}()) : Laplacian(T, flux, phi)
 
-Divergence{T}(flux, phi) where T = Operator(
-    flux, phi, 1, Divergence{T}()
-    )
+_scheme_instance(T::Type) = T()
+_scheme_instance(s) = s
+
+Divergence{T}(flux, phi) where T = Divergence(_scheme_instance(T), flux, phi)
+Divergence{T}(flux, phi, grad) where T = Divergence(_scheme_instance(T), flux, phi, grad)
+
+Divergence(scheme, flux, phi) = Operator(flux, phi, 1, Divergence(scheme))
 
 # schemes without a face reconstruction ignore the gradient (see `LinearUpwind`)
-Divergence{T}(flux, phi, grad) where T = Divergence{T}(flux, phi)
+Divergence(scheme, flux, phi, grad) = Divergence(scheme, flux, phi)
 
 Si(flux, phi) = Operator(
     flux, phi, 1, Si()
 )
 
+# DESCRIPTIONS
+
+"""
+    One()
+
+Unit coefficient of a term, as in `Time(U)` (`∂U/∂t`).
+"""
+struct One end
+
+# a term whose scheme is bound later from the unknown's `Schemes` (or from `scheme=`)
+struct Unbound{K,S}
+    scheme::S
+end
+Unbound{K}(scheme) where K = Unbound{K,typeof(scheme)}(scheme)
+
+"""
+    Time(coefficient, φ)
+    Time(φ)
+
+Time derivative `∂(coefficient φ)/∂t` of the unknown `φ`; the time scheme is bound from the
+schemes of `φ` when the equation is bound.
+"""
+Time(flux, phi) = Operator(flux, phi, 1, Unbound{Time}(nothing))
+Time(phi::AbstractField) = Time(One(), phi)
+
+"""
+    Laplacian(Γ, φ; scheme=nothing)
+
+Diffusion `∇·(Γ∇φ)` of the unknown `φ` with face coefficient `Γ`. The scheme is bound from the
+schemes of `φ` unless `scheme` is given.
+"""
+Laplacian(flux, phi; scheme=nothing) = Operator(flux, phi, 1, Unbound{Laplacian}(scheme))
+
+"""
+    Divergence(ṁ, φ; scheme=nothing)
+
+Convection `∇·(ṁ φ)` of the unknown `φ` by the face flux `ṁ`. The scheme is bound from the
+schemes of `φ` unless `scheme` is given; a gradient the scheme requires is bound with it.
+"""
+Divergence(flux, phi; scheme=nothing) = Operator(flux, phi, 1, Unbound{Divergence}(scheme))
+
+"""
+    ViscousStress(μ, U)
+
+Viscous stress `∇·[μ(∇U + ∇Uᵀ - ⅔(∇·U)I)]` of the velocity `U` with face viscosity `μ` (`ν_eff` or
+`μ_eff`). It is bound as an implicit `Laplacian(μ, U)` plus the explicit rest `∇·(μ dev2(∇Uᵀ))`,
+computed on the first outer pass of each step from the declared gradient of `U` (the `gradients`
+of `Equation`) and added after the other sources.
+"""
+struct ViscousStress end
+ViscousStress(mu, U) = _viscous_stress(mu, U, nothing, true)
+# `cell`: cell view of μ for interior faces; `explicit=false` leaves out the explicit part (a solver's transpose_stress=false)
+_viscous_stress(mu, U, cell, explicit) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell, explicit)))
+
 # SOURCES
 
-# Base Source
-struct Src{F,S} <: AbstractSource
-    field::F 
-    sign::S 
-    # type::T
+"""
+    AbstractSourceTerm
+
+Explicit source on the right-hand side of an equation, `∫ S dV` with `S` read per cell from
+`source_field(t)`. A subtype tags the role of a source (`Production`); every subtype is assembled
+as a `Source` of the same field and sign.
+"""
+abstract type AbstractSourceTerm <: AbstractSource end
+
+"""
+    Source(field)
+
+Explicit source `+∫ field dV` (`-Source(field)` subtracts it). `field` is a cell field.
+"""
+struct Source{F,S} <: AbstractSourceTerm
+    field::F
+    sign::S
 end
-Adapt.@adapt_structure Src
-
-# Source types
-
-struct Source end
 Adapt.@adapt_structure Source
-Source(f::T) where T = Src(f, 1)
+Source(f) = Source(f, 1)
+
+"""
+    Production(field)
+
+A `Source` tagged as the production of a transported quantity (e.g. `Pk` of the k equation),
+assembled exactly as `Source(field)`.
+"""
+struct Production{F,S} <: AbstractSourceTerm
+    field::F
+    sign::S
+end
+Adapt.@adapt_structure Production
+Production(f) = Production(f, 1)
+
+source_field(s::AbstractSourceTerm) = s.field
+_flip(s::Source) = Source(s.field, -s.sign)
+_flip(s::Production) = Production(s.field, -s.sign)
 
 # MODEL TYPE
 struct Model{TN,SN,T,S}
@@ -150,11 +233,10 @@ _extend_matrix(BC, mesh, i, j) = begin
     return i, j
 end
 
-# ScalarEquation(mesh::AbstractMesh) = begin
 ScalarEquation(phi::ScalarField, BCs) = begin
     mesh = phi.mesh
     nCells = length(mesh.cells)
-    Tf = _get_float(mesh)
+    Tf = value_type(mesh)
     mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
     i, j, v = sparse_matrix_connectivity(mesh_temp) # This needs to be a kernel
     i, j = extend_matrix(mesh, BCs, i, j)
@@ -194,7 +276,7 @@ Adapt.@adapt_structure VectorEquation
 VectorEquation(psi::VectorField, BCs) = begin
     mesh = psi.mesh
     nCells = length(mesh.cells)
-    Tf = _get_float(mesh)
+    Tf = value_type(mesh)
     mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
     i, j, v = sparse_matrix_connectivity(mesh_temp) # This needs to be a kernel
     i, j = extend_matrix(mesh, BCs, i, j)
@@ -231,7 +313,7 @@ function sparse_matrix_connectivity(mesh::AbstractMesh)
     (; cells, cell_neighbours) = mesh
     nCells = length(cells)
     TI = _get_int(mesh)
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     i = TI[]
     j = TI[]
     for cID = 1:nCells   
@@ -313,3 +395,4 @@ struct ModelEquation{T,M,E,S,P}
     preconditioner::P
 end
 Adapt.@adapt_structure ModelEquation
+nonvalue(@nospecialize(T::Type{<:ModelEquation})) = true

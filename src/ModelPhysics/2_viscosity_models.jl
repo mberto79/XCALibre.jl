@@ -8,19 +8,12 @@ end
 
 
 function update_viscosity!(fluid, energy, config)
-    update_viscosity_cell!(fluid, energy, config)
+    update_viscosity_cell!(fluid, fluid.visc_model, energy)
     update_viscosity_face!(fluid, fluid.visc_model, config)
 end
 
-function update_viscosity_cell!(fluid, energy, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    (; nu, visc_model) = fluid
-
-    ndrange = length(nu)
-    kernal! = _sized(_update_viscosity_cell!, backend, workgroup, ndrange)
-    kernal!(nu, visc_model, fluid, energy)
-end
+update_viscosity_cell!(fluid, visc_model, energy) =
+    launch!(_update_viscosity_cell!, length(fluid.nu), fluid.nu, visc_model, fluid, energy)
 
 
 # CONSTANT VISCOSITY
@@ -37,9 +30,6 @@ end
 
 # Initialise ConstantViscosity fields on mesh from a Viscosity{ConstantViscosity} input
 initialise_viscosity(nu::Viscosity{ConstantViscosity}, mesh) = begin
-    backend = _get_backend(mesh)
-    float_type = _get_float(mesh)
-    n_cells = length(mesh.cells)
     nu = ConstantScalar(nu.args.nu)
     nuf = nu
     return nu, nuf, ConstantViscosity()
@@ -47,19 +37,13 @@ end
 
 # Initialise ConstantViscosity fields on mesh from a Float64 kinematic viscosity
 initialise_viscosity(nu::Float64, mesh) = begin
-    backend = _get_backend(mesh)
-    float_type = _get_float(mesh)
-    n_cells = length(mesh.cells)
     nu = ConstantScalar(nu)
     nuf = nu
     return nu, nuf, ConstantViscosity()
 end
 
-@kernel function _update_viscosity_cell!(nu, visc::ConstantViscosity, fluid, energy)
-end
-
-function update_viscosity_face!(fluid, visc_model::ConstantViscosity, config)
-end
+update_viscosity_cell!(fluid, ::ConstantViscosity, energy) = nothing
+update_viscosity_face!(fluid, ::ConstantViscosity, config) = nothing
 
 # SUTHERLAND VISCOSITY
 
@@ -77,9 +61,6 @@ Viscosity{SutherlandViscosity}(; mu_ref, T_ref, S) = begin
 end
 
 initialise_viscosity(nu::Viscosity{SutherlandViscosity}, mesh) = begin
-    backend = _get_backend(mesh)
-    float_type = _get_float(mesh)
-    n_cells = length(mesh.cells)
     coeffs = nu.args
     nu = ScalarField(mesh)
     nuf = FaceScalarField(mesh)
@@ -100,5 +81,5 @@ end
 end
 
 function update_viscosity_face!(fluid, visc_model::SutherlandViscosity, config)
-    interpolate!(fluid.nuf, fluid.nu, config)
+    interpolate!(fluid.nuf, fluid.nu)
 end

@@ -13,16 +13,15 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Multithread: _sized
 using XCALibre.Mesh
 using XCALibre.Fields
-import XCALibre.Fields: field_values # not exported: kernel-argument helper
 using XCALibre.ModelFramework
 using XCALibre.Discretise
-using XCALibre.Discretise: convected_face_value # not exported: face value of a divergence scheme
+using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair, OrientedFace
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate
+using XCALibre.Simulate: region_mesh, region_clock
 
 
 include("Calculate_0_gradient.jl")
@@ -39,5 +38,6 @@ include("Calculate_3_orthogonality_correction.jl")
 include("Calculate_4_wall_distance.jl")
 include("Calculate_5_surface_normal_gradient.jl")
 include("Calculate_6_integrals.jl")
+include("Calculate_7_connections.jl")
 
 end

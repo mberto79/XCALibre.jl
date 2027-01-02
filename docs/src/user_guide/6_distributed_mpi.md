@@ -763,8 +763,9 @@ wrong answer: without a distributed linear-solve seam each rank would solve only
 - GPU runs without a CUDA-enabled PETSc build (see [Setting up MPI and PETSc](@ref)).
 - AMD GPUs, because PETSc.jl cannot yet hand PETSc's HIP vectors back as device arrays.
 
-The supported set is declared by `distributed_ready` methods in `src/Solvers/Solvers_0_functions.jl`,
-which default to unsupported, so a newly added solver or model is refused until it has been wired
+The supported set is declared by `distributed_ready` methods, for algorithms next to each algorithm
+and for models in `src/Solvers/Solvers_0_functions.jl`. They default to unsupported and are checked
+when the simulation is built, so a newly added algorithm or model is refused until it has been wired
 and tested.
 
 ## What to expect from parallel performance

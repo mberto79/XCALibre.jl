@@ -1,22 +1,14 @@
 export restart_fields!, restart_flux!
-export flux!, update_nueff!, inverse_diagonal!, remove_pressure_source!, H!, correct_velocity!
+export flux!, update_nueff!, inverse_diagonal!, H!, correct_velocity!
 
 ## UPDATE EFFECTIVE VISCOSITY
 
-function update_nueff!(nueff, nu, turb_model, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(nueff)
+function update_nueff!(nueff, nu, turb_model)
     if typeof(turb_model) <: Laminar
-        kernel! = _sized(update_nueff_laminar!, backend, workgroup, ndrange)
-        kernel!(nu, nueff)
+        launch!(update_nueff_laminar!, length(nueff), nu, nueff)
     else
-        (; nutf) = turb_model
-        kernel! = _sized(update_nueff_turbulent!, backend, workgroup, ndrange)
-        kernel!(nu, nutf, nueff)
+        launch!(update_nueff_turbulent!, length(nueff), nu, turb_model.nutf, nueff)
     end
-
 end
 
 @kernel function update_nueff_laminar!(nu, nueff)
@@ -38,22 +30,24 @@ end
 
 ## FLUX CALCULATION
 
-function flux!(phif::FS, psif::FV, config) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+"""
+    flux!(mdotf, φf::FaceView[, rhof])
 
-    ndrange = length(phif)
-    kernel! = _sized(flux_kernel!, backend, workgroup, ndrange)
-    kernel!(phif, psif)
-    # # KernelAbstractions.synchronize(backend)
+Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `mdotf = φf⋅S_f`
+(times `rhof` when given).
+"""
+flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(phif, v.result))
+flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(phif, v.result, rhof))
+
+function flux!(phif::FS, psif::FV) where {FS<:FaceScalarField,FV<:FaceVectorField}
+    launch!(flux_kernel!, length(phif), phif, psif, psif.mesh.faces)
 end
 
-@kernel function flux_kernel!(phif, psif)
+@kernel function flux_kernel!(phif, psif, faces)
     i = @index(Global)
 
     @uniform begin
         (; values) = phif
-        (; faces) = psif.mesh
     end
 
     @inbounds begin
@@ -63,22 +57,15 @@ end
     end
 end
 
-function flux!(phif::FS, psif::FV, rhof::FS, config) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phif)
-    kernel! = _sized(_flux!, backend, workgroup, ndrange)
-    kernel!(phif, psif, rhof)
-    # # KernelAbstractions.synchronize(backend)
+function flux!(phif::FS, psif::FV, rhof::FS) where {FS<:FaceScalarField,FV<:FaceVectorField}
+    launch!(_flux!, length(phif), phif, psif, rhof, psif.mesh.faces)
 end
 
-@kernel function _flux!(phif, psif, rhof)
+@kernel function _flux!(phif, psif, rhof, faces)
     i = @index(Global)
 
     @uniform begin
         (; values) = phif
-        (; faces) = psif.mesh
     end
 
     @inbounds begin
@@ -95,18 +82,16 @@ volumes(mesh) = [mesh.cells[i].volume for i ∈ eachindex(mesh.cells)]
 
 # SIMPLEC (simple!, csimple!): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
 # like rD = V/a_P; rows whose sum is not clearly positive keep rD; ghosts stale until the exchange
-function consistent_inverse_diagonal!(rDt, rD, eqn, config; halo=true)
-    (; backend, workgroup) = config.hardware
-    nzval, colval, rowptr = get_sparse_fields(eqn.equation.A)
-    ndrange = length(rDt)
-    kernel! = _sized(_consistent_inverse_diagonal!, backend, workgroup, ndrange)
-    kernel!(rDt, rD, nzval, rowptr, eqn.equation.diag_nz)
-    halo && sync!(rDt, rDt.mesh, config) # self-syncing seam (no-op serial)
+function consistent_inverse_diagonal!(rDt, rD, U_eqn::Equation)
+    (; A, diag_nz) = U_eqn.eqn.equation
+    nzval, colval, rowptr = get_sparse_fields(A)
+    launch!(_consistent_inverse_diagonal!, length(rDt),
+        rDt, rD, nzval, rowptr, diag_nz, rDt.mesh.cells)
+    exchange!(rDt)
 end
 
-@kernel function _consistent_inverse_diagonal!(rDt, rD, nzval, rowptr, diag_nz)
+@kernel function _consistent_inverse_diagonal!(rDt, rD, nzval, rowptr, diag_nz, cells)
     i = @index(Global)
-    @uniform cells = rDt.mesh.cells
     @inbounds begin
         rowsum = zero(eltype(nzval))
         for k ∈ rowptr[i]:(rowptr[i+1] - 1)
@@ -121,16 +106,14 @@ end
 # coefficient of the pressure Laplacian; boundary faces use the owner cell and the boundary
 # pressure in pf. rhof = nothing for incompressible (volumetric) fluxes.
 function consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
-    (; backend, workgroup) = config.hardware
-    ndrange = length(mdotf)
-    kernel! = _sized(_consistent_flux!, backend, workgroup, ndrange)
-    kernel!(mdotf, rhof, rDt, rD, p, pf)
+    (; faces, boundary_cellsID, face_gDiff) = p.mesh
+    launch!(_consistent_flux!, length(mdotf),
+        mdotf, rhof, rDt, rD, p, pf, faces, boundary_cellsID, face_gDiff)
 end
 
-@kernel function _consistent_flux!(mdotf, rhof, rDt, rD, p, pf)
+@kernel function _consistent_flux!(mdotf, rhof, rDt, rD, p, pf, faces, boundary_cellsID, face_gDiff)
     fID = @index(Global)
     @uniform begin
-        (; faces, boundary_cellsID, face_gDiff) = p.mesh
         n_bfaces = length(boundary_cellsID)
     end
     @inbounds begin
@@ -153,7 +136,7 @@ end
 # Cell part of the consistent correction, H/a_P + (rDt - rD) ∇p, so that U = Hv - rDt ∇p.
 function consistent_H!(Hv, rDt, rD, ∇p, config)
     gradp = ∇p.result
-    xcal_foreach(rD, config) do i
+    foreach_cell(rD) do i
         Hv[i] = Hv[i] + (rDt[i] - rD[i])*gradp[i]
     end
 end
@@ -167,44 +150,50 @@ struct TimeFlux{F,V,W,M,P,T,O}
     w::V        # scratch: rD·ρⁿUⁿ/Δt
     wf::W
     rDf::F
+    phiw::F     # flux of the face-interpolated w
     phi::F
-    mask::M     # faces corrected: interior and periodic parent faces
-    pairs::P    # (parent, partner) face IDs of periodic patches; the partner takes -correction
+    mask::M     # faces corrected: interior and the owning faces of connections
+    pairs::P    # (owning, partner) face IDs of the connections; the partner takes -correction
     dt::T       # [Δtⁿ]
     pold::O     # Crank-Nicolson: start-of-step pressure (`nothing` for other schemes)
 end
 
 # Crank-Nicolson: pressure of the last step, its cell gradient (as held in ddtⁿ) and their changes
-struct OldPressure{S,C,V,F}
+struct OldPressure{S,C,V,F,L}
     state::S    # the Time operator's CNState (its clock holds c of the step)
     p::C        # pⁿ
     gradp::V    # ∇pⁿ (cell)
     dp::C       # pⁿ - pⁿ⁻¹
     dgradp::V   # ∇pⁿ - ∇pⁿ⁻¹
     phi::F      # scratch
-    nonorthogonal::Bool # the pressure equation carries the explicit non-orthogonal flux
+    laplacian::L # scheme of the pressure Laplacian
 end
-_old_pressure(term, mesh, nonorthogonal) = nothing
-_old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, mesh, nonorthogonal) = OldPressure(term.state,
-    ScalarField(mesh), VectorField(mesh), ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh), nonorthogonal)
+_old_pressure(term, laplacian, mesh) = nothing
+_old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, laplacian, mesh) = OldPressure(term.state,
+    ScalarField(mesh), VectorField(mesh), ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh), laplacian)
 
-# `nothing` for equations without a time derivative (steady solvers)
-function TimeFlux(U_eqn, mesh, BCs; nonorthogonal=false)
-    unwrap_eqn(U_eqn).model.terms[1].type isa Time{SteadyState} && return nothing
+_transient(::Nothing) = false
+_transient(t) = !(t.type isa Time{SteadyState})
+
+# `nothing` for equations without a time derivative (steady solvers); `laplacian`: scheme of the pressure Laplacian
+function TimeFlux(U_eqn::Equation, mesh, BCs, laplacian)
+    _transient(U_eqn.time_term) || return nothing
     nb = length(mesh.boundary_cellsID)
     mask = zeros(Bool, length(mesh.faces))
     mask[nb+1:end] .= true
     parents, partners = _get_int(mesh)[], _get_int(mesh)[]
     for BC ∈ BCs
-        BC isa PeriodicParent || continue
-        mask[BC.IDs_range] .= true
-        append!(parents, BC.IDs_range); append!(partners, Array(BC.value.face_map))
+        c = connection(BC)
+        isnothing(c) && continue
+        IDs_range, face_map, _ = c
+        mask[IDs_range] .= true
+        append!(parents, IDs_range); append!(partners, Array(face_map))
     end
     backend = _get_backend(mesh)
     TimeFlux(FaceScalarField(mesh), VectorField(mesh), VectorField(mesh), FaceVectorField(mesh),
-        FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
-        (adapt(backend, parents), adapt(backend, partners)), [one(_get_float(mesh))],
-        _old_pressure(unwrap_eqn(U_eqn).model.terms[1].type, mesh, nonorthogonal))
+        FaceScalarField(mesh), FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
+        (adapt(backend, parents), adapt(backend, partners)), [one(value_type(mesh))],
+        _old_pressure(U_eqn.time_term.type, laplacian, mesh))
 end
 
 # old levels at the start of a step: face mass flux rhof*mdotf (`rhof` is `nothing` for a mass flux)
@@ -222,24 +211,32 @@ function begin_time_flux!(tf::TimeFlux, mdotf, U, rho, rhof, dt; pressure=nothin
     nothing
 end
 
-# in the face flux of the interpolated H/a_P, the old-time source by its face value rD_f·ṁⁿ/Δt;
-# `rhof`: face density relating this volume flux to the mass flux ṁ (`nothing`: unit density)
-time_flux!(::Nothing, args...; kwargs...) = nothing
-function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
-    dt = eltype(flux.values)(tf.dt[1])
-    (; w, wf, uold, rDf, phi, mold, mask, pairs) = tf
+# the parts of the time flux that depend on rD alone, once per rD: the face flux of rD·ρⁿUⁿ/Δt, the face
+# rD_f (a copy of the face coefficient `rDf` before any scaling) and the Crank-Nicolson old pressure flux
+time_flux_coefficients!(::Nothing, rD, rDf, BCs, time) = nothing
+function time_flux_coefficients!(tf::TimeFlux, rD, rDf, BCs, time)
+    dt = eltype(rDf.values)(tf.dt[1])
+    (; w, wf, uold, phiw) = tf
     @. w.x.values = rD.values*uold.x.values/dt
     @. w.y.values = rD.values*uold.y.values/dt
     @. w.z.values = rD.values*uold.z.values/dt
-    interpolate!(wf, w, config)
-    correct_boundaries!(wf, w, BCs, time, config)
-    flux!(phi, wf, config)
-    interpolate!(rDf, rD, config)
-    correct_interpolation_periodic(rDf, rD, BCs, config)
+    interpolate!(wf, w)
+    correct_boundaries!(wf, w, BCs, time, launch_config(wf))
+    flux!(phiw, wf)
+    copyto!(tf.rDf.values, rDf.values)
+    old_pressure_flux!(tf.pold, tf, rD, BCs, time)
+end
+
+# in the face flux of the interpolated H/a_P, the old-time source by its face value rD_f·ṁⁿ/Δt;
+# `rhof`: face density relating this volume flux to the mass flux ṁ (`nothing`: unit density)
+time_flux!(::Nothing, args...; kwargs...) = nothing
+function time_flux!(tf::TimeFlux, flux; rhof=nothing)
+    dt = eltype(flux.values)(tf.dt[1])
+    (; rDf, phiw, phi, mold, mask, pairs) = tf
     r = isnothing(rhof) ? one(dt) : rhof.values
-    @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
-        (rDf.values*mold.values/dt - phi.values), zero(dt))
-    old_pressure_flux!(phi, tf.pold, tf, rD, BCs, time, config)
+    @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phiw.values, dt)*
+        (rDf.values*mold.values/dt - phiw.values), zero(dt))
+    add_old_pressure_flux!(phi, tf.pold, mask)
     @. flux.values += phi.values
     parents, partners = pairs
     isempty(parents) || (@views flux.values[partners] .-= phi.values[parents])
@@ -262,67 +259,57 @@ end
 
 # Crank-Nicolson: c·ddtⁿ in H/a_P holds -c∇pⁿ; interpolated, pⁿ enters the pressure equation by the
 # wide Laplacian and an odd-even mode in time grows on non-orthogonal meshes. Half the step change
-# of pⁿ takes the face gradient of the pressure equation instead (Rhie-Chow); smooth pressures change by O(Δt²).
-old_pressure_flux!(phi, ::Nothing, args...) = nothing
-function old_pressure_flux!(phi, op::OldPressure, tf, rD, BCs, time, config)
-    F = eltype(phi.values)
-    c = F(op.state.clock.v[3])
-    iszero(c) && return nothing
-    (; w, wf, rDf, mask) = tf
+# of pⁿ takes the compact face gradient instead (Rhie-Chow); smooth pressures change by O(Δt²).
+old_pressure_flux!(::Nothing, args...) = nothing
+function old_pressure_flux!(op::OldPressure, tf, rD, BCs, time)
+    iszero(op.state.clock.v[3]) && return nothing
+    (; w, wf, rDf) = tf
     g = op.dgradp
     @. w.x.values = rD.values*g.x.values
     @. w.y.values = rD.values*g.y.values
     @. w.z.values = rD.values*g.z.values
-    interpolate!(wf, w, config)
-    correct_boundaries!(wf, w, BCs, time, config)
-    flux!(op.phi, wf, config)
-    compact_pressure_flux!(op.phi, op.dp, g, rDf, BCs, op.nonorthogonal, config)
+    interpolate!(wf, w)
+    correct_boundaries!(wf, w, BCs, time, launch_config(wf))
+    flux!(op.phi, wf)
+    compact_pressure_flux!(op.phi, op.dp, g, rDf, BCs, op.laplacian)
+end
+
+add_old_pressure_flux!(phi, ::Nothing, mask) = nothing
+function add_old_pressure_flux!(phi, op::OldPressure, mask)
+    F = eltype(phi.values)
+    c = F(op.state.clock.v[3])
+    iszero(c) && return nothing
     @. phi.values += ifelse(mask, c/2*op.phi.values, zero(F))
     nothing
 end
 
-# phif -= rD_f·(∇p)_f·S with the face gradient of the pressure Laplacian, whose explicit `nonorthogonal`
-# part takes the cell gradient ∇p; on interior faces and periodic parent faces
-function compact_pressure_flux!(phif, p, ∇p, rDf, BCs, nonorthogonal, config)
-    (; backend, workgroup) = config.hardware
+# phif -= rD_f·(∇p)_f·S with the face gradient of the pressure Laplacian, whose scheme `laplacian` takes the
+# explicit part of a Corrected() one from the cell gradient ∇p; on interior faces and the owning face of each connection
+function compact_pressure_flux!(phif, p, ∇p, rDf, BCs, laplacian)
     mesh = p.mesh
     n_bfaces = length(mesh.boundary_cellsID)
-    ndrange = length(mesh.faces) - n_bfaces
-    kernel! = _sized(_compact_pressure_flux!, backend, workgroup, ndrange)
-    kernel!(phif, p, ∇p, rDf, mesh.face_gDiff, mesh.faces, mesh.cells, n_bfaces, nonorthogonal)
-    for BC ∈ BCs
-        BC isa PeriodicParent || continue
-        ndrange = length(BC.IDs_range)
-        kernel! = _sized(_compact_pressure_flux_periodic!, backend, workgroup, ndrange)
-        kernel!(phif, p, rDf, mesh.faces, mesh.cells, BC.IDs_range, BC.value.face_map,
-            BC.value.transform.distance)
-    end
-    nothing
+    launch!(_compact_pressure_flux!, length(mesh.faces) - n_bfaces,
+        phif, p, ∇p, rDf, mesh.face_gDiff, mesh.faces, mesh.cells, n_bfaces, laplacian)
+    connection_loop!(_compact_pressure_pair!, BCs, phif, p, rDf)
 end
 
-@kernel function _compact_pressure_flux!(phif, p, ∇p, rDf, face_gDiff, faces, cells, n_bfaces, nonorthogonal)
+@kernel function _compact_pressure_flux!(phif, p, ∇p, rDf, face_gDiff, faces, cells, n_bfaces, laplacian)
     i = @index(Global)
     fID = i + n_bfaces
     @inbounds begin
         cID1, cID2 = faces.ownerCells[fID]
-        phif[fID] -= rDf[fID]*face_gDiff[fID]*(p[cID2] - p[cID1])
-        if nonorthogonal
-            phif[fID] -= nonorthogonal_face_flux(faces[fID], cells, ∇p, rDf[fID])
-        end
+        phif[fID] -= rDf[fID]*face_gDiff[fID]*(p[cID2] - p[cID1]) +
+            _nonorthogonal_part(laplacian, faces[fID], cells, ∇p, rDf[fID])
     end
 end
 
-# periodic pair: the face coefficient of the PeriodicParent Laplacian
-@kernel function _compact_pressure_flux_periodic!(
-    phif, p, rDf, faces, cells, IDs_range, face_map, distance)
-    i = @index(Global)
-    @inbounds begin
-        fID = IDs_range[i]
-        cID = faces.ownerCells[fID][1]
-        pcID = faces.ownerCells[face_map[i]][1]
-        Ef_mag, Δ = periodic_face_distance(faces, cells, fID, cID, pcID, distance)
-        phif[fID] -= (rDf[fID]*Ef_mag)/Δ*(p[pcID] - p[cID])
-    end
+@inline _nonorthogonal_part(::Corrected, face, cells, ∇p, rDf) = nonorthogonal_flux(face, cells, ∇p, rDf)
+@inline _nonorthogonal_part(::Orthogonal, face, cells, ∇p, rDf) = zero(rDf)
+
+# the face coefficient of the connection's Laplacian
+@inline function _compact_pressure_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, p, rDf)
+    Ef_mag, Δ = connection_distance(faces, cells, fID, cID, pcID, transform)
+    phif[fID] -= (rDf[fID]*Ef_mag)/Δ*(p[pcID] - p[cID])
 end
 
 # Carried in full, the face memory evolves the mismatch e = ṁⁿ - (ρU)ⁿ_f·S as e ← (ρ_f·rD_f/Δt)·e,
@@ -338,29 +325,27 @@ end
 # ν_t and ν_eff of the current fields, for time schemes that extrapolate the explicit terms
 explicit_terms(turbulenceModel, model, S, nueff, nu, time, config) = () -> begin
     eddy_viscosity!(turbulenceModel, model, S, time, config)
-    update_nueff!(nueff, nu, model.turbulence, config)
+    update_nueff!(nueff, nu, model.turbulence)
 end
 
-# halo=false leaves ghosts stale for a caller that exchanges rD together with Hv
-function inverse_diagonal!(rD::S, eqn, config; halo=true) where {S<:ScalarField}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    A = eqn.equation.A # Or should I use A0
+"""
+    inverse_diagonal!(rD, eqn)
+
+`rD = V/a_P` from the diagonal of the assembled matrix of `eqn`; ghost cells are exchanged.
+"""
+inverse_diagonal!(rD::ScalarField, eqn::Equation) = (_inverse_diagonal_owned!(rD, eqn); exchange!(rD); nothing)
+
+function _inverse_diagonal_owned!(rD, eqn::Equation)
+    (; A, diag_nz) = eqn.eqn.equation
     nzval, colval, rowptr = get_sparse_fields(A)
-
-    ndrange = length(rD)
-    kernel! = _sized(_inverse_diagonal!, backend, workgroup, ndrange)
-    kernel!(rD, nzval, colval, rowptr, eqn.equation.diag_nz)
-    # # KernelAbstractions.synchronize(backend)
-    halo && sync!(rD, rD.mesh, config) # self-syncing seam (no-op serial)
+    launch!(_inverse_diagonal!, length(rD), rD, nzval, colval, rowptr, diag_nz, rD.mesh.cells)
 end
 
-@kernel function _inverse_diagonal!(rD, nzval, colval, rowptr, diag_nz)
+@kernel function _inverse_diagonal!(rD, nzval, colval, rowptr, diag_nz, cells)
     i = @index(Global)
 
     @uniform begin
-        (; mesh, values) = rD
-        cells = mesh.cells
+        (; values) = rD
     end
 
     @inbounds begin
@@ -371,17 +356,27 @@ end
     end
 end
 
+# NEW SECTION: pressure correction
+
+# rD = V/a_P and its face value, shared on the connections of `bcs`
+function face_coefficient!(rDf, rD, U_eqn, bcs, tflux=nothing)
+    inverse_diagonal!(rD, U_eqn)
+    interpolate!(rDf, rD, Linear(), nothing, bcs)
+    time_flux_coefficients!(tflux, rD, rDf, bcs, U_eqn.clock.time)
+end
+
+# the face flux from the unrelaxed pressure solution, the velocity from the relaxed one
+function pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=false)
+    correct_mass_flux!(mdotf, p_eqn, config)
+    relax!(p_eqn; final)
+    grad!(∇p)
+    correct_velocity!(U, Hv, ∇p, rD)
+end
+
 ## VELOCITY CORRECTION
 
-function correct_velocity!(U, Hv, ∇p, rD, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(U)
-    kernel! = _sized(_correct_velocity!, backend, workgroup, ndrange)
-    kernel!(U, Hv, ∇p, rD)
-    # no sync!: ghost U is already consistent (Hv/∇p/rD ghosts synced, kernel is pointwise)
-end
+# ghost U needs no exchange: Hv, ∇p and rD are exchanged and the update is pointwise
+correct_velocity!(U, Hv, ∇p, rD) = launch!(_correct_velocity!, length(U), U, Hv, ∇p, rD)
 
 @kernel function _correct_velocity!(U, Hv, ∇p, rD)
     i = @index(Global)
@@ -389,7 +384,7 @@ end
     @uniform begin
         Ux, Uy, Uz = U.x, U.y, U.z
         Hvx, Hvy, Hvz = Hv.x, Hv.y, Hv.z
-        dpdx, dpdy, dpdz = ∇p.result.x, ∇p.result.y, ∇p.result.z
+        dpdx, dpdy, dpdz = ∇p.x, ∇p.y, ∇p.z
         rDvalues = rD.values
     end
 
@@ -401,51 +396,28 @@ end
     end
 end
 
-## PRESSURE CORRECTION AND SOURCE REMOVAL
+"""
+    H!(Hv, U_eqn)
+    H!(Hv, rD, U_eqn)
 
-remove_pressure_source!(U_eqn::ME, ∇p, config) where {ME} = begin # Extend to 3D
-    # backend = _get_backend(get_phi(ux_eqn).mesh)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    cells = get_phi(U_eqn).mesh.cells
-    source_sign = get_source_sign(U_eqn, 1)
-    (; bx, by, bz) = U_eqn.equation
-
-    ndrange = length(bx)
-    kernel! = _sized(_remove_pressure_source!, backend, workgroup, ndrange)
-    kernel!(cells, source_sign, ∇p, bx, by, bz)
-    # # KernelAbstractions.synchronize(backend)
+`Hv = H/a_P` of the assembled momentum equation `U_eqn`, from the off-diagonal entries, the
+source and the current velocity. The three-argument form also sets `rD = V/a_P` and exchanges
+both in one message.
+"""
+H!(Hv, U_eqn::Equation) = (_H_owned!(Hv, U_eqn); exchange!(Hv); nothing)
+function H!(Hv, rD::ScalarField, U_eqn::Equation)
+    _inverse_diagonal_owned!(rD, U_eqn)
+    _H_owned!(Hv, U_eqn)
+    exchange!((rD, Hv))
+    nothing
 end
 
-@kernel function _remove_pressure_source!(cells, source_sign, ∇p, bx, by, bz) #Extend to 3D
-    i = @index(Global)
-
-
-    @inbounds begin
-        (; volume) = cells[i]
-        calc = source_sign*∇p[i]*volume
-        bx[i] -= calc[1]
-        by[i] -= calc[2]
-        bz[i] -= calc[3]
-    end
-end
-
-# Pressure correction
-function H!(Hv, U::VF, U_eqn, config; halo=true) where {VF<:VectorField} # Extend to 3D!
+function _H_owned!(Hv, U_eqn::Equation)
     (; cells, cell_neighbours) = Hv.mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    A = _A(U_eqn)
+    (; A, bx, by, bz, diag_nz) = U_eqn.eqn.equation
     nzval, colval, rowptr = get_sparse_fields(A)
-    (; bx, by, bz) = U_eqn.equation
-
-    ndrange = length(cells)
-    kernel! = _sized(_H!, backend, workgroup, ndrange)
-    kernel!(cells, cell_neighbours,
-        nzval, rowptr, colval, U_eqn.equation.diag_nz, bx, by, bz, U, Hv)
-    # # KernelAbstractions.synchronize(backend)
-    halo && sync!(Hv, Hv.mesh, config) # self-syncing seam (no-op serial)
+    launch!(_H!, length(cells), cells, cell_neighbours,
+        nzval, rowptr, colval, diag_nz, bx, by, bz, U_eqn.unknown, Hv)
 end
 
 # Pressure correction kernel
@@ -491,10 +463,8 @@ end
 
 ## GLOBAL REDUCTION SEAMS
 
-# global_max seam: serial = identity, Distribute = MPI.Allreduce(max). _base_mesh unwraps
-# a DistributedMesh so the Mesh2/Mesh3 courant kernel still dispatches on the concrete geometry.
+# global_max seam: serial = identity, Distribute = MPI.Allreduce(max)
 global_max(v, mesh) = v
-_base_mesh(mesh) = mesh
 
 # NEW SECTION: restart hooks
 
@@ -507,11 +477,14 @@ restart_flux!(mesh, mdotf, ::Nothing, config) = nothing
 restart_flux!(mesh, mdotf, restart, config) = restart_fields!(mesh, nothing, restart, config)
 
 # NEW SECTION: run continuation
-# A continued run! starts from the conservative face flux of the previous run when U and p are
-# untouched since; otherwise (first run, initialise!, failed run) the flux stays rebuilt from U.
-continue_flux!(mdotf, momentum, mesh, ::Nothing) = nothing
-continue_flux!(mdotf, momentum, mesh, restart) = nothing # results read from file take precedence
-function continue_flux!(mdotf, momentum::ModelPhysics.regular, mesh, ::Nothing)
+# first-iteration flux of a new binding (a continued run keeps its own): the previous run!'s
+# conservative flux when U and p are untouched since, otherwise built from U
+function first_flux!(mdotf, momentum, mesh, args...)
+    flux!(mdotf, args...)
+    continue_flux!(mdotf, momentum, mesh)
+end
+continue_flux!(mdotf, momentum, mesh) = nothing
+function continue_flux!(mdotf, momentum::ModelPhysics.regular, mesh)
     (; U, p, Umdot, pmdot) = momentum
     fresh = U.x.values == Umdot.x.values && U.y.values == Umdot.y.values &&
         U.z.values == Umdot.z.values && p.values == pmdot.values &&
@@ -531,7 +504,7 @@ function store_flux!(momentum::ModelPhysics.regular, mdotf)
 end
 
 # NEW SECTION: distributed support
-# Opt-in: a combination without a distributed solve seam would silently solve per-rank blocks.
+# Opt-in: a model without a distributed solve seam would silently solve per-rank blocks.
 distributed_ready(::Any) = false
 distributed_ready(::Nothing) = true                 # a model the case does not define
 distributed_ready(::Incompressible) = true
@@ -542,85 +515,32 @@ distributed_ready(::Laminar) = true
 distributed_ready(::KOmega) = true
 distributed_ready(::KOmegaSST) = true
 distributed_ready(::WALE) = true
+distributed_ready(A::Type{<:AbstractAlgorithm}, m) = distributed_ready(m)
 
-# per-solver readiness: the density-based solver only stores T in its energy model (no
-# equation to distribute), and SupersonicFlow is only ever solved by it
-distributed_ready(::Val, m) = distributed_ready(m)
-distributed_ready(::Val{:Godunov}, ::SupersonicFlow) = true
-distributed_ready(::Val{:Godunov}, ::SensibleEnthalpy) = true
-distributed_ready(::Val{:Godunov}, ::WALE) = false
-
-const DISTRIBUTED_SOLVERS = (:SIMPLE, :PISO, :Laplace, :potential_flow, :Godunov)
-
-
-## Time schemes
-
-_time_schemes(s::Schemes) = (s.time,)
-_time_schemes(schemes) = Tuple(s.time for s ∈ values(schemes) if s isa Schemes)
-_is_crank_nicolson(t) = t === CrankNicolson || t isa CrankNicolson
-
-# the explicit terms are taken at the time level of one scheme, shared by all fields
-function check_time_schemes(schemes)
-    t = _time_schemes(schemes)
-    any(_is_crank_nicolson, t) && Euler ∈ t && throw(ArgumentError(
-        "CrankNicolson and Euler cannot be combined: use the same time scheme for every field"))
-    nothing
-end
-
-# solvers whose time integration outside the Time terms is explicit and first order (or absent)
-function reject_crank_nicolson(schemes, solver, reason)
-    any(_is_crank_nicolson, _time_schemes(schemes)) && throw(ArgumentError(
-        "CrankNicolson is not available in $solver: $reason"))
-    nothing
-end
-
-# called by every solver entry point, named for itself; a no-op on a serial mesh
-function check_distributed_support(solver::Symbol, model)
-    is_distributed_mesh(model.domain) || return nothing
-    gaps = String[]
-    solver ∈ DISTRIBUTED_SOLVERS || push!(gaps, "the $(solver) solver")
-    for (kind, m) ∈ (("fluid", model.fluid), ("solid", model.solid),
-                     ("turbulence", model.turbulence), ("energy", model.energy))
-        distributed_ready(Val(solver), m) || push!(gaps, "the $(nameof(typeof(m))) $(kind) model")
-    end
-    isempty(gaps) && return nothing
-    error("""
-    Not supported on a distributed mesh: $(join(gaps, ", ")).
-
-    Distributed runs currently support the SIMPLE, PISO and Laplace solvers and `potential_flow!`,
-    with an Incompressible fluid or Uniform solid, Isothermal or Conduction energy, and Laminar,
-    KOmega, KOmegaSST or WALE turbulence, and the density-based solver (`godunov!`, a
-    SupersonicFlow fluid) with Laminar, KOmega or KOmegaSST turbulence. Everything else still needs its distributed linear-solve seam:
-    without one each rank solves its own block and the result is wrong without any error.
-
-    Run this case on a single process, or see the distributed section of the documentation.
-    """)
+function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
+    parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy)
+    Tuple("the $(nameof(typeof(m))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
 end
 
 # Adds pconv_f p_f to mdotf with the face pressure of the scheme that discretises
 # Divergence(pconv, p) in the pressure matrix, so mdotf is the flux the pressure equation balances.
 # Boundary faces take the boundary pressure pf, as the matrix does.
 function add_pressure_convection_flux!(mdotf, pconv, p, pf, scheme::AbstractScheme, config)
-    (; backend, workgroup) = config.hardware
-    (; faces, boundary_cellsID) = p.mesh
+    isempty(requires(scheme)) || throw(ArgumentError(
+        "the pressure divergence scheme $(typeof(scheme)) needs a cell gradient of p, which the pressure equation does not compute"))
+    (; cells, faces, boundary_cellsID) = p.mesh
     n_bfaces = length(boundary_cellsID)
     @views @. mdotf.values[1:n_bfaces] += pconv.values[1:n_bfaces]*pf.values[1:n_bfaces]
-    kernel! = _sized(_add_pressure_convection_flux!, backend, workgroup, length(faces) - n_bfaces)
-    kernel!(mdotf, pconv, p, faces, scheme, n_bfaces)
+    launch!(_add_pressure_convection_flux!, length(faces) - n_bfaces,
+        mdotf, pconv, p, cells, faces, scheme, n_bfaces)
 end
 
-@kernel function _add_pressure_convection_flux!(mdotf, pconv, p, faces, scheme, n_bfaces)
+@kernel function _add_pressure_convection_flux!(mdotf, pconv, p, cells, faces, scheme, n_bfaces)
     i = @index(Global)
     fID = i + n_bfaces
     @inbounds begin
         cID1, cID2 = faces.ownerCells[fID]
         F = pconv[fID]
-        mdotf[fID] += F*_pconv_face_value(scheme, F, p[cID1], p[cID2], faces.weight[fID])
+        mdotf[fID] += F*face_value(scheme, OrientedFace(faces, cells, fID, Int8(1)), F, CellPair(p, nothing, cID1, cID2))
     end
 end
-
-@inline _pconv_face_value(::Linear, F, p1, p2, w) = w*p1 + (one(w) - w)*p2
-@inline _pconv_face_value(::Union{Upwind,BoundedUpwind}, F, p1, p2, w) = F >= zero(F) ? p1 : p2
-@inline _pconv_face_value(::LUST, F, p1, p2, w) =
-    typeof(w)(0.75)*_pconv_face_value(Linear(), F, p1, p2, w) +
-    typeof(w)(0.25)*_pconv_face_value(Upwind(), F, p1, p2, w)

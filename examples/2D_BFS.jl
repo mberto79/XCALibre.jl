@@ -7,6 +7,7 @@ grid = "backwardFacingStep_10mm.unv"
 mesh_file = joinpath(grids_dir, grid)
 
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
+check_mesh(mesh)
 
 backend = CUDABackend(); workgroup = 32
 # backend = CPU(); workgroup = AutoTune(); activate_multithread(backend)
@@ -55,12 +56,12 @@ BCs = assign(
 )
 
 schemes = (
-    # U = Schemes(divergence = Linear, limiter=MFaceBased(model.domain)),
+    # U = Schemes(divergence = Linear, limiter=MFaceBased()),
     # U = Schemes(divergence = Linear),
     U = Schemes(divergence = Upwind),
     p = Schemes()
-    # p = Schemes(limiter=FaceBased(model.domain))
-    # p = Schemes(limiter=MFaceBased(model.domain))
+    # p = Schemes(limiter=FaceBased())
+    # p = Schemes(limiter=MFaceBased())
 )
 
 

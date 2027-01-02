@@ -1,6 +1,6 @@
 export HaloExchange, halo_exchange!
 
-# halo schedule with one buffer pair per neighbour (width 1 scalar, 3 vector, 4 both) and
+# halo schedule with one buffer pair per neighbour (width 1 scalar, 3 vector, 4 both, 9 tensor) and
 # persistent MPI requests bound to them, so repeat exchanges only start and wait
 struct HaloExchange{TF,VI,VB}
     comm::MPI.Comm
@@ -17,28 +17,24 @@ struct HaloExchange{TF,VI,VB}
     cuda_aware::Bool              # true = MPI reads device buffers directly (CPU or CUDA-aware MPI)
 end
 
-_on_backend(backend, v) = begin
-    d = KernelAbstractions.allocate(backend, eltype(v), length(v))
-    copyto!(d, v)
-    d
-end
+# index and buffer arrays follow the mesh's own arrays, so a mesh fixes its halo type before any exchange
+_halo_index(mesh, n) = similar(mesh.cell_nodes, n)
+_halo_buffer(mesh, n) = similar(mesh.cell_volume, n)
+_halo_type(mesh) = HaloExchange{value_type(mesh), typeof(_halo_index(mesh, 0)), typeof(_halo_buffer(mesh, 0))}
 
-# cuda_aware=false forces host staging on a GPU backend (path comparison / non-aware MPI); the
+# cuda_aware=false forces host staging on a GPU mesh (path comparison / non-aware MPI); the
 # CUDA-awareness query is answered only after MPI.Init, so it is made in the body
-function HaloExchange(dmesh::DistributedMesh, width::Integer, backend; comm=getfield(dmesh, :comm),
+function HaloExchange(dmesh::DistributedMesh, width::Integer; comm=getfield(dmesh, :comm),
         cuda_aware::Union{Nothing,Bool}=nothing)
     MPI.Initialized() || MPI.Init()
-    cuda_aware = something(cuda_aware, backend isa KernelAbstractions.CPU || MPI.has_cuda())
-    TF = _get_float(dmesh)
-    TI = _get_int(dmesh)
+    cuda_aware = something(cuda_aware, _get_backend(dmesh) isa KernelAbstractions.CPU || MPI.has_cuda())
+    TF = value_type(dmesh)
     procs = getfield(dmesh, :procs)
-    # concrete element types so empty procs (n=1) still infer the struct parameters
-    IdxT = typeof(KernelAbstractions.allocate(backend, TI, 0))
-    BufT = typeof(KernelAbstractions.allocate(backend, TF, 0))
-    send_idx = IdxT[_on_backend(backend, pp.send_cells) for pp ∈ procs]
-    recv_idx = IdxT[_on_backend(backend, pp.recv_ghosts) for pp ∈ procs]
-    send_bufs = BufT[KernelAbstractions.allocate(backend, TF, width*length(pp.send_cells)) for pp ∈ procs]
-    recv_bufs = BufT[KernelAbstractions.allocate(backend, TF, width*length(pp.recv_ghosts)) for pp ∈ procs]
+    on_mesh(v) = copyto!(_halo_index(dmesh, length(v)), v)
+    send_idx = [on_mesh(pp.send_cells) for pp ∈ procs]
+    recv_idx = [on_mesh(pp.recv_ghosts) for pp ∈ procs]
+    send_bufs = [_halo_buffer(dmesh, width*length(pp.send_cells)) for pp ∈ procs]
+    recv_bufs = [_halo_buffer(dmesh, width*length(pp.recv_ghosts)) for pp ∈ procs]
     host_send = Vector{TF}[Vector{TF}(undef, cuda_aware ? 0 : width*length(pp.send_cells)) for pp ∈ procs]
     host_recv = Vector{TF}[Vector{TF}(undef, cuda_aware ? 0 : width*length(pp.recv_ghosts)) for pp ∈ procs]
     send_reqs, recv_reqs = MPI.MultiRequest(length(procs)), MPI.MultiRequest(length(procs))
@@ -47,8 +43,10 @@ function HaloExchange(dmesh::DistributedMesh, width::Integer, backend; comm=getf
         MPI.Recv_init(cuda_aware ? recv_bufs[k] : host_recv[k], pp.neighbour, _tag(width), comm, recv_reqs[k])
     end
     MPI.add_finalize_hook!(() -> (MPI.free(send_reqs); MPI.free(recv_reqs))) # MPI warns on unfreed persistent requests
-    HaloExchange(comm, Int[pp.neighbour for pp ∈ procs], send_idx, recv_idx,
-        send_bufs, recv_bufs, host_send, host_recv, send_reqs, recv_reqs, Int(width), cuda_aware)
+    H = _halo_type(dmesh)
+    H(comm, Int[pp.neighbour for pp ∈ procs], fieldtype(H, :send_idx)(send_idx), fieldtype(H, :recv_idx)(recv_idx),
+        fieldtype(H, :send_bufs)(send_bufs), fieldtype(H, :recv_bufs)(recv_bufs), host_send, host_recv,
+        send_reqs, recv_reqs, Int(width), cuda_aware)
 end
 
 # NEW SECTION: pack/unpack kernels
@@ -76,6 +74,17 @@ end
     end
 end
 
+@kernel function _pack!(buf, t::TensorField, idx)
+    i = @index(Global)
+    @inbounds begin
+        g = t[idx[i]]
+        o = 9i - 9
+        for k ∈ 1:9
+            buf[o + k] = g[k]
+        end
+    end
+end
+
 @kernel function _unpack!(phi::AbstractScalarField, buf, idx)
     i = @index(Global)
     @inbounds phi[idx[i]] = buf[i]
@@ -93,6 +102,14 @@ end
         c = idx[i]
         s[c] = buf[4i-3]
         U[c] = SVector{3}(buf[4i-2], buf[4i-1], buf[4i])
+    end
+end
+
+@kernel function _unpack!(t::TensorField, buf, idx)
+    i = @index(Global)
+    @inbounds begin
+        o = 9i - 9
+        t[idx[i]] = SMatrix{3,3}(ntuple(k -> buf[o + k], Val(9)))
     end
 end
 
@@ -117,17 +134,17 @@ end
 
 @kernel function _zero!(phi::AbstractScalarField, idx)
     i = @index(Global)
-    @inbounds phi[idx[i]] = zero(eltype(phi))
+    @inbounds phi[idx[i]] = zero(value_type(phi))
 end
 
 @kernel function _zero!(U::AbstractVectorField, idx)
     i = @index(Global)
-    @inbounds U[idx[i]] = zero(SVector{3,eltype(U)})
+    @inbounds U[idx[i]] = zero(SVector{3,value_type(U)})
 end
 
 # NEW SECTION: exchange
 
-# exchange rounds since load; `test_perf.jl` budgets them per iteration so a new round is a regression
+# exchange rounds since load; test/gate/distributed.jl budgets them per iteration, so a new round is a regression
 const HALO_COUNT = Ref(0)
 
 # one tag base per width (adjoint uses base+1) so schedules sharing a neighbour never match each other
@@ -136,32 +153,33 @@ _tag(width::Integer) = 10width
 _mpi_send_buf(H, k) = H.cuda_aware ? H.send_bufs[k] : H.host_send[k]
 _mpi_recv_buf(H, k) = H.cuda_aware ? H.recv_bufs[k] : H.host_recv[k]
 
+# device work is finished before MPI reads a device buffer; launch!'s own synchronisation is not relied on
+_sync_device(phi::Tuple) = _sync_device(first(phi))
+_sync_device(phi) = KernelAbstractions.synchronize(kernel_backend(phi))
+
 # fills ghosts of phi with the owners' values; receives are started before packing
-function halo_exchange!(phi, H::HaloExchange, backend, workgroup)
+function halo_exchange!(phi, H::HaloExchange)
     HALO_COUNT[] += 1
     MPI.Startall(H.recv_reqs)
     for k ∈ eachindex(H.neighbours)
         idx = H.send_idx[k]
-        kernel! = _sized(_pack!, backend, workgroup, length(idx))
-        kernel!(H.send_bufs[k], phi, idx)
+        launch!(_pack!, length(idx), H.send_bufs[k], phi, idx)
     end
-    KernelAbstractions.synchronize(backend)
+    _sync_device(phi)
     H.cuda_aware || foreach(copyto!, H.host_send, H.send_bufs)
     MPI.Startall(H.send_reqs)
     MPI.Waitall(H.recv_reqs)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.recv_bufs[k], H.host_recv[k])
         idx = H.recv_idx[k]
-        kernel! = _sized(_unpack!, backend, workgroup, length(idx))
-        kernel!(phi, H.recv_bufs[k], idx)
+        launch!(_unpack!, length(idx), phi, H.recv_bufs[k], idx)
     end
-    KernelAbstractions.synchronize(backend)
     MPI.Waitall(H.send_reqs)
     phi
 end
 
 # transpose of halo_exchange!: ghost cotangents accumulate into their owners, ghosts are zeroed
-function halo_exchange_adjoint!(phi, H::HaloExchange, backend, workgroup)
+function halo_exchange_adjoint!(phi, H::HaloExchange)
     # message direction reverses, so buffer roles swap (recv_bufs sized for ghosts); the persistent
     # requests are bound to the forward direction, so this path takes its own
     rreqs, sreqs = MPI.MultiRequest(length(H.neighbours)), MPI.MultiRequest(length(H.neighbours))
@@ -170,12 +188,10 @@ function halo_exchange_adjoint!(phi, H::HaloExchange, backend, workgroup)
     end
     for k ∈ eachindex(H.neighbours)
         idx = H.recv_idx[k]
-        kernel! = _sized(_pack!, backend, workgroup, length(idx))
-        kernel!(H.recv_bufs[k], phi, idx)
-        zero! = _sized(_zero!, backend, workgroup, length(idx))
-        zero!(phi, idx)
+        launch!(_pack!, length(idx), H.recv_bufs[k], phi, idx)
+        launch!(_zero!, length(idx), phi, idx)
     end
-    KernelAbstractions.synchronize(backend)
+    _sync_device(phi)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.host_recv[k], H.recv_bufs[k])
         MPI.Isend(_mpi_recv_buf(H, k), H.comm, sreqs[k]; dest=H.neighbours[k], tag=_tag(H.width) + 1)
@@ -184,10 +200,8 @@ function halo_exchange_adjoint!(phi, H::HaloExchange, backend, workgroup)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.send_bufs[k], H.host_send[k])
         idx = H.send_idx[k]
-        kernel! = _sized(_unpack_add!, backend, workgroup, length(idx))
-        kernel!(phi, H.send_bufs[k], idx)
+        launch!(_unpack_add!, length(idx), phi, H.send_bufs[k], idx)
     end
-    KernelAbstractions.synchronize(backend)
     MPI.Waitall(sreqs)
     phi
 end

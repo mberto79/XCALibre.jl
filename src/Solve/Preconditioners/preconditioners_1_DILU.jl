@@ -3,16 +3,8 @@ import LinearAlgebra.ldiv!, LinearAlgebra.\
 export ldiv!
 
 function extract_diagonal!(D, Di, A::AbstractSparseArray, config)
-    (; hardware) = config
-    # (; backend, workgroup) = hardware
     (; nzval, n) = A
-    n == 0 && return nothing # a rank without cells
-    backend = CPU()
-    workgroup = cld(max(n, one(n)), Threads.nthreads())
-    
-    ndrange = n
-    kernel! = _sized(_extract_diagonal!, backend, workgroup, ndrange)
-    kernel!(D, Di, nzval)
+    launch!(_extract_diagonal!, n, D, Di, nzval)
 end
 
 @kernel function _extract_diagonal!(D, Di, nzval)

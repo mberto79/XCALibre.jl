@@ -1,35 +1,31 @@
 export filmModel!
 
-function filmModel!(
-    model, config;
-    output=VTK(),#, pref=nothing, ncorrectors=
-    inner_loops=2, progress=true
-)
-    check_distributed_support(:FilmModel, model)
-    reject_crank_nicolson(config.schemes, "filmModel!",
-        "the film thickness and velocity are coupled by an explicit first-order step, so the time \
-        integration cannot be second order; use Euler")
-    residuals = setup_FilmModel_Solver(
-        FilmModel, model, config,
-        output=output,
-        inner_loops=inner_loops, progress=progress
-    )
-    
-    return residuals
+filmModel!(model, config; inner_loops=2, kwargs...) =
+    run!(model, config; algorithm=FilmModel(; inner_loops), kwargs...)
+
+# film thickness and velocity of today's EFM momentum, coupled by `inner_loops` correctors per step
+@kwdef struct FilmModel <: AbstractAlgorithm
+    inner_loops::Int = 2
 end
 
-function setup_FilmModel_Solver(solver_variant, model, config;
-    output=VTK(), inner_loops=2, progress=true)
+built_on(::Type{<:FilmModel}) = :flow
+default_algorithm(::EFM, ::Transient) = FilmModel()
+# each pass copies h to its old level and sets the time step
+max_outer_loops(::Type{<:FilmModel}) = 1
+slots(::Type{<:FilmModel}) = ()
+step_dt(solver::Bound{<:FilmModel}) = time_step(solver.dt_control)
+save_fields(solver::Bound{<:FilmModel}, writer, step, time) =
+    save_output(solver.model, writer, step, time, solver.config, solver.w)
 
-    (; solvers, schemes, boundaries) = config
-
-    @info "Extracting configuration and input fields..."
-
-    (; U, h) = model.momentum
+function setup(::FilmModel, state)
+    (; model, config) = state
+    (; solvers, schemes, boundaries, runtime) = config
+    (; U, h, Uf, hf, coeffs) = model.momentum
+    (; rho, nu) = model.fluid
     mesh = model.domain
-    
+    TF = value_type(mesh)
+    backend = config.hardware.backend
 
-    @info "Pre-allocating fields"
     phif_U = FaceScalarField(mesh)
     filmVelocityFlux = FaceScalarField(mesh)
     nu_h = ScalarField(mesh)
@@ -40,116 +36,47 @@ function setup_FilmModel_Solver(solver_variant, model, config;
     Ph = VectorField(mesh)
     τθw = VectorField(mesh)
     Df = FaceScalarField(mesh)
-    
 
-    @info "Defining models"
-    h_divergence = schemes.h.divergence === Linear ? LUST : schemes.h.divergence
-    if schemes.h.divergence === Linear
+    h_divergence = schemes.h.divergence isa Linear ? LUST() : schemes.h.divergence
+    if schemes.h.divergence isa Linear
         @info "Using LUST for film h convection; pure Linear h convection is not checkerboard-safe for this solver"
     end
-    if h_divergence === BoundedUpwind
-        error("BoundedUpwind is not supported for film h convection because the final conservative film flux cannot yet be reconstructed consistently for that scheme.")
+    isempty(requires(h_divergence)) || throw(ArgumentError("$(typeof(h_divergence)) is not supported for film h convection: " *
+        "the conservative film flux is rebuilt from the face weights, without a cell gradient; use Upwind, Linear, LUST or LUSTDC"))
+    if bounded(h_divergence)
+        error("$(typeof(h_divergence)) is not supported for film h convection because the final conservative film flux cannot yet be reconstructed consistently for that scheme.")
     end
 
-    # Edit
-    @info "U equation still need updating"
-    U_eqn = (
-        Time{schemes.U.time}(h, U)
-        + Divergence{schemes.U.divergence}(phif_U,U)
-        + Si(nu_h, U)
-        ==
-        - Source(h∇PL)
-        + Source(Ph)
-        + Source(τθw)
-        
-    ) → VectorEquation(U, boundaries.U)
+    U_eqn = Equation(Time(h, U) + Divergence(phif_U, U) + Si(nu_h, U) == Source(Ph) + Source(τθw);
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime)
+    # h convection stays without the gradient: correct_film_flux2! rebuilds the conservative flux from the face weights
+    h_old = ScalarField(mesh)
+    h_eqn = Equation(Time(h) + Divergence(h_divergence, filmVelocityFlux, h) - Laplacian(Df, h) == -Source(surfaceFluxDiv) + Source(Sm);
+        name=:h, region=state.region, bcs=boundaries.h, schemes=schemes.h, solver=solvers.h, runtime, relaxation=Explicit(), old=h_old)
 
-    h_eqn = (
-        Time{schemes.h.time}(h)
-        + Divergence{h_divergence}(filmVelocityFlux,h)
-        - Laplacian{schemes.h.laplacian}(Df,h)
-        ==
-        - Source(surfaceFluxDiv)
-        + Source(Sm)
-    ) → ScalarEquation(h, boundaries.h)
-
-    @info "Initialising preconditioners"
-
-    @reset U_eqn.preconditioner = set_preconditioner(solvers.U, U_eqn)
-    @reset h_eqn.preconditioner = set_preconditioner(solvers.h, h_eqn)
-
-    @info "Pre-allocating solvers"
-
-    @reset U_eqn.solver = _workspace(solvers.U, U_eqn, XDir())
-    @reset h_eqn.solver = _workspace(solvers.h, h_eqn)
-
-    @info "Initialising turbulence model"
-    #p_eqn = (Time{schemes.h.time}(rho_l,h)==Source(Sm)) → ScalarEquation(h, boundaries.h)
-    #turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
-
-    residuals = solver_variant(
-        model, #turbulenceModel,
-         U_eqn, h_eqn, config; output=output, inner_loops=inner_loops, progress=progress
-    )
-end
-
-function FilmModel(
-    model, #turbulenceModel,
-     U_eqn, h_eqn, config;
-    output=VTK(), ncorrectors=0, inner_loops=2, progress=true
-)
-    (; U, h, Uf, hf, coeffs) = model.momentum
-    (; rho, nu) = model.fluid
-    mesh = model.domain
-    (; solvers, schemes, runtime, boundaries, postprocess) = config
-    (; iterations, write_interval) = runtime
-    backend = config.hardware.backend
-    
-    TF = _get_float(mesh)
-    n_cells = length(mesh.cells)
     capillaryDtFaces = KernelAbstractions.zeros(backend, TF, length(mesh.faces))
-
-    postprocess = convert_time_to_iterations(postprocess, model, host_dt(runtime, TF), iterations)
-    phif_U = get_flux(U_eqn, 2)
     phif = FaceScalarField(mesh)
     # Parabolic velocity profile correction (Meredith Eq 2 Dv): ∫u² dy = (6/5) h ū²
     profile_factor = TF(6) / TF(5)
-    nu_h = get_flux(U_eqn, 3)
 
-    h∇PL = get_source(U_eqn, 1)
-    Ph = get_source(U_eqn,2)
-    τθw = get_source(U_eqn,3)
-
-    filmVelocityFlux = get_flux(h_eqn, 2)
-    Df = get_flux(h_eqn, 3)
-    surfaceFluxDiv = get_source(h_eqn, 1)
-
-    outputWriter = initialise_writer(output, model.domain)
-
-    @info "Allocating working memory"
-
-    G = coeffs.gravity
-
-    # Define aux fields
     mdotf = FaceScalarField(mesh)
     filmSurfaceFlux = FaceScalarField(mesh)
+    divSurfaceFlux = Div(filmSurfaceFlux; mesh, result=surfaceFluxDiv)
     PLf = FaceScalarField(mesh)
-    ∇PL = Grad{Gauss}(PLf)
+    ∇PL = Grad(PLf; region=state.region, bcs=Prefilled(), buffer=PLf)
     P_hydrf = FaceScalarField(mesh)
     P_surf = ScalarField(mesh)
     P_surff = FaceScalarField(mesh)
-    ∇P_hydr = Grad{Gauss}(P_hydrf)
-    ∇P_surf = Grad{Gauss}(P_surff)
+    ∇P_hydr = Grad(P_hydrf; region=state.region, bcs=Prefilled(), buffer=P_hydrf)
+    ∇P_surf = Grad(P_surff; region=state.region, bcs=Prefilled(), buffer=P_surff)
 
     tempU = VectorField(mesh)
-    Δh = ScalarField(mesh)
     Δhf = FaceScalarField(mesh)
-    ∇hf = FaceVectorField(mesh)
+    Δh = Div(FaceVectorField(mesh); mesh) # the surface Laplacian of h, from its face gradient
 
     w = ScalarField(mesh)
     wf = FaceScalarField(mesh)
     wcf = FaceScalarField(mesh)
-    ∇w = Grad{schemes.h.gradient}(w)
 
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
@@ -157,232 +84,167 @@ function FilmModel(
     surfaceNormal = VectorField(mesh)
     gravityTangent = VectorField(mesh)
     gNormalf = FaceScalarField(mesh)
-    
-    initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, G, config)
+
+    initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, coeffs.gravity, config)
+    on_geometry!(state.region, () -> initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, coeffs.gravity, config))
 
     mesh_boundaries = get_boundaries(mesh.boundaries)
     wetting_BCs = [
         hBC isa AbstractDirichlet ? Dirichlet(boundary.name, 1) : Zerogradient(boundary.name)
         for (hBC, boundary) in zip(boundaries.h, mesh_boundaries)
     ]
-    internal_BCs = assign(
-        region=mesh,
-        (
-            w = wetting_BCs,
-        )
-    )
+    internal_BCs = assign(region=mesh, (w = wetting_BCs,))
+    ∇w = Grad(w; region=state.region, scheme=schemes.h.gradient, bcs=internal_BCs.w, buffer=wf)
+    wetting_mode = hasproperty(coeffs, :wetting_mode) ? efm_wetting_mode(coeffs.wetting_mode) : efm_wetting_mode()
+    courant = zeros(TF, runtime.iterations)
 
-    # Pre-allocate auxiliary variables
-    wetting_mode = if hasproperty(coeffs, :wetting_mode)
-        efm_wetting_mode(coeffs.wetting_mode)
-    else
-        efm_wetting_mode()
-    end
-    h_old = KernelAbstractions.zeros(backend, TF, n_cells)
-    prev = KernelAbstractions.zeros(backend, TF, n_cells)
-
-    # Pre-allocate vectors to hold residuals
-    R_u = zeros(TF, iterations)
-    R_h = zeros(TF, iterations)
-    courant = zeros(TF, iterations)
-
-    # Initial calculations
-    time = zero(TF) # assuming time = 0
-
+    # the time-step limits read the initial film state
+    time = state.region.clock.time
     bound_h_nonnegative!(h, config)
-
     update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
     update_capillary_face_wetting!(wcf, w, wf, config)
-    
-    #@info "need to readd Pg term - Coupling term for other phase"
     Pg = zero(TF) # Test Pg term set to zero, as the gradient is found this value doesn't matter
     update_film_pressure_fields!(
-        Δh, ∇hf, hf, Δhf, P_hydrf, P_surf, P_surff, h,
-        boundaries.h, rho.values[1],
-        coeffs.σ, gNormalf, time, config
-    )
-
+        Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+        boundaries.h, rho.values[1], coeffs.σ, gNormalf, time, config)
     update_film_fluxes!(
         phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
-        boundaries.U, boundaries.h, time, config, phif_U, profile_factor
-    )
+        boundaries.U, boundaries.h, time, config, phif_U, profile_factor)
     dt_control = TimeStepControl((ConvectiveCo(), FilmCo(phif, hf, coeffs.h_crit)), model, config;
         limits=(CapillaryLimit(capillaryDtFaces, hf, wf, rho.values[1], coeffs),))
+
+    (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
+        filmVelocityFlux, Df, surfaceFluxDiv, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
+        divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
+        w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
+        wetting_mode, courant, Pg, dt_control)
+end
+
+function start!(solver::Bound{<:FilmModel})
+    (; config, nu_h, nu, h, coeffs, PLf, P_hydrf, P_surff, Pg, ∇PL, ∇w, Ph, h∇PL, τθw,
+        gravityTangent, rho) = solver
+    update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
+    update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg, config)
+    grad!(∇PL)
+    grad!(∇w)
+    update_film_force_sources!(
+        Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent, coeffs, rho.values[1], config)
+end
+
+function iterate!(solver::Bound{<:FilmModel})
+    (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
+        filmVelocityFlux, Df, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
+        divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
+        w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
+        wetting_mode, Pg, dt_control) = solver
+    (; inner_loops) = solver.params
+    (; boundaries) = config
+    clock = solver.region.clock
+    time = clock.time
+
+    copyto!(h_old.values, h.values) # h at the start of the step: the old level of every inner h solve
+
+    solve!(U_eqn, -Source(h∇PL)) # H/a_P without the pressure force: the correctors add it
+    project_vector_field_to_surface!(U, surfaceNormal, config)
+
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
+
+    for i ∈ 1:inner_loops
+        # PISO corrector: H is built from the velocity corrected in the previous loop
+        # (the predictor in the first loop), so that a converged step satisfies the
+        # discrete momentum equation independently of Δt.
+        H!(Hv, U_eqn)
+
+        correct_film_velocity!(
+            tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
+            surfaceNormal, config; include_hydrostatic=false, include_surface=false
+        )
+        update_film_fluxes!(
+            phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
+            boundaries.U, boundaries.h, time, config, phif_U, profile_factor
+        )
+
+        getDf!(Df, rDf, hf, wcf, gNormalf, config)
+        zero_film_correction_flux!(Df, boundaries.U, config)
+        update_film_surface_flux!(
+            filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
+            P_surf, P_surff, rho.values[1], config
+        )
+        zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
+        div!(divSurfaceFlux)
+
+        solve!(h_eqn)
+        relax!(h_eqn; final=i == inner_loops)
+
+        bound_h_nonnegative!(h, config)
+        update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
+        update_capillary_face_wetting!(wcf, w, wf, config)
+
+        update_film_pressure_fields!(
+            Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+            boundaries.h, rho.values[1],
+            coeffs.σ, gNormalf, time, config
+        )
+        getDf!(Df, rDf, hf, wcf, gNormalf, config)
+        zero_film_correction_flux!(Df, boundaries.U, config)
+
+        correct_film_velocity!(
+            U, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
+            surfaceNormal, config; include_hydrostatic=true
+        )
+        correct_film_velocity!(
+            tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
+            surfaceNormal, config; include_hydrostatic=false, include_surface=false
+        )
+        update_film_fluxes!(
+            phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
+            boundaries.U, boundaries.h, time, config, phif_U, profile_factor
+        )
+        update_film_surface_flux!(
+            filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
+            P_surf, P_surff, rho.values[1], config
+        )
+        zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
+        correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, boundaries.h, time, config)
+    end
 
     update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
     update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg, config)
 
-    grad!(∇PL, PLf, config)
+    grad!(∇PL)
 
-    grad!(∇w, wf, w, internal_BCs.w, time, config)
+    update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
+    update_capillary_face_wetting!(wcf, w, wf, config)
 
+    apply_wetting_to_velocity!(U, w, config)
+
+    # Momentum is convected by the final conservative film flux (the h-equation flux
+    # of the last inner loop), not by a flux rebuilt from H/a_P.
+    scale_face_flux!(phif_U, phif, profile_factor, config)
+
+    grad!(∇w)
     update_film_force_sources!(
         Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent,
         coeffs, rho.values[1], config
     )
 
-    @info "Starting EFM loops"
-    
-    bar = _progress_bar(iterations, progress)
-            
-    xdir, ydir, zdir = XDir(), YDir(), ZDir()
-    #rh = 0
-    rx = ry = rz = zero(TF)
-    for iteration ∈ 1:iterations
-        step_dt = time_step(dt_control)
-        time += step_dt
-
-        copyto!(h_old, h.values) # store previous h before inner loop
-
-        rx, ry, rz = solve_equation!(U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config, time=time)
-        project_vector_field_to_surface!(U, surfaceNormal, config)
-        
-        inverse_diagonal!(rD, U_eqn, config)
-        interpolate!(rDf, rD, config)
-        remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho.values[1], h, surfaceNormal, config)
-
-        H!(Hv, U, U_eqn, config)
-        correct_film_velocity!(
-            tempU, Hv, h, P_hydrf, P_surff, rD, rho.values[1],
-            surfaceNormal, config; include_hydrostatic=false, include_surface=false
-        )
-        rh = zero(TF)
-        for i ∈ 1:inner_loops
-            # PISO corrector: H is built from the velocity corrected in the previous loop
-            # (the predictor in the first loop), so that a converged step satisfies the
-            # discrete momentum equation independently of Δt.
-            H!(Hv, U, U_eqn, config)
-
-            correct_film_velocity!(
-                tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
-                surfaceNormal, config; include_hydrostatic=false, include_surface=false
-            )
-            update_film_fluxes!(
-                phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
-                boundaries.U, boundaries.h, time, config, phif_U, profile_factor
-            )
-
-            getDf!(Df, rDf, hf, wcf, gNormalf, config)
-            zero_film_correction_flux!(Df, boundaries.U, config)
-            update_film_surface_flux!(
-                filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
-                P_surf, P_surff, rho.values[1], config
-            )
-            zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
-            div!(surfaceFluxDiv, filmSurfaceFlux, config)
-            
-            copyto!(prev, h.values)
-            rh = solve_film_h_equation!(h_eqn, h, h_old, boundaries.h, solvers.h, config, time=time)
-
-            if i == inner_loops
-                explicit_relaxation!(h, prev, 1.0, config)
-            else
-                explicit_relaxation!(h, prev, solvers.h.relax, config)
-            end 
-
-            bound_h_nonnegative!(h, config)
-            update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
-            update_capillary_face_wetting!(wcf, w, wf, config)
-
-            update_film_pressure_fields!(
-                Δh, ∇hf, hf, Δhf, P_hydrf, P_surf, P_surff, h,
-                boundaries.h, rho.values[1],
-                coeffs.σ, gNormalf, time, config
-            )
-            getDf!(Df, rDf, hf, wcf, gNormalf, config)
-            zero_film_correction_flux!(Df, boundaries.U, config)
-
-            correct_film_velocity!(
-                U, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
-                surfaceNormal, config; include_hydrostatic=true
-            )
-            correct_film_velocity!(
-                tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
-                surfaceNormal, config; include_hydrostatic=false, include_surface=false
-            )
-            update_film_fluxes!(
-                phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
-                boundaries.U, boundaries.h, time, config, phif_U, profile_factor
-            )
-            update_film_surface_flux!(
-                filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
-                P_surf, P_surff, rho.values[1], config
-            )
-            zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
-            correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, boundaries.h, time, config)
-        end
-
-        update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
-        update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg, config)
-
-        grad!(∇PL, PLf, config)
-
-        update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
-        update_capillary_face_wetting!(wcf, w, wf, config)
-
-        apply_wetting_to_velocity!(U, w, config)
-
-        # Momentum is convected by the final conservative film flux (the h-equation flux
-        # of the last inner loop), not by a flux rebuilt from H/a_P.
-        scale_face_flux!(phif_U, phif, profile_factor, config)
-
-        grad!(∇w, wf, w, internal_BCs.w, time, config)
-        update_film_force_sources!(
-            Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent,
-            coeffs, rho.values[1], config
-        )
-
-        R_u[iteration] = max(rx, ry, rz)
-        R_h[iteration] = rh
-
-        update_time_step!(dt_control, model, config, iteration + 1) # dt of the next iteration
-        limitingCourant = maximum(courant_numbers(dt_control))
-        courant[iteration] = limitingCourant
-
-        isnothing(bar) || ProgressMeter.next!(
-            bar, showvalues = [
-                (:time, time),
-                (:dt, step_dt),
-                (:Co, limitingCourant),
-                (:U, R_u[iteration]),
-                (:h, R_h[iteration]),
-                #turbulenceModel.state.residuals...
-            ]
-        )
-
-        #runtime_postprocessing!(postprocess, iteration, iterations)
-
-        if iteration % write_interval + signbit(write_interval) == 0
-
-            save_output(model, outputWriter, iteration, time, config, w)
-            save_postprocessing(postprocess, iteration, time, mesh, outputWriter, config.boundaries)
-        end
-
-    end # end for loop
-
-    return (U=R_u, h=R_h, courant=courant)
+    update_time_step!(dt_control, model, config, clock.step + 1) # dt of the next step
+    clock.step <= length(solver.courant) && (solver.courant[clock.step] = maximum(courant_numbers(dt_control)))
+    nothing
 end
 
 function initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, G, config)
     (; mesh) = surfaceNormal
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
-    cell_kernel! = _sized(_initialise_film_cell_geometry!, backend, workgroup, length(mesh.cells))
-    cell_kernel!(surfaceNormal, gravityTangent, mesh, G)
+    launch!(_initialise_film_cell_geometry!, length(mesh.cells),
+        surfaceNormal, gravityTangent, mesh.cells, mesh.cell_nodes, mesh.nodes, G)
 
-    face_kernel! = _sized(_initialise_film_face_geometry!, backend, workgroup, length(mesh.faces))
-    face_kernel!(gNormalf, surfaceNormal, mesh, G, length(mesh.boundary_cellsID))
+    launch!(_initialise_film_face_geometry!, length(mesh.faces),
+        gNormalf, surfaceNormal, mesh.faces, mesh.boundary_cellsID, G, length(mesh.boundary_cellsID))
 end
 
-@kernel function _initialise_film_cell_geometry!(surfaceNormal, gravityTangent, mesh, G)
+@kernel function _initialise_film_cell_geometry!(surfaceNormal, gravityTangent, cells, cell_nodes, nodes, G)
     cID = @index(Global)
-
-    @uniform begin
-        cells = mesh.cells
-        cell_nodes = mesh.cell_nodes
-        nodes = mesh.nodes
-    end
 
     @inbounds begin
         nrange = cells[cID].nodes_range
@@ -425,13 +287,8 @@ end
     end
 end
 
-@kernel function _initialise_film_face_geometry!(gNormalf, surfaceNormal, mesh, G, n_bfaces)
+@kernel function _initialise_film_face_geometry!(gNormalf, surfaceNormal, faces, boundary_cellsID, G, n_bfaces)
     fID = @index(Global)
-
-    @uniform begin
-        faces = mesh.faces
-        boundary_cellsID = mesh.boundary_cellsID
-    end
 
     @inbounds begin
         ownerCells = faces[fID].ownerCells
@@ -454,21 +311,16 @@ end
 end
 
 function update_film_pressure_fields!(
-    Δh, ∇hf, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+    Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
     hBCs, rho, σ, gNormalf, time, config
 )
-    surface_gradient!(∇hf, hf, h, hBCs, time, config)
-    div!(Δh, ∇hf, config)
-    interpolate!(Δhf, Δh, config)
+    surface_gradient!(Δh.flux, hf, h, hBCs, time, config)
+    div!(Δh)
+    interpolate!(Δhf, Δh.result)
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    launch!(_update_film_pressure_cells!, length(h), P_surf, Δh, σ)
 
-    cell_kernel! = _sized(_update_film_pressure_cells!, backend, workgroup, length(h))
-    cell_kernel!(P_surf, Δh, σ)
-
-    face_kernel! = _sized(_update_film_pressure_faces!, backend, workgroup, length(hf))
-    face_kernel!(P_hydrf, P_surff, hf, Δhf, rho, σ, gNormalf)
+    launch!(_update_film_pressure_faces!, length(hf), P_hydrf, P_surff, hf, Δhf, rho, σ, gNormalf)
 end
 
 @kernel function _update_film_pressure_cells!(P_surf, Δh, σ)
@@ -489,12 +341,7 @@ end
 end
 
 function update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(PLf)
-    kernel! = _sized(_update_liquid_pressure!, backend, workgroup, ndrange)
-    kernel!(PLf, P_hydrf, P_surff, Pg)
+    launch!(_update_liquid_pressure!, length(PLf), PLf, P_hydrf, P_surff, Pg)
 end
 
 @kernel function _update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg)
@@ -509,21 +356,16 @@ function update_film_fluxes!(
     phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf, UBCs, hBCs, time, config,
     scaledFlux, scale
 )
-    interpolate!(Uf, U, config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, UBCs, time, config)
-    flux!(mdotf, Uf, config)
+    flux!(mdotf, Uf)
     apply_film_boundary_flux_policy!(mdotf, hBCs, config)
     apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, config)
     apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale, config)
 end
 
 function scale_face_flux!(scaledFlux, flux, scale, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(scaledFlux)
-    kernel! = _sized(_scale_face_flux!, backend, workgroup, ndrange)
-    kernel!(scaledFlux, flux, scale)
+    launch!(_scale_face_flux!, length(scaledFlux), scaledFlux, flux, scale)
 end
 
 @kernel function _scale_face_flux!(scaledFlux, flux, scale)
@@ -535,12 +377,7 @@ end
 end
 
 function update_film_viscous_source!(nu_h, nu, h, h_floor, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(nu_h)
-    kernel! = _sized(_update_film_viscous_source!, backend, workgroup, ndrange)
-    kernel!(nu_h, nu, h, h_floor)
+    launch!(_update_film_viscous_source!, length(nu_h), nu_h, nu, h, h_floor)
 end
 
 @kernel function _update_film_viscous_source!(nu_h, nu, h, h_floor)
@@ -552,12 +389,7 @@ end
 end
 
 function apply_wetting_to_velocity!(U, w, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(U)
-    kernel! = _sized(_apply_wetting_to_velocity!, backend, workgroup, ndrange)
-    kernel!(U, w)
+    launch!(_apply_wetting_to_velocity!, length(U), U, w)
 end
 
 @kernel function _apply_wetting_to_velocity!(U, w)
@@ -571,13 +403,8 @@ end
 function update_film_force_sources!(
     Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent, coeffs, rho, config
 )
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(h)
-    kernel! = _sized(_update_film_force_sources!, backend, workgroup, ndrange)
     contact_line_scale = coeffs.β * coeffs.σ / rho * (1 - cosd(coeffs.θm))
-    kernel!(
+    launch!(_update_film_force_sources!, length(h),
         Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent,
         contact_line_scale, rho, coeffs.h_crit
     )
@@ -590,11 +417,11 @@ end
 
     @inbounds begin
         hi = h[i]
-        grad_w = ∇w.result[i]
+        grad_w = ∇w[i]
         film_weight = hi / (hi + h_crit)
 
         Ph[i] = hi * gravityTangent[i]
-        h∇PL[i] = hi * ∇PL.result[i] / rho
+        h∇PL[i] = hi * ∇PL[i] / rho
         τθw[i] = film_weight * contact_line_scale * grad_w
     end
 end
@@ -604,23 +431,17 @@ function update_wetting_fields!(w, wf, h, wBCs, h_crit, time, config)
 end
 
 function update_wetting_fields!(w, wf, h, wBCs, h_crit, wetting_mode, time, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     wetting_mode = efm_wetting_mode(wetting_mode)
     ndrange = length(w)
     if wetting_mode === Val(:allwet)
-        kernel! = _sized(_set_wetting_field!, backend, workgroup, ndrange)
-        kernel!(w, one(h_crit))
+        launch!(_set_wetting_field!, ndrange, w, one(h_crit))
     elseif wetting_mode === Val(:smooth)
-        kernel! = _sized(_update_smooth_wetting_field!, backend, workgroup, ndrange)
-        kernel!(w, h, h_crit)
+        launch!(_update_smooth_wetting_field!, ndrange, w, h, h_crit)
     else
-        kernel! = _sized(_update_wetting_field!, backend, workgroup, ndrange)
-        kernel!(w, h, h_crit)
+        launch!(_update_wetting_field!, ndrange, w, h, h_crit)
     end
 
-    interpolate!(wf, w, config)
+    interpolate!(wf, w)
     correct_boundaries!(wf, w, wBCs, time, config)
     clamp_face_wetting!(wf, config)
 end
@@ -678,12 +499,7 @@ end
 end
 
 function clamp_face_wetting!(wf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(wf)
-    kernel! = _sized(_clamp_face_wetting!, backend, workgroup, ndrange)
-    kernel!(wf)
+    launch!(_clamp_face_wetting!, length(wf), wf)
 end
 
 @kernel function _clamp_face_wetting!(wf)
@@ -695,20 +511,12 @@ end
 end
 
 function update_capillary_face_wetting!(wcf, w, wf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(wcf)
-    kernel! = _sized(_update_capillary_face_wetting!, backend, workgroup, ndrange)
-    kernel!(wcf, w, wf, length(w.mesh.boundary_cellsID))
+    launch!(_update_capillary_face_wetting!, length(wcf),
+        wcf, w, wf, length(w.mesh.boundary_cellsID), wcf.mesh.faces)
 end
 
-@kernel function _update_capillary_face_wetting!(wcf, w, wf, n_bfaces)
+@kernel function _update_capillary_face_wetting!(wcf, w, wf, n_bfaces, faces)
     fID = @index(Global)
-
-    @uniform begin
-        faces = wcf.mesh.faces
-    end
 
     @inbounds begin
         if fID <= n_bfaces
@@ -732,23 +540,11 @@ apply_film_boundary_flux_policy!(faceFlux, hBC::Neumann, config) =
     error("Neumann h BC is not implemented for the film solver; use Dirichlet, Extrapolated, Zerogradient, Wall, or Symmetry.")
 
 function apply_film_boundary_flux_policy!(faceFlux, hBC::Union{Wall,Symmetry}, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _apply_film_noflux_boundary_flux_policy!(backend)
-    kernel!(faceFlux, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_apply_film_noflux_boundary_flux_policy!, length(hBC.IDs_range), faceFlux, hBC.IDs_range)
 end
 
 function apply_film_boundary_flux_policy!(faceFlux, hBC, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _apply_film_outflow_boundary_flux_policy!(backend)
-    kernel!(faceFlux, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_apply_film_outflow_boundary_flux_policy!, length(hBC.IDs_range), faceFlux, hBC.IDs_range)
 end
 
 @kernel function _apply_film_noflux_boundary_flux_policy!(faceFlux, IDs_range)
@@ -770,20 +566,12 @@ end
 end
 
 function apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(filmVelocityFlux)
-    kernel! = _sized(_apply_wetted_velocity_flux!, backend, workgroup, ndrange)
-    kernel!(filmVelocityFlux, mdotf, w, wf, length(w.mesh.boundary_cellsID))
+    launch!(_apply_wetted_velocity_flux!, length(filmVelocityFlux),
+        filmVelocityFlux, mdotf, w, wf, length(w.mesh.boundary_cellsID), filmVelocityFlux.mesh.faces)
 end
 
-@kernel function _apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, n_bfaces)
+@kernel function _apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, n_bfaces, faces)
     fID = @index(Global)
-
-    @uniform begin
-        faces = filmVelocityFlux.mesh.faces
-    end
 
     @inbounds begin
         flux = mdotf[fID]
@@ -799,12 +587,7 @@ end
 end
 
 function apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phif)
-    kernel! = _sized(_apply_film_flux!, backend, workgroup, ndrange)
-    kernel!(phif, scaledFlux, filmVelocityFlux, hf, scale)
+    launch!(_apply_film_flux!, length(phif), phif, scaledFlux, filmVelocityFlux, hf, scale)
 end
 
 @kernel function _apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale)
@@ -815,16 +598,6 @@ end
         phif[fID] = flux
         scaledFlux[fID] = scale * flux
     end
-end
-
-function solve_film_h_equation!(
-    h_eqn, h, h_old, hBCs, solversetup, config; time=nothing
-)
-    discretise!(h_eqn, h_old, config)
-    apply_boundary_conditions!(h_eqn, hBCs, nothing, time, config)
-    setReference!(h_eqn, nothing, 1, config)
-    update_preconditioner!(h_eqn.preconditioner, h.mesh, config)
-    solve_system!(h_eqn, solversetup, h, nothing, config)
 end
 
 
@@ -841,12 +614,7 @@ function ModelPhysics.save_output(
 end
 
 function getDf!(Df, rDf, hf, wf, gNormalf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    
-    ndrange = length(hf)
-    kernel! = _sized(_getDf!, backend, workgroup, ndrange)
-    kernel!(Df, rDf, hf, wf, gNormalf)
+    launch!(_getDf!, length(hf), Df, rDf, hf, wf, gNormalf)
 end
 
 @kernel function _getDf!(Df, rDf, hf, wf, gNormalf)
@@ -860,20 +628,17 @@ end
 function correct_film_surface_flux!(phif, rDf, hf, wf, P_surf, P_surff, rho, config)
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces
 
     if n_ifaces > 0
-        kernel! = _sized(_correct_film_surface_flux!, backend, workgroup, n_ifaces)
-        kernel!(phif, rDf, hf, wf, P_surf, faces, rho, n_bfaces)
+        launch!(_correct_film_surface_flux!, n_ifaces, phif, rDf, hf, wf, P_surf, faces, rho, n_bfaces)
     end
 
     if n_bfaces > 0
-        kernel! = _sized(_correct_film_surface_flux_boundary!, backend, workgroup, n_bfaces)
-        kernel!(phif, rDf, hf, wf, P_surf, P_surff, faces, boundary_cellsID, rho)
+        launch!(_correct_film_surface_flux_boundary!, n_bfaces,
+            phif, rDf, hf, wf, P_surf, P_surff, faces, boundary_cellsID, rho)
     end
 end
 
@@ -887,12 +652,7 @@ function update_film_surface_flux!(
 end
 
 function zero_face_flux!(faceFlux, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(faceFlux)
-    kernel! = _sized(_zero_face_flux!, backend, workgroup, ndrange)
-    kernel!(faceFlux)
+    launch!(_zero_face_flux!, length(faceFlux), faceFlux)
 end
 
 function limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, hBCs::Tuple, config)
@@ -904,13 +664,8 @@ end
 limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, hBC, config) = nothing
 
 function limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, hBC::AbstractDirichlet, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _limit_dirichlet_correction_flux!(backend)
-    kernel!(correctionFlux, referenceFlux, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_limit_dirichlet_correction_flux!, length(hBC.IDs_range),
+        correctionFlux, referenceFlux, hBC.IDs_range)
 end
 
 @kernel function _limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, IDs_range)
@@ -937,13 +692,8 @@ end
 limit_dirichlet_total_flux!(totalFlux, referenceFlux, hBC, config) = nothing
 
 function limit_dirichlet_total_flux!(totalFlux, referenceFlux, hBC::AbstractDirichlet, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _limit_dirichlet_total_flux!(backend)
-    kernel!(totalFlux, referenceFlux, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_limit_dirichlet_total_flux!, length(hBC.IDs_range),
+        totalFlux, referenceFlux, hBC.IDs_range)
 end
 
 @kernel function _limit_dirichlet_total_flux!(totalFlux, referenceFlux, IDs_range)
@@ -975,12 +725,7 @@ zero_film_correction_flux!(faceFlux, UBC, config) = nothing
 function zero_film_correction_flux!(
     faceFlux, UBC::Union{AbstractDirichlet,Wall,RotatingWall,Slip,Symmetry}, config
 )
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(UBC.IDs_range)
-    kernel! = _apply_film_noflux_boundary_flux_policy!(backend)
-    kernel!(faceFlux, UBC.IDs_range; _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_apply_film_noflux_boundary_flux_policy!, length(UBC.IDs_range), faceFlux, UBC.IDs_range)
 end
 
 @kernel function _zero_face_flux!(faceFlux)
@@ -992,20 +737,12 @@ end
 end
 
 function apply_donor_wetting_to_flux!(faceFlux, w, wf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(faceFlux)
-    kernel! = _sized(_apply_donor_wetting_to_flux!, backend, workgroup, ndrange)
-    kernel!(faceFlux, w, wf, length(w.mesh.boundary_cellsID))
+    launch!(_apply_donor_wetting_to_flux!, length(faceFlux),
+        faceFlux, w, wf, length(w.mesh.boundary_cellsID), faceFlux.mesh.faces)
 end
 
-@kernel function _apply_donor_wetting_to_flux!(faceFlux, w, wf, n_bfaces)
+@kernel function _apply_donor_wetting_to_flux!(faceFlux, w, wf, n_bfaces, faces)
     fID = @index(Global)
-
-    @uniform begin
-        faces = faceFlux.mesh.faces
-    end
 
     @inbounds begin
         flux = faceFlux[fID]
@@ -1048,53 +785,10 @@ end
     end
 end
 
-function remove_film_pressure_source!(U_eqn, P_hydrf, P_surff, rho, h, surfaceNormal, config)
-    ∇P_hydr = Grad{Gauss}(P_hydrf)
-    ∇P_surf = Grad{Gauss}(P_surff)
-    remove_film_pressure_source!(
-        U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho, h, surfaceNormal, config
-    )
-end
-
-function remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho, h, surfaceNormal, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    cells = get_phi(U_eqn).mesh.cells
-    (; bx, by, bz) = U_eqn.equation
-
-    grad!(∇P_hydr, P_hydrf, config)
-    grad!(∇P_surf, P_surff, config)
-
-    ndrange = length(h)
-    kernel! = _sized(_remove_film_pressure_source!, backend, workgroup, ndrange)
-    kernel!(cells, ∇P_hydr, ∇P_surf, rho, h, surfaceNormal, bx, by, bz)
-    # # KernelAbstractions.synchronize(backend)
-end
-
-@kernel function _remove_film_pressure_source!(cells,  ∇P_hydr, ∇P_surf, rho, h, surfaceNormal, bx, by, bz)
-    i = @index(Global)
-
-    @inbounds begin
-        (; volume) = cells[i]
-        n = surfaceNormal[i]
-        gradp = ∇P_hydr.result[i] + ∇P_surf.result[i]
-        gradp -= (gradp ⋅ n) * n
-        source = h[i] * gradp * volume / rho
-        bx[i] -= source[1]
-        by[i] -= source[2]
-        bz[i] -= source[3]
-    end
-end
-
 function bound_h_nonnegative!(h, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     (; cells) = h.mesh
-    ndrange = length(cells)
 
-    kernel! = _sized(_bound_h_nonnegative!, backend, workgroup, ndrange)
-    kernel!(h)
+    launch!(_bound_h_nonnegative!, length(cells), h)
 end
 
 @kernel function _bound_h_nonnegative!(h)
@@ -1109,31 +803,15 @@ end
 
 # NEW SECTION: film time-step constraints
 
-# film Courant number Σ|φf|/(max(|hf|, h_crit) V)
-struct FilmCo{P,H,T} <: CourantCriterion
+# film Courant number ½Σ|φf|/(max(|hf|, h_crit) V)
+struct FilmCo{P,H,T} <: FluxCourant
     phif::P
     hf::H
     h_crit::T
 end
+Adapt.@adapt_structure FilmCo
 
-function courant_rate!(rate, c::FilmCo, model, config)
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_film_rate!, backend, workgroup, length(rate))
-    kernel!(rate, c.phif, c.hf, c.h_crit, model.domain)
-end
-
-@kernel function _film_rate!(rate, phif, hf, h_crit, mesh)
-    cID = @index(Global)
-    @uniform (; cells, cell_faces) = mesh
-    @inbounds begin
-        flux_sum = zero(eltype(rate))
-        for i in cells[cID].faces_range
-            fID = cell_faces[i]
-            flux_sum += abs(phif[fID]) / max(abs(hf[fID]), h_crit)
-        end
-        rate[cID] = flux_sum / cells[cID].volume
-    end
-end
+@inline face_flux(c::FilmCo, fID) = abs(c.phif[fID]) / max(abs(c.hf[fID]), c.h_crit)
 
 # shallow-film capillary bound and the user cap coeffs.capillary_dt, both off when σ = 0
 struct CapillaryLimit{F,H,W,R,C} <: TimeStepLimit
@@ -1154,42 +832,23 @@ function max_time_step(l::CapillaryLimit, model, config)
 end
 
 function capillary_time_step!(capillaryDtFaces, mesh, hf, wf, rho, σ, h_crit, config)
-    (; backend, workgroup) = config.hardware
-    ndrange = length(capillaryDtFaces)
-    kernel! = _sized(_capillary_time_step!, backend, workgroup, ndrange)
-    kernel!(capillaryDtFaces, mesh, hf, wf, rho, σ, h_crit, length(mesh.boundary_cellsID))
+    launch!(_capillary_time_step!, length(capillaryDtFaces),
+        capillaryDtFaces, mesh.faces, hf, wf, rho, σ, h_crit, length(mesh.boundary_cellsID))
     return minimum(capillaryDtFaces)
 end
 
-@kernel function _capillary_time_step!(capillaryDtFaces, mesh, hf, wf, rho, σ, h_crit, n_bfaces)
+@kernel function _capillary_time_step!(capillaryDtFaces, faces, hf, wf, rho, σ, h_crit, n_bfaces)
     i = @index(Global)
 
     @inbounds begin
         # Shallow-film capillary CFL from ω² = (σ h / ρ) k⁴, with k = 2π / Δx.
         if i > n_bfaces && wf[i] > zero(wf[i]) && hf[i] > h_crit
-            dx = mesh.faces[i].delta
+            dx = faces[i].delta
             capillaryDtFaces[i] = sqrt(rho * dx^4 / (4 * pi^2 * σ * max(hf[i], h_crit)))
         else
             capillaryDtFaces[i] = oftype(hf[i], Inf)
         end
     end
-end
-
-function correct_film_velocity!(
-    U, Hv, h, P_hydrf, P_surff, rD, rho, surfaceNormal, config;
-    include_hydrostatic=true, include_surface=true
-)
-    if !include_hydrostatic && !include_surface
-        copy_projected_vector_field!(U, Hv, surfaceNormal, config)
-        return nothing
-    end
-
-    ∇P_hydr = Grad{Gauss}(P_hydrf)
-    ∇P_surf = Grad{Gauss}(P_surff)
-    correct_film_velocity!(
-        U, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho, surfaceNormal, config;
-        include_hydrostatic=include_hydrostatic, include_surface=include_surface
-    )
 end
 
 function correct_film_velocity!(
@@ -1201,39 +860,25 @@ function correct_film_velocity!(
         return nothing
     end
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     if include_hydrostatic
-        grad!(∇P_hydr, P_hydrf, config)
+        grad!(∇P_hydr)
     end
     if include_surface
-        grad!(∇P_surf, P_surff, config)
+        grad!(∇P_surf)
     end
 
-    ndrange = length(U)
-    kernel! = _sized(_correct_film_velocity!, backend, workgroup, ndrange)
     hydrostatic_scale = include_hydrostatic ? one(rho) : zero(rho)
     surface_scale = include_surface ? one(rho) : zero(rho)
-    kernel!(U, Hv, h, rD, ∇P_hydr, ∇P_surf, surfaceNormal, rho, hydrostatic_scale, surface_scale)
+    launch!(_correct_film_velocity!, length(U),
+        U, Hv, h, rD, ∇P_hydr, ∇P_surf, surfaceNormal, rho, hydrostatic_scale, surface_scale)
 end
 
 function copy_projected_vector_field!(dest, src, surfaceNormal, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(dest)
-    kernel! = _sized(_copy_projected_vector_field!, backend, workgroup, ndrange)
-    kernel!(dest, src, surfaceNormal)
+    launch!(_copy_projected_vector_field!, length(dest), dest, src, surfaceNormal)
 end
 
 function project_vector_field_to_surface!(field, surfaceNormal, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(field)
-    kernel! = _sized(_project_vector_field_to_surface!, backend, workgroup, ndrange)
-    kernel!(field, surfaceNormal)
+    launch!(_project_vector_field_to_surface!, length(field), field, surfaceNormal)
 end
 
 @kernel function _project_vector_field_to_surface!(field, surfaceNormal)
@@ -1263,7 +908,7 @@ end
 
     @inbounds begin
         n = surfaceNormal[i]
-        pressure_gradient = hydrostatic_scale*∇P_hydr.result[i] + surface_scale*∇P_surf.result[i]
+        pressure_gradient = hydrostatic_scale*∇P_hydr[i] + surface_scale*∇P_surf[i]
         pressure_gradient -= (pressure_gradient ⋅ n) * n
         value = Hv[i] + pressure_gradient * h[i] * rD[i] / rho
         U[i] = value - (value ⋅ n) * n
@@ -1273,11 +918,9 @@ end
 function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, time, config)
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
-    h = h_eqn.model.terms[1].phi
-    convection_term = h_eqn.model.terms[2]
+    h = h_eqn.unknown
+    convection_term = find_term(Divergence, h_eqn)
 
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces
@@ -1285,13 +928,11 @@ function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, 
     apply_film_convection_flux!(phif, convection_term, h, config)
 
     if n_bfaces > 0
-        kernel! = _sized(_add_face_flux!, backend, workgroup, n_bfaces)
-        kernel!(phif, filmSurfaceFlux)
+        launch!(_add_face_flux!, n_bfaces, phif, filmSurfaceFlux)
     end
 
     if n_ifaces > 0
-        kernel! = _sized(_correct_film_flux2!, backend, workgroup, n_ifaces)
-        kernel!(phif, filmSurfaceFlux, h, Df, faces, n_bfaces)
+        launch!(_correct_film_flux2!, n_ifaces, phif, filmSurfaceFlux, h, Df, faces, n_bfaces)
     end
 
     for hBC in hBCs
@@ -1303,46 +944,21 @@ function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, 
     apply_film_boundary_flux_policy!(phif, hBCs, config)
 end
 
-film_convection_mode(term::Operator{F,P,I,Divergence{Linear}}) where {F,P,I} = 1
-film_convection_mode(term::Operator{F,P,I,Divergence{Upwind}}) where {F,P,I} = 2
-film_convection_mode(term::Operator{F,P,I,<:Divergence{<:Union{LUST,LUSTDC,LUSTLU}}}) where {F,P,I} = 3
-
 function apply_film_convection_flux!(phif, convection_term, h, config)
-    (; mesh) = phif
-    (; faces, boundary_cellsID) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
+    (; cells, faces, boundary_cellsID) = phif.mesh
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces
-
     n_ifaces == 0 && return nothing
-
-    kernel! = _sized(_apply_film_convection_flux!, backend, workgroup, n_ifaces)
-    kernel!(phif, convection_term.flux, h, faces, n_bfaces, film_convection_mode(convection_term))
+    launch!(_apply_film_convection_flux!, n_ifaces,
+        phif, convection_term.flux, h, convection_term.type.scheme, cells, faces, n_bfaces)
 end
 
-@kernel function _apply_film_convection_flux!(phif, filmVelocityFlux, h, faces, n_bfaces, mode)
-    i = @index(Global)
-    fID = i + n_bfaces
-
-    @inbounds begin
-        face = faces[fID]
-        ownerCells = face.ownerCells
-        cID1 = ownerCells[1]
-        cID2 = ownerCells[2]
-        flux = filmVelocityFlux[fID]
-        h1 = h[cID1]
-        h2 = h[cID2]
-        h_linear = face.weight*h1 + (one(face.weight) - face.weight)*h2
-        h_upwind = ifelse(flux >= zero(flux), h1, h2)
-        h_face = ifelse(
-            mode == 1,
-            h_linear,
-            ifelse(mode == 2, h_upwind, 0.75*h_linear + 0.25*h_upwind)
-        )
-        phif[fID] = flux*h_face
-    end
+@kernel inbounds=true function _apply_film_convection_flux!(phif, flux, h, scheme, cells, faces, n_bfaces)
+    j = @index(Global)
+    i = j + n_bfaces
+    P, N = faces.ownerCells[i]
+    F = flux[i]
+    phif[i] = F*face_value(scheme, OrientedFace(faces, cells, i, Int8(1)), F, CellPair(h, nothing, P, N))
 end
 
 @kernel function _add_face_flux!(phif, faceFlux)
@@ -1373,13 +989,8 @@ correct_film_flux_boundary!(phif, hf, h, Df, hBC, time, config) = nothing
 function correct_film_flux_boundary!(phif, hf, h, Df, hBC::AbstractDirichlet, time, config)
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _correct_film_flux_dirichlet_boundary!(backend)
-    kernel!(phif, hf, h, Df, faces, boundary_cellsID, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_correct_film_flux_dirichlet_boundary!, length(hBC.IDs_range),
+        phif, hf, h, Df, faces, boundary_cellsID, hBC.IDs_range)
 end
 
 @kernel function _correct_film_flux_dirichlet_boundary!(

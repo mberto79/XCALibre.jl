@@ -1,47 +1,38 @@
 export Div
 export div! 
 
-# Define Divergence type and functionality
+"""
+    Div(flux; mesh, result=ScalarField(mesh))
 
-struct Div{VF<:VectorField,FVF<:FaceVectorField,F,M}
-    vector::VF
-    face_vector::FVF
-    values::Vector{F}
+The divergence of the face field `flux` (a face flux, or face vectors dotted with the face area),
+bound to its result: `div!(d)` computes `d.result` = Σ_f flux_f / V (or Σ_f flux_f⋅S_f / V).
+`result` may be an existing cell field the caller reads.
+"""
+struct Div{F,R,M} <: AbstractField
+    flux::F
+    result::R
     mesh::M
 end
-Adapt.@adapt_structure Div
-Div(vector::VectorField) = begin
-    mesh = vector.mesh
-    face_vector = FaceVectorField(mesh)
-    values = zeros(F, length(mesh.cells))
-    Div(vector, face_vector, values, mesh)
-end
+Div(flux; mesh, result=ScalarField(mesh)) = Div(flux, result, mesh)
+Adapt.adapt_structure(a::KernelView, d::Div) = Adapt.adapt(a, d.result)
+Base.broadcastable(d::Div) = d.result
+Base.@propagate_inbounds Base.getindex(d::Div, i::Integer) = d.result[i]
+
+"""
+    div!(d::Div)
+
+Computes the bound divergence `d` from its face field. There is no halo exchange.
+"""
+div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
 
 # Divergence function definition
 
-function div!(phi::ScalarField, psif::FaceVectorField, config)
-    # Extract variables for function
-    mesh = phi.mesh
-    # backend = _get_backend(mesh)
+function _div!(phi::ScalarField, psif::FaceVectorField, mesh=phi.mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # Retrieve user-selected float type
-    F = _get_float(mesh)
-
-    # Launch main calculation kernel
-    ndrange = length(cells)
-    kernel! = _sized(div_kernel!, backend, workgroup, ndrange)
-    kernel!(cells, F, cell_faces, cell_nsign, faces, phi, psif)
-    # KernelAbstractions.synchronize(backend)
-
-    # Launch boundary faces contribution kernel: one work item per boundary cell
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    ndrange = length(boundary_cells)
-    kernel! = _sized(div_boundary_faces_contribution_kernel!, backend, workgroup, ndrange)
-    kernel!(faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    # KernelAbstractions.synchronize(backend)
+    launch!(div_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
+    launch!(div_boundary_faces_contribution_kernel!, length(boundary_cells),
+        faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
 # Divergence calculation kernel
@@ -97,29 +88,12 @@ end
 
 # Divergence function definition - FaceScalarField
 
-function div!(phi::ScalarField, psif::FaceScalarField, config)
-    # Extract variables for function
-    mesh = phi.mesh
-    # backend = _get_backend(mesh)
+function _div!(phi::ScalarField, psif::FaceScalarField, mesh=phi.mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # Retrieve user-selected float type
-    F = _get_float(mesh)
-
-    # Launch main calculation kernel
-    ndrange = length(cells)
-    kernel! = _sized(div_noS_kernel!, backend, workgroup, ndrange)
-    kernel!(cells, F, cell_faces, cell_nsign, faces, phi, psif)
-    # KernelAbstractions.synchronize(backend)
-
-    # Launch boundary faces contribution kernel: one work item per boundary cell
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    ndrange = length(boundary_cells)
-    kernel! = _sized(div_noS_boundary_faces_contribution_kernel!, backend, workgroup, ndrange)
-    kernel!(faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    # KernelAbstractions.synchronize(backend)
+    launch!(div_noS_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
+    launch!(div_noS_boundary_faces_contribution_kernel!, length(boundary_cells),
+        faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
 # Divergence calculation kernel - FaceScalarField
@@ -188,22 +162,14 @@ distributed mesh must hold current values of `tensor`.
 function div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
     mesh = phi.mesh
     (; cells, cell_faces, cell_nsign, faces) = mesh
-    (; backend, workgroup) = config.hardware
 
-    phiv, Γfv = field_values(phi), _kernel_values(Γf)
-    kernel! = _sized(_div_tensor_cells!, backend, workgroup, length(cells))
-    kernel!(phiv, Γfv, Γc, tensor, cells, cell_faces, cell_nsign, faces)
-    KernelAbstractions.synchronize(backend)
+    launch!(_div_tensor_cells!, length(cells), phi, Γf, Γc, tensor, cells, cell_faces, cell_nsign, faces)
 
     for BC ∈ BCs
-        _div_tensor_boundary!(phiv, Γfv, Γc, tensor, BC, mesh, backend, workgroup)
+        _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh)
     end
     nothing
 end
-
-# kernel arguments are copied per thread: pass field storage, not the field and its mesh
-_kernel_values(f::Union{ConstantScalar,ScalarField,FaceScalarField,VectorField,TensorField}) = field_values(f)
-_kernel_values(f) = f
 
 # each cell sums the fluxes through its internal faces
 # Γ times the face tensor: face coefficient times interpolated tensor, or the interpolated
@@ -237,24 +203,22 @@ _kernel_values(f) = f
     phi[i] = flux_sum/volume
 end
 
-_div_tensor_boundary!(phi, Γf, Γc, tensor, ::Union{Slip,Symmetry,Empty}, mesh, backend, workgroup) =
+_div_tensor_boundary!(phi, Γf, Γc, tensor, ::Union{Slip,Symmetry,Empty}, mesh) =
     nothing
 
 # periodic faces take the internal-face value from the two cells of the pair, so the fluxes of
 # matched faces are equal and opposite
-_div_tensor_boundary!(phi, Γf, Γc, tensor, BC::Union{Periodic,PeriodicParent}, mesh, backend, workgroup) =
-    div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh, backend, workgroup)
+_div_tensor_boundary!(phi, Γf, Γc, tensor, BC::Union{Periodic,PeriodicParent}, mesh) =
+    div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh)
 
 # boundary faces add their flux to the owner cell (normals point out of the domain); one work item
 # per boundary cell adds its faces of this patch in face order, so the sum is deterministic
-function _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh, backend, workgroup)
+function _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    kernel! = _sized(_div_tensor_boundary_kernel!, backend, workgroup, length(boundary_cells))
-    kernel!(phi, Γf, tensor, IDs_range, cells, faces,
+    launch!(_div_tensor_boundary_kernel!, length(boundary_cells), phi, Γf, tensor, IDs_range, cells, faces,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    KernelAbstractions.synchronize(backend)
 end
 
 @kernel inbounds=true function _div_tensor_boundary_kernel!(phi, Γf, tensor, IDs_range, cells, faces,
@@ -272,16 +236,14 @@ end
 end
 
 # Periodic face: Γ (parent face) times the tensor interpolated between the owner cells of the pair
-# with the weights of `correct_interpolation_periodic`; both faces get the same face tensor, so
-# their fluxes cancel as at an internal face.
-function div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh, backend, workgroup)
+# with face-distance weights; both faces get the same face tensor, so their fluxes cancel as at an internal face.
+function div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    kernel! = _sized(_div_tensor_periodic_kernel!, backend, workgroup, length(boundary_cells))
-    kernel!(phi, Γf, Γc, tensor, IDs_range, BC.value.face_map, BC isa PeriodicParent, cells, faces,
+    launch!(_div_tensor_periodic_kernel!, length(boundary_cells),
+        phi, Γf, Γc, tensor, IDs_range, BC.value.face_map, BC isa PeriodicParent, cells, faces,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    KernelAbstractions.synchronize(backend)
 end
 
 # one work item per boundary cell adds its faces of this patch in face order (deterministic)

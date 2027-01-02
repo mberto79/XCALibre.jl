@@ -2,52 +2,32 @@
 # (OpenFOAM k=0.5); each cell keeps the minimum limiter ratio over its faces, then a second kernel scales the gradient.
 # Unlike CellBased (strict full-neighbourhood bounds), limiter contributions accumulate from both sides of each face.
 
-export limit_gradient!
 export FaceBased
 
-struct FaceBased{T}
-    limiter::T
-end
-Adapt.@adapt_structure FaceBased
+"""
+    FaceBased()
 
-FaceBased(mesh::AbstractMesh) = begin
-    backend = _get_backend(mesh)
-    F = _get_float(mesh)
-    limiter = fill!(allocate(backend, F, length(mesh.cells)), one(F))
-    FaceBased(limiter)
-end
+Face-based gradient limiter (cf. OpenFOAM faceLimitedGrad), selected with `Schemes(limiter=FaceBased())`.
+"""
+struct FaceBased <: GradientLimiter end
+FaceBased(mesh::AbstractMesh) = FaceBased()
 
-### GRADIENT LIMITER - EXPERIMENTAL
+limiter_work(::FaceBased, mesh) = allocate(_get_backend(mesh), value_type(mesh), length(mesh.cells))
 
-function limit_gradient!(method::FaceBased, ∇F, F::AbstractField, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    (; cells, faces, boundary_cellsID,) = F.mesh
-
-    limiter = method.limiter
+function limit!(lim::FaceBased, ∇φ, φ, limiter)
+    (; cells, faces, boundary_cellsID) = ∇φ.mesh
     limiter .= one(eltype(limiter))
-
     nbfaces = length(boundary_cellsID)
-    internal_faces = length(faces) - nbfaces
-
-    ndrange = internal_faces
-    kernel! = _sized(_limit_gradient!, backend, workgroup, ndrange)
-    kernel!(method, limiter, ∇F, F, cells, faces, nbfaces)
-
-    ndrange = length(F)
-    kernel! = _sized(_update_gradient!, backend, workgroup, ndrange)
-    kernel!(∇F, limiter)
-
-    sync!(∇F.result, F.mesh, config) # ghost limiter values are wrong (partial face lists)
-    nothing
+    launch!(_limit_gradient!, length(faces) - nbfaces, lim, limiter, ∇φ, φ, cells, faces, nbfaces)
+    launch!(_update_gradient!, length(φ), ∇φ.result, limiter)
+    exchange!(∇φ.result) # ghost limiter values are wrong (partial face lists)
 end
 
 @kernel function _update_gradient!(grad, limiter)
     cID = @index(Global)
 
     @inbounds begin
-        grad.result[cID] *= limiter[cID]
+        grad[cID] *= limiter[cID]
     end
 end
 
@@ -136,10 +116,13 @@ end
     end
 end
 
-function atomic_min!(limiter, i, val)
-    old = limiter[i]
-    while val < old
-        old, success = Atomix.@atomicreplace limiter[i] old => val
+atomic_min!(a, i, val) = atomic_replace_while!(<, a, i, val)
+atomic_max!(a, i, val) = atomic_replace_while!(>, a, i, val)
+
+function atomic_replace_while!(better, a, i, val)
+    old = a[i]
+    while better(val, old)
+        old, success = Atomix.@atomicreplace a[i] old => val
         !success || break
     end
     return nothing

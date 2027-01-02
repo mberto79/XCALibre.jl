@@ -19,25 +19,55 @@ target_courant(::CourantCriterion, mode) = mode.maxCo
 struct ConvectiveCo <: CourantCriterion end
 
 function courant_rate!(rate, ::ConvectiveCo, model, config)
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_convective_rate!, backend, workgroup, length(rate))
-    kernel!(rate, model.momentum.U, _base_mesh(model.domain))
+    mesh = model.domain
+    launch!(_convective_rate!, length(rate), rate, model.momentum.U, mesh.cells, Val(_mesh_dim(mesh)))
 end
 
-@kernel function _convective_rate!(rate, U, mesh)
+@kernel function _convective_rate!(rate, U, cells, dim)
     i = @index(Global)
-    @uniform cells = mesh.cells
-    @inbounds rate[i] = norm(U[i]) / _cell_length(cells[i].volume, mesh)
+    @inbounds rate[i] = norm(U[i]) / _cell_length(cells[i].volume, dim)
 end
 
-@inline _cell_length(volume, ::Mesh2) = sqrt(volume)
-@inline _cell_length(volume, ::Mesh3) = volume^(one(volume)/typeof(volume)(3))
+@inline _cell_length(volume, ::Val{2}) = sqrt(volume)
+@inline _cell_length(volume, ::Val{3}) = volume^(one(volume)/typeof(volume)(3))
+
+# NEW SECTION: face-flux Courant number ½ w Σ|F_f|/V, |U|/Δx for a uniform flow through a uniform cell
+
+# a criterion over face fluxes gives face_flux(c, fID) ≥ 0 and may weight cells by cell_weight(c, cID)
+abstract type FluxCourant <: CourantCriterion end
+@inline cell_weight(::FluxCourant, cID) = true
+
+function courant_rate!(rate, c::FluxCourant, model, config)
+    (; cells, cell_faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = model.domain
+    launch!(_flux_rate!, length(rate), rate, c, cells, cell_faces)
+    launch!(_flux_rate_boundary!, length(boundary_cells), rate, c, cells, boundary_cells,
+        boundary_cell_faces_range, boundary_cell_faces)
+end
+
+@kernel inbounds=true function _flux_rate!(rate, c, cells, cell_faces)
+    i = @index(Global)
+    flux = zero(eltype(rate))
+    for k ∈ cells.faces_range[i]
+        flux += face_flux(c, cell_faces[k])
+    end
+    rate[i] = cell_weight(c, i) * flux / (2 * cells.volume[i])
+end
+
+@kernel inbounds=true function _flux_rate_boundary!(rate, c, cells, boundary_cells, ranges, bfaces)
+    j = @index(Global)
+    cID = boundary_cells[j]
+    flux = zero(eltype(rate))
+    for k ∈ ranges[j]
+        flux += face_flux(c, bfaces[k])
+    end
+    rate[cID] += cell_weight(c, cID) * flux / (2 * cells.volume[cID])
+end
 
 # NEW SECTION: time-step control
 
 # The host copy `dt` is the global time step (the time increment under LocalTimeStepping), so
 # solvers never read `runtime.dt` from the device; `rate` holds the cell time steps under LTS.
-mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:AbstractFloat,N}
+mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
     const criteria::C
     const limits::L
     const mode::A
@@ -54,7 +84,7 @@ end
 function TimeStepControl(criteria::Tuple, model, config; limits::Tuple=(), explicit::Bool=false, monitor::Bool=true)
     (; runtime, hardware) = config
     _check_mode(runtime.mode, criteria, limits, explicit)
-    TF = _get_float(model.domain)
+    TF = value_type(model.domain)
     rate = KernelAbstractions.zeros(hardware.backend, TF, length(model.domain.cells))
     dt = TF(Array(runtime.dt)[1]) # the only device-to-host copy of dt
     zs = map(_ -> zero(TF), criteria)
@@ -105,22 +135,26 @@ function update_dt!(ctrl, a::AdaptiveTimeStepping, model, config, iteration)
     TF = typeof(ctrl.dt)
     factor = minimum(map((c, Co) -> TF(target_courant(c, a)) / (Co + eps(TF)), ctrl.criteria, ctrl.courant))
     shrink = ctrl.explicit ? zero(TF) : TF(a.minShrink)
-    set_time_step!(ctrl, ctrl.dt * clamp(factor, shrink, TF(a.maxGrow)), config)
+    set_time_step!(ctrl, ctrl.dt * clamp(factor, shrink, TF(a.maxGrow)))
 end
 
-# cell steps cfl/λ, Courant number ramped from startCo to maxCo; runtime.dt takes the
-# turbulence step (min, mean or max of the cell steps)
+# cell steps cfl/λ, Courant number ramped from startCo to maxCo
 function update_dt!(ctrl, a::LocalTimeStepping, model, config, iteration)
     TF = typeof(ctrl.dt)
-    mesh = model.domain
     frac = a.ramp > 0 ? min(one(TF), TF(iteration - 1) / TF(a.ramp)) : one(TF)
     cfl = TF(a.startCo + (a.maxCo - a.startCo) * frac)
     rate = ctrl.rate
     @. rate = cfl / (rate + TF(1e-30))
     ctrl.dt = cfl / (ctrl.max_rate[1] + TF(1e-30))
-    config.runtime.dt .= _reduce_dt(a.turbulence_dt, rate, ctrl.dt, mesh)
     return nothing
 end
+
+# runtime.dt, read by the Time terms, in a run whose algorithm sets the time itself;
+# under LocalTimeStepping the turbulence step (min, mean or max of the cell steps)
+terms_dt!(runtime, ctrl, mesh) = terms_dt!(runtime, ctrl, ctrl.mode, mesh)
+terms_dt!(runtime, ctrl, mode, mesh) = (runtime.dt .= ctrl.dt; nothing)
+terms_dt!(runtime, ctrl, a::LocalTimeStepping, mesh) =
+    (runtime.dt .= _reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh); nothing)
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
 _reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(_owned(dt_cell, mesh)), mesh)
@@ -134,11 +168,11 @@ _limit_dt!(ctrl, model, config) = _limit_dt!(ctrl, ctrl.limits, model, config)
 _limit_dt!(ctrl, ::Tuple{}, model, config) = nothing
 function _limit_dt!(ctrl, limits::Tuple, model, config)
     dt_max = global_min(minimum(map(l -> max_time_step(l, model, config), limits)), model.domain)
-    dt_max < ctrl.dt && set_time_step!(ctrl, typeof(ctrl.dt)(dt_max), config)
+    dt_max < ctrl.dt && set_time_step!(ctrl, typeof(ctrl.dt)(dt_max))
     return nothing
 end
 
-set_time_step!(ctrl, dt, config) = (ctrl.dt = dt; config.runtime.dt .= dt; nothing)
+set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing) # runtime.dt is set by begin_step! or terms_dt!
 
 # host value of runtime.dt for set-up code that runs before a TimeStepControl exists
 host_dt(runtime, TF) = TF(Array(runtime.dt)[1])

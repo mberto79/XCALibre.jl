@@ -39,33 +39,33 @@ end
 Adapt.@adapt_structure JacobiSmoother
 
 JacobiSmoother(mesh::AbstractMesh) = begin
-    x = zeros(_get_float(mesh), length(mesh.cells))
+    x = zeros(value_type(mesh), length(mesh.cells))
     backend = _get_backend(mesh)
     JacobiSmoother(5, one(_get_int(mesh)), adapt(backend, x))
 end
 
 JacobiSmoother(; domain, loops, omega=2/3) = begin
-    x = zeros(_get_float(domain), length(domain.cells))
+    x = zeros(value_type(domain), length(domain.cells))
     backend = _get_backend(domain)
-    F = _get_float(domain)
+    F = value_type(domain)
     JacobiSmoother(loops, F(omega), adapt(backend, x))
 end
 
 apply_smoother!(smoother::Nothing, x, A, b, diag_nz, hardware) = nothing
 
 function apply_smoother!(smoother::AbstractSmoother, x, A, b, diag_nz, hardware)
-    (; backend, workgroup) = hardware
+    backend = hardware.backend
 
     nzval = _nzval(A)
     colval = _colval(A)
     rowptr = _rowptr(A)
 
-    _smoother_launch(backend, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup)
+    _smoother_launch(backend, smoother, x, b, nzval, colval, rowptr, diag_nz)
 end
 
 # CPU implementation
 function _smoother_launch(
-    backend::CPU, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup
+    backend::CPU, smoother, x, b, nzval, colval, rowptr, diag_nz
     )
     _apply_smoother!(smoother, x, b, nzval, colval, rowptr, diag_nz)
 end
@@ -88,13 +88,10 @@ end
 
 # GPU Kernel
 function _smoother_launch(
-    backend::GPU, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup
+    backend::GPU, smoother, x, b, nzval, colval, rowptr, diag_nz
     )
-    ndrange = length(x)
-    kernel! = _sized(_apply_smoother_gpu!, backend, workgroup, ndrange)
     for _ ∈ 1:smoother.loops
-        kernel!(smoother, x, b, nzval, colval, rowptr, diag_nz)
-        # KernelAbstractions.synchronize(backend)
+        launch!(_apply_smoother_gpu!, length(x), smoother, x, b, nzval, colval, rowptr, diag_nz)
         @inbounds x .= smoother.x_temp
     end
 end

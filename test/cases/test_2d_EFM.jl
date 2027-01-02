@@ -147,7 +147,7 @@ solvers = (
     )
 );
 
-time_step = if EFM_ADAPTIVE
+time_stepping = if EFM_ADAPTIVE
     AdaptiveTimeStepping(
         dt=Δt,
         maxCo=EFM_MAX_CO,
@@ -160,7 +160,7 @@ end
 
 runtime = Runtime(
     iterations=EFM_ITERS,
-    time_step=time_step,
+    time_step=time_stepping,
     write_interval=EFM_WRITE_INTERVAL
 )
 
@@ -179,5 +179,5 @@ h = model.momentum.h.values
 @test all(isfinite, h)
 @test all(>=(-1e-12), h)
 @test maximum(h) < 2*inlet_height
-@test mean(h) ≈ 4.87e-6 rtol = 0.02 # re-baselined for the short run
-@test mean(model.momentum.U.x.values) ≈ 0.0279 rtol = 0.02
+@test mean(h) ≈ 7.26e-6 rtol = 0.02 # film Courant ½Σ|F|/V: twice the adaptive dt over the 50 steps
+@test mean(model.momentum.U.x.values) ≈ 0.0353 rtol = 0.02

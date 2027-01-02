@@ -149,25 +149,18 @@ The third step is to define a new method for the `update_user_boundary!` functio
 XCALibre.Discretise.update_user_boundary!(
     BC::DirichletFunction{I,V,R}, faces, cells, facesID_range, time, config
     ) where {I,V<:Inflow,R} = begin
-    
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
-    kernel_range = length(facesID_range)
-    kernel! = _update_user_boundary!(backend, workgroup, kernel_range)
-    kernel!(BC, faces, cells, facesID_range, time, ndrange=kernel_range)
-    KernelAbstractions.synchronize(backend)
+    launch!(_update_user_boundary!, length(facesID_range), BC.value, faces, facesID_range)
 
     (; output, input, U, network, xdir) = BC.value
     output .= U.*network(input).*xdir # convert to vector
 end
 
-@kernel function _update_user_boundary!(BC, faces, cells, facesID_range, time)
+@kernel function _update_user_boundary!(inflow, faces, facesID_range)
     i = @index(Global)
-    startID = facesID_range[1]
-    fID = i + startID - 1
+    fID = i + facesID_range[1] - 1
     coords = faces[fID].centre
-    BC.value.input[i] = coords[2]/BC.value.H # scale coordinates
+    inflow.input[i] = coords[2]/inflow.H # scale coordinates
 end
 
 ```

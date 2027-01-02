@@ -1,19 +1,17 @@
 export simple_MRF!
 
 """
-    simple!(model_in, config; 
-        output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true)
+    simple_MRF!(model, config; output=VTK(), pref=nothing, ncorrectors=0, progress=true)
 
-Incompressible variant of the SIMPLE algorithm to solving coupled momentum and mass conservation equations.
+SIMPLE algorithm for incompressible flow with multiple reference frames (`Incompressible_MRF` fluid).
 
 # Input arguments
 
 - `model` reference to a `Physics` model defined by the user.
 - `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
 - `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC. Incompressible solvers only (default = `nothing`)
+- `pref` Reference pressure value for cases that do not have a pressure defining BC (default = `nothing`)
 - `ncorrectors` number of non-orthogonality correction loops (default = `0`)
-- `inner_loops` number to inner loops used in transient solver based on PISO algorithm (default = `0`)
 - `transpose_stress` include the explicit viscous stress ∇·(ν_eff dev2((∇U)ᵀ)) in the momentum equation (default = `true`)
 
 # Output
@@ -22,300 +20,84 @@ This function returns a `NamedTuple` for accessing the residuals (e.g. `residual
 
 - `Ux` Vector of x-velocity residuals for each iteration.
 - `Uy` Vector of y-velocity residuals for each iteration.
-- `Uz` Vector of y-velocity residuals for each iteration.
+- `Uz` Vector of z-velocity residuals for each iteration.
 - `p` Vector of pressure residuals for each iteration.
 
 """
-function simple_MRF!(
-    model, config; 
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    transpose_stress=true
-    )
-    check_distributed_support(:SIMPLE_MRF, model)
-    reject_crank_nicolson(config.schemes, "simple_MRF!",
-        "a steady solver has no time levels; use SteadyState")
+simple_MRF!(model, config; ncorrectors=0, pref=nothing, inner_loops=0, kwargs...) =
+    run!(model, config; algorithm=SIMPLE_MRF(; ncorrectors, pref), kwargs...)
 
-    residuals = setup_incompressible_solvers_MRF(
-        SIMPLE_MRF, model, config; 
-        output=output,
-        pref=pref, 
-        ncorrectors=ncorrectors, 
-        inner_loops=inner_loops, progress=progress,
-        transpose_stress=transpose_stress
-    )
-
-    return residuals
+# SIMPLE with the rotating-frame source and flux of today's Incompressible_MRF fluid
+@kwdef struct SIMPLE_MRF{P} <: AbstractAlgorithm
+    ncorrectors::Int = 0
+    pref::P = nothing
 end
 
-function setup_incompressible_solvers_MRF(
-    solver_variant, model, config; 
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    transpose_stress=true
-    ) 
+built_on(::Type{<:SIMPLE_MRF}) = :flow
+slots(::Type{<:SIMPLE_MRF}) = (BeforeFlow(), AfterFlow())
+default_algorithm(::Incompressible_MRF, ::Steady) = SIMPLE_MRF()
+update_models!(solver::Bound{<:SIMPLE_MRF}, ::AfterFlow) = _update_turbulence!(solver)
 
-    (; solvers, schemes, runtime, hardware, boundaries) = config
-
-    @info "Extracting configuration and input fields..."
-
-    (; U, p, Uf, pf) = model.momentum
+function setup(algorithm::SIMPLE_MRF, state)
+    (; model, config) = state
+    check_steady_runtime(model, config.runtime)
     mesh = model.domain
-
-    @info "Pre-allocating fields..."
-    
-    ∇p = Grad{schemes.p.gradient}(p)
-    mdotf = FaceScalarField(mesh)
-    rDf = FaceScalarField(mesh)
-    initialise!(rDf, 1.0)
-    nueff = FaceScalarField(mesh)
-    divHv = ScalarField(mesh)
+    on_geometry!(state.region, () -> zone_masks!(model.fluid.refFrames, mesh, config.hardware))
     omegaU = VectorField(mesh)
-    divτT = VectorField(mesh) # ∇·(ν_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
-
-    gradU = Grad{schemes.U.gradient}(U) # also feeds the LinearUpwind face reconstruction
-
-    @info "Defining models..."
-
-    U_eqn = (
-        Time{schemes.U.time}(U)
-        + Divergence{schemes.U.divergence}(mdotf, U, gradU.result) 
-        - Laplacian{schemes.U.laplacian}(nueff, U) 
-        == 
-        - Source(∇p.result)
-        - Source(omegaU)
-        + Source(divτT)
-    ) → VectorEquation(U, boundaries.U)
-
-    p_eqn = (
-        - Laplacian{schemes.p.laplacian}(rDf, p) == - Source(divHv)
-    ) → ScalarEquation(p, boundaries.p)
-
-    @info "Initialising preconditioners..."
-
-    @reset U_eqn.preconditioner = set_preconditioner(solvers.U, U_eqn)
-    @reset p_eqn.preconditioner = set_preconditioner(solvers.p, p_eqn)
-
-    @info "Pre-allocating solvers..."
-
-    @reset U_eqn.solver = _workspace(solvers.U, U_eqn, XDir())
-    @reset p_eqn.solver = _workspace(solvers.p, p_eqn)
-
-    @info "Initialising turbulence model..."
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
-
-    residuals  = solver_variant(
-        model, turbulenceModel, ∇p, U_eqn, p_eqn, config; gradU=gradU, 
-        output=output,
-        pref=pref, 
-        ncorrectors=ncorrectors, 
-        inner_loops=inner_loops, progress=progress,
-        transpose_stress=transpose_stress)
-
-    return residuals
-end # end function
-
-
-function SIMPLE_MRF(
-    model, turbulenceModel, ∇p, U_eqn, p_eqn, config; 
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    gradU=Grad{config.schemes.U.gradient}(model.momentum.U),
-    transpose_stress=true
-    )
-    
-    # Extract model variables and configuration
-    (; U, p, Uf, pf) = model.momentum
-    (; nu, refFrames) = model.fluid
-    mesh = model.domain
-    (; solvers, schemes, runtime, hardware, boundaries, postprocess) = config
-    check_steady_runtime(model, runtime)
-    (; iterations, write_interval,dt) = runtime
-    (; backend) = hardware
-
-    dt_host = host_dt(runtime, _get_float(mesh))
-    
-    postprocess = convert_time_to_iterations(postprocess,model,dt_host,iterations)
-    mdotf = get_flux(U_eqn, 2)
-    nueff = get_flux(U_eqn, 3)
-    omegaU = get_source(U_eqn, 2)
-    divτT = get_source(U_eqn, 3)
-    rDf = get_flux(p_eqn, 1)
-    divHv = get_source(p_eqn, 1)
-
-    outputWriter = initialise_writer(output, model.domain)
-    
-    @info "Allocating working memory..."
-
-    # Define aux fields 
-    gradUT = T(gradU)
-    S = StrainRate(gradU, gradUT, U, Uf)
-
-    n_cells = length(mesh.cells)
+    base = incompressible_setup(algorithm, state; source=omegaU)
+    (; U, gradU) = base
+    (; boundaries) = base.config
+    (; Uf) = model.momentum
+    S = StrainRate(gradU, T(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
-    nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
+    Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
+    div_Hv = Div(base.mdotf; mesh, result=base.divHv)
+    (; base..., omegaU, S, Hv, rD, Uface, Hvface, div_Hv)
+end
 
-    # Pre-allocate auxiliary variables
-    TF = _get_float(mesh)
-    prev = KernelAbstractions.zeros(backend, TF, n_cells) 
-    p_boundary_reference = similar(prev)
+start!(solver::Bound{<:SIMPLE_MRF}) = incompressible_start!(solver, solver.Uface)
 
-    # Pre-allocate vectors to hold residuals 
-    R_ux = zeros(TF, iterations)
-    R_uy = zeros(TF, iterations)
-    R_uz = zeros(TF, iterations)
-    R_p = zeros(TF, iterations)
-    
-    # Initial calculations
-    time = zero(TF) # assuming time=0
-    interpolate!(Uf, U, config)   
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf, config)
-    continue_flux!(mdotf, model.momentum, mesh, nothing)
-    grad!(∇p, pf, p, boundaries.p, time, config)
-    limit_gradient!(schemes.p.limiter, ∇p, p, config)
-    grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first iteration
-    limit_gradient!(schemes.U.limiter, gradU, U, config)
+function iterate!(solver::Bound{<:SIMPLE_MRF})
+    (; model, config, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, omegaU, Hvface) = solver
+    (; refFrames) = model.fluid
 
-    transpose_stress && prime_face_nut!(model, boundaries, config)
-    update_nueff!(nueff, nu, model.turbulence, config)
-    nueffc = cell_nueff(nu, model.turbulence) # cell ν_eff for the transpose stress
+    update_models!(solver, BeforeFlow())
+    update_mrf_sources!(omegaU, U, refFrames, config)
+    solve!(U_eqn, -∇p)
 
-    @info "Starting SIMPLE_MRF loops..."
+    face_coefficient!(rDf, rD, U_eqn, config.boundaries.U)
+    H!(Hv, U_eqn)
+    interpolate!(Hvface)
+    flux_mrf!(mdotf, Hvface.result, config, refFrames)
+    div!(div_Hv)
 
-    bar = _progress_bar(iterations, progress)
+    solve!(p_eqn; reference=solver.params.pref)
+    pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config)
+    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
-    xdir, ydir, zdir = XDir(), YDir(), ZDir()
+    last_pass(solver) || return nothing
+    update_models!(solver, AfterFlow())
+    update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
+end
 
-
-
-    for iteration ∈ 1:iterations
-        time = iteration
-
-        # Updates the OmegaU source term (function is defined below)
-        update_mrf_sources!(omegaU, U, refFrames, config)
-        transpose_stress && transpose_stress!(
-            divτT, nueff, gradU, boundaries.U, time, config; cell_mueff=nueffc)
-
-        rx, ry, rz = solve_equation!(U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config)
-        
-        # Pressure correction
-        inverse_diagonal!(rD, U_eqn, config)
-        interpolate!(rDf, rD, config)
-        correct_interpolation_periodic(rDf, rD, boundaries.U, config)
-        remove_pressure_source!(U_eqn, ∇p, config)
-        H!(Hv, U, U_eqn, config)
-        
-        # Interpolate faces
-        interpolate!(Uf, Hv, config) # Careful: reusing Uf for interpolation
-        correct_boundaries!(Uf, Hv, boundaries.U, time, config)
-
-
-        flux_mrf!(mdotf, Uf, config, refFrames)
-        div!(divHv, mdotf, config)
-        
-        # Pressure calculations
-        @. prev = p.values
-        @. p_boundary_reference = p.values
-        if ncorrectors == 0
-            rp = solve_equation!(p_eqn, p, boundaries.p, solvers.p, config; ref=pref)
-        end
-
-        # Every pressure solve carries the explicit non-orthogonal source (see CSIMPLE)
-        for i ∈ 1:nonorthogonal_solves(ncorrectors)
-            grad!(∇p, pf, p, boundaries.p, time, config)
-            limit_gradient!(schemes.p.limiter, ∇p, p, config)
-            @. p_boundary_reference = p.values
-            discretise!(p_eqn, p, config)
-            apply_boundary_conditions!(p_eqn, boundaries.p, nothing, time, config)
-            setReference!(p_eqn, pref, 1, config)
-            nonorthogonal_face_correction(
-                p_eqn, ∇p, rDf, config; correction=nonorthogonal_flux)
-            update_preconditioner!(p_eqn.preconditioner, p.mesh, config)
-            rp = solve_system!(p_eqn, solvers.p, p, nothing, config)
-        end
-
-        # Preserve the full pressure correction in the face flux; pressure
-        # relaxation applies only to the cell velocity correction.
-        correct_mass_flux!(
-            mdotf, p_eqn, config;
-            previous=p_boundary_reference, time=time,
-            nonorthogonal=nonorthogonal_flux)
-
-        explicit_relaxation!(p, prev, solvers.p.relax, config)
-        grad!(∇p, pf, p, boundaries.p, time, config)
-        limit_gradient!(schemes.p.limiter, ∇p, p, config)
-        correct_velocity!(U, Hv, ∇p, rD, config)
-
-        turbulence!(turbulenceModel, model, S, prev, time, config) 
-        update_nueff!(nueff, nu, model.turbulence, config)
-
-        R_ux[iteration] = rx
-        R_uy[iteration] = ry
-        R_uz[iteration] = rz
-        R_p[iteration] = rp
-
-        Uz_convergence = true
-        if _base_mesh(mesh) isa Mesh3
-            Uz_convergence = rz <= solvers.U.convergence
-        end
-
-        if (R_ux[iteration] <= solvers.U.convergence && 
-            R_uy[iteration] <= solvers.U.convergence && 
-            Uz_convergence &&
-            R_p[iteration] <= solvers.p.convergence &&
-            turbulenceModel.state.converged)
-
-            isnothing(bar) || (bar.n = iteration; finish!(bar))
-            @info "Simulation converged in $iteration iterations!"
-            if !signbit(write_interval)
-                if refFrames.polar == false
-                    save_output(model, outputWriter, iteration, time, config)
-                elseif refFrames.polar == true
-                    save_output_polar(model, outputWriter, iteration, time, config, refFrames.frames.x0[1], refFrames.frames.rotaxis[1], mask=refFrames.global_mask)
-                end
-                save_postprocessing(postprocess,iteration,time,mesh,outputWriter,config.boundaries)
-            end
-            break
-        end
-
-        isnothing(bar) || ProgressMeter.next!(
-            bar, showvalues = [
-                (:iter,iteration),
-                (:Ux, R_ux[iteration]),
-                (:Uy, R_uy[iteration]),
-                (:Uz, R_uz[iteration]),
-                (:p, R_p[iteration]),
-                turbulenceModel.state.residuals...
-                ]
-            )
-
-        runtime_postprocessing!(postprocess,iteration,iterations,S,time,config)
-        
-        if iteration%write_interval + signbit(write_interval) == 0      
-            if refFrames.polar == false
-                    save_output(model, outputWriter, iteration, time, config)
-                elseif refFrames.polar == true
-                    save_output_polar(model, outputWriter, iteration, time, config, refFrames.frames.x0[1], refFrames.frames.rotaxis[1], mask=refFrames.global_mask)
-                end
-            save_postprocessing(postprocess,iteration,time,mesh,outputWriter,config.boundaries)
-        end
-
-    end # end for loop
-    
-    store_flux!(model.momentum, mdotf)
-    return (Ux=R_ux, Uy=R_uy, Uz=R_uz, p=R_p)
+# fields in the rotating frame when the case asks for polar output
+function save_fields(solver::Bound{<:SIMPLE_MRF}, writer, step, time)
+    (; model, config) = solver
+    (; refFrames) = model.fluid
+    refFrames.polar || return save_output(model, writer, step, time, config)
+    save_output_polar(model, writer, step, time, config, refFrames.zones[1].x0,
+        refFrames.zones[1].rotaxis, mask=refFrames.global_mask)
 end
 
 # MRF functions
 
 function update_mrf_sources!(omegaU, U, reference_frames, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh = U.mesh
     cells = mesh.cells 
 
-    ndrange = length(cells)
-    kernel! = _sized(_update_mrf_sources!, backend, workgroup, ndrange)
-    kernel!(omegaU, U, reference_frames)
+    launch!(_update_mrf_sources!, length(cells), omegaU, U, reference_frames)
 end
 
 @kernel function _update_mrf_sources!(omegaU, U, reference_frames)
@@ -332,21 +114,14 @@ end
 end
 
 function flux_mrf!(phif::FS, psif::FV, config, reference_frames) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phif)
-    kernel! = _sized(_flux_mrf!, backend, workgroup, ndrange)
-    kernel!(phif, psif, reference_frames)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(_flux_mrf!, length(phif), phif, psif, reference_frames, phif.mesh.faces)
 end
 
-@kernel function _flux_mrf!(phif, psif, reference_frames)
+@kernel function _flux_mrf!(phif, psif, reference_frames, faces)
     i = @index(Global)
 
     @uniform begin
-        (; mesh, values) = phif
-        (; faces) = mesh
+        (; values) = phif
         (; frames, global_mask) = reference_frames
         (; omega, rotaxis, x0) = frames
     end

@@ -1,0 +1,27 @@
+module Driver
+
+using Printf
+import ProgressMeter
+import ProgressMeter: finish! # one function: scripts that also use ProgressMeter see no clash
+
+using XCALibre.Multithread
+import XCALibre.Multithread: nonvalue
+using XCALibre.Mesh
+using XCALibre.Fields
+using XCALibre.ModelFramework: _scheme_instance
+using XCALibre.Discretise: SteadyState, Euler, CrankNicolson
+using XCALibre.Solve
+using XCALibre.Simulate
+using XCALibre.Simulate: mesh, domain
+import XCALibre.Simulate: first_pass, last_pass
+using XCALibre.Equations
+
+export run!
+
+include("Driver_0_contract.jl")
+include("Driver_2_log.jl")
+include("Driver_3_run.jl")
+include("Driver_4_report.jl")
+include("Driver_5_mesh_change.jl")
+
+end

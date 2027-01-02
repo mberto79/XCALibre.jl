@@ -33,19 +33,20 @@ function _UNV2D_mesh(meshFile, scale, ::Type{TI}, ::Type{TF}) where {TI<:Integer
         scalePoints!(points, scale)
     end
     println("Generating mesh...")
-    bfaces = total_boundary_faces(boundaryElements)
-    cells, faces, nodes, boundaries = generate(points, elements, boundaryElements, bfaces)
-    println("Building connectivity...")
-    connect!(cells, faces, nodes, boundaries, bfaces)
-    mesh = Mesh2(cells, faces, boundaries, nodes)
-    process_geometry!(mesh)
-
-    mesh = update_mesh_format(mesh, TI, Float64)
-    mesh = Mesh.convert_mesh_float(mesh, TF)
+    mesh = build_mesh(points, elements, boundaryElements, TI, TF)
     end
     println("Done! Execution time: ", @sprintf "%.6f" stats.time)
     println("Mesh ready!")
     return mesh
+end
+
+# the mesh from the reader's output; XCALibre.Testing builds its meshes through this too
+function build_mesh(points, elements, boundaryElements, ::Type{TI}, ::Type{TF}) where {TI,TF}
+    bfaces = total_boundary_faces(boundaryElements)
+    cells, faces, nodes, boundaries = generate(points, elements, boundaryElements, bfaces)
+    connect!(cells, faces, nodes, boundaries, bfaces)
+    mesh = Mesh2(cells, faces, boundaries, nodes)
+    Mesh.convert_mesh_float(update_mesh_format(mesh, TI, Float64), TF)
 end
 
 function generate(points::Vector{Point{TF}}, elements, boundaryElements, bfaces) where TF
@@ -60,13 +61,6 @@ end
 function connect!(cells, faces, nodes, boundaries, bfaces)
     face_cell_connectivity!(cells, faces, nodes)
     boundary_connectivity!(boundaries, faces, bfaces)
-end
-
-function process_geometry!(mesh::Mesh2{TI,TF}) where {TI,TF}
-    (; cells, faces, nodes) = mesh
-    cell_centres!(cells, nodes)
-    cell_centres!(faces, nodes)
-    geometry!(mesh)
 end
 
 # SUPPORT FUNCTIONS
@@ -264,26 +258,4 @@ function boundary_connectivity!(
             end
         end
     end
-end
-
-# GEOMETRY FUNCTIONS
-
-function face_centres!(faces, nodes)
-    @inbounds for fID ∈ eachindex(faces)
-        face = faces[fID]
-        nodesID = face.nodesID
-        centre = geometric_centre(nodes, nodesID) # from Mesh module (geometry)
-        face = @set face.centre = centre 
-        faces[fID] = face
-    end 
-end
-
-function cell_centres!(cells, nodes)
-    @inbounds for cID ∈ eachindex(cells)
-        cell = cells[cID]
-        nodesID = cell.nodesID
-        centre = geometric_centre(nodes, nodesID) # from Mesh module (geometry)
-        cell = @set cell.centre = centre 
-        cells[cID] = cell
-    end 
 end

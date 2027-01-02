@@ -74,7 +74,7 @@ Returns a structure holding the fields and data needed for this model
 
 """
 function initialise(
-    turbulence::WALE, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+    turbulence::WALE, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
     ) where {T,F,SO,M,Tu,E,D,BI}
 
     (; solvers, schemes, runtime, boundaries) = config
@@ -82,9 +82,10 @@ function initialise(
     
     Δ = ScalarField(mesh)
 
-    delta!(Δ, mesh, config)
     (; coeffs) = model.turbulence
-    @. Δ.values = (Δ.values*coeffs.C)^2.0
+    scaled_delta!() = (delta!(Δ, mesh, config); @. Δ.values = (Δ.values*coeffs.C)^2.0; nothing)
+    scaled_delta!()
+    on_geometry!(region, scaled_delta!)
     
     return WALEModel(
         turbulence, 
@@ -96,7 +97,7 @@ end
 
 # Model solver call (implementation)
 """
-    turbulence!(les::WALEModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    turbulence!(les::WALEModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
 
 Update the WALE eddy viscosity (algebraic model, no transport equations are solved).
@@ -105,30 +106,24 @@ Update the WALE eddy viscosity (algebraic model, no transport equations are solv
 - `les::WALEModel`: `WALE` LES turbulence model.
 - `model`: Physics model defined by user.
 - `S`: Strain rate tensor.
-- `prev`: Previous field.
 - `time`: current simulation time 
 - `config`: Configuration structure defined by user with solvers, schemes, runtime and hardware structures set.
 
 """
 function turbulence!(
-    les::WALEModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    les::WALEModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
 
     mesh = model.domain
 
     (; boundaries) = config
     (; nut, nutf, coeffs) = les.turbulence
-    (; U, Uf, gradU) = S
+    (; U, gradU) = S
     (; Δ) = les
 
-    
-    grad!(gradU, Uf, U, boundaries.U, time, config) # update gradient (and S)
-    limit_gradient!(config.schemes.U.limiter, gradU, U, config)
-    
-    # Bind values, not fields, so the closure carries no mesh (xcal_foreach runs on any backend)
-    nutv, Δv, gradUv = field_values(nut), field_values(Δ), field_values(gradU.result)
-    xcal_foreach(nutv, config) do i
-        gradUi = gradUv[i]
+    gradUr = gradU.result
+    foreach_cell(nut) do i
+        gradUi = gradUr[i]
         Tf = eltype(gradUi)
         Si = (gradUi + gradUi')/2 # S
         SS = Si⋅Si # S:S
@@ -140,11 +135,10 @@ function turbulence!(
 
         num = SdSd^Tf(1.5)
         den = SS^Tf(2.5) + SdSd^Tf(1.25)
-        nutv[i] = ifelse(den > 0, Δv[i]*num/den, zero(num)) # Δ is (Cw*Δ)^2; den=0 where gradU=0
+        nut[i] = ifelse(den > 0, Δ[i]*num/den, zero(num)) # Δ is (Cw*Δ)^2; den=0 where gradU=0
     end
 
-    sync!(nut, mesh, config) # ghost nut must match the owning rank before face interpolation
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)
 end

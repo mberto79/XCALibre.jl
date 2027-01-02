@@ -21,13 +21,13 @@ end
 end
 
 _bicg_p!(h, p, r, v, beta, omega) =
-    (_launch_amg_kernel!(h, _amg_bicg_p_kernel!, length(p), p, r, v, beta, omega); p)
+    (launch!(_amg_bicg_p_kernel!, length(p), p, r, v, beta, omega); p)
 
 _bicg_s!(h, s, r, v, alpha) =
-    (_launch_amg_kernel!(h, _amg_bicg_s_kernel!, length(s), s, r, v, alpha); s)
+    (launch!(_amg_bicg_s_kernel!, length(s), s, r, v, alpha); s)
 
 _bicg_update!(h, x, r, y, z, s, t, alpha, omega) =
-    (_launch_amg_kernel!(h, _amg_bicg_update_kernel!, length(x), x, r, y, z, s, t,
+    (launch!(_amg_bicg_update_kernel!, length(x), x, r, y, z, s, t,
                          alpha, omega); x)
 
 # Right-preconditioned: `x` and `r` take the same `y`/`z` that were applied, so `r == b - A*x`
@@ -104,7 +104,6 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
         _bicg_p!(hierarchy, p, r, v, beta, omega)
 
         amg_apply_preconditioner!(y, hierarchy, solver, p)
-        KernelAbstractions.synchronize(hierarchy.backend)
         _matvec!(hierarchy, v, A, y)
 
         rhat_v = dot(rhat, v)
@@ -131,7 +130,6 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
             broke = true
         else
             amg_apply_preconditioner!(z, hierarchy, solver, s)
-            KernelAbstractions.synchronize(hierarchy.backend)
             _matvec!(hierarchy, t, A, z)
             tt = dot(t, t)
             if !isfinite(tt) || tt <= zero(T)

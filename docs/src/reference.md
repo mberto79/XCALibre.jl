@@ -13,11 +13,14 @@ Modules = [
     XCALibre.Discretise, 
     XCALibre.Solve,
     XCALibre.Calculate, 
+    XCALibre.Equations,
     XCALibre.ModelPhysics,
     XCALibre.Simulate,
+    XCALibre.Driver,
     XCALibre.Solvers,
     XCALibre.Postprocess,
     XCALibre.Preprocess,
-    XCALibre.Distribute
+    XCALibre.Distribute,
+    XCALibre.Testing
     ]
 ```

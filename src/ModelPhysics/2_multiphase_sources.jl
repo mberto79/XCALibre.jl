@@ -20,7 +20,7 @@ Adapt.@adapt_structure GravityState
 function build_gravityModel(setup::Gravity, mesh)
     gh = ScalarField(mesh)
     ghf = FaceScalarField(mesh)
-    F = _get_float(mesh)
+    F = value_type(mesh)
     return GravityState(
         g=SVector{3,F}(setup.g),
         gh=gh,

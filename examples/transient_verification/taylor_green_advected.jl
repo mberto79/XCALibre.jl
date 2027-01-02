@@ -2,7 +2,7 @@ using XCALibre
 
 # Taylor-Green vortex carried by a uniform stream through a doubly periodic box, ν = 0.01 (piso!):
 # nonlinear convection and pressure coupling, so the convecting face flux must be at the right
-# time level. On 24² cells space errors dominate: error against CrankNicolson(1) at Δt/16.
+# time level. On 24² cells space errors dominate: error against CrankNicolson at Δt/16.
 
 n = 24  # Mesh: 24 × 24 cells, periodic in x and y
 points = [Point(0.0, 0.0, 0.0), Point(1.0, 0.0, 0.0), Point(0.0, 1.0, 0.0), Point(1.0, 1.0, 0.0)]
@@ -83,8 +83,8 @@ end
 
 # Scheme comparison: max error of (Ux, Uy) at t = tend against the reference, observed order
 dts = [0.02, 0.01, 0.005]
-U_ref = run_case(CrankNicolson(1), dts[end]/16)
-time_schemes = ["Euler" => Euler, "CrankNicolson(1)" => CrankNicolson(1)]
+U_ref = run_case(CrankNicolson, dts[end]/16)
+time_schemes = ["Euler" => Euler, "CrankNicolson" => CrankNicolson]
 errors = Dict{String,Vector{Float64}}()
 orders = Dict{String,Vector{Float64}}()
 for (name, timeScheme) ∈ time_schemes

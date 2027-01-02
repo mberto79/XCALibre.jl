@@ -110,10 +110,10 @@ function read_UNV2(meshFile, TI, TF)
                 boundaryElements[currentBC].name = sline[1]
                 continue
             end
-            push!(boundaryElements[currentBC].elements, parse(TI, sline[2]))
-            if length(sline) >= 6
-                push!(boundaryElements[currentBC].elements, parse(TI, sline[6]))
-            end   
+            # (type, tag, 0, 0) records; type 8 is an element (7 a node: skipped)
+            for j ∈ 1:4:length(sline)-1
+                sline[j] == "8" && push!(boundaryElements[currentBC].elements, parse(TI, sline[j+1]))
+            end
         end
     end
     return points, elements, boundaryElements

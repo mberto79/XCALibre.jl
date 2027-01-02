@@ -4,14 +4,17 @@ using XCALibre, Unitful
 using XCALibre: SVector
 using XCALibre.ModelFramework: SI, log_temperature
 using XCALibre.Discretise: XCALibreUserFunctor
-import XCALibre.ModelFramework: to_si, has_units, si_dimension
+import XCALibre.ModelFramework: to_si, has_units, si_dimension, with_units
 import XCALibre.Mesh: length_scale
 
 const BASE_DIMENSIONS = (Unitful.𝐌, Unitful.𝐋, Unitful.𝐓, Unitful.𝚯, Unitful.𝐍, Unitful.𝐈, Unitful.𝐉)
 const BASE_UNITS = (u"kg", u"m", u"s", u"K", u"mol", u"A", u"cd")
 
 dimension_of(d::SI.Dimension) = prod(map(^, BASE_DIMENSIONS, d.exponents))
-si_unit(d::SI.Dimension) = prod(map(^, BASE_UNITS, d.exponents))
+# named where SI names it (N, Pa), else a product of base units
+si_unit(d::SI.Dimension) = (i = findfirst(n -> n[1] == d, SI.names); i === nothing ? prod(map(^, BASE_UNITS, d.exponents)) :
+    uparse(SI.names[i][2]))
+with_units(x::Union{Real,AbstractArray{<:Real}}, d::SI.Dimension) = x*si_unit(d)
 
 # a bare number promoted among quantities (`[1u"m", 0, 0]`) has NoUnits: it counts as bare
 has_units(q::Unitful.AbstractQuantity) = unit(q) != NoUnits

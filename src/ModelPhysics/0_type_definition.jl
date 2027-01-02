@@ -11,11 +11,12 @@ What is modelled in one region, as parameters only: the `Simulation` creates the
 - `time`: `Steady()` or `Transient()`.
 - `domain`: the mesh, on its backend.
 - `flow`: `Incompressible()`, `WeaklyCompressible()`, `Compressible()`, `VOF(...)`, `DriftFlux(...)`,
-  `EFM(...)`; none for a solid or a fluid at rest.
+  `EFM(...)`, `PrescribedMotion(...)` (a moving solid); none for a solid or a fluid at rest.
 - `material`: `Newtonian(...)`, `IdealGas(...)`, `ConductingSolid(...)`, `TwoPhaseMixture(...)`.
 - `turbulence`: `KOmega()`, `KOmegaSST()`, `Smagorinsky()`, ...; laminar when omitted.
 - `energy`: `Isothermal()`, `SensibleEnthalpy(Tref=...)`, `InternalEnergy(Tref=...)`, `TotalEnergy()`, `Conduction()`.
-- `sources`: field name => tuple of sources (`U = (RotatingZone(...),)`).
+- `sources`: field name => tuple of sources (`U = (RotatingZone(...),)`, `T = (heater,)`), added to the equation of
+  that field; see `?AbstractSource`.
 - `models`: other physics, each following the model contract (`?AbstractModel`).
 
 `structure` (solid mechanics) and per-phase `turbulence` and `energy` are reserved: bind refuses them until a
@@ -40,7 +41,16 @@ function Physics(; time, domain, flow=nothing, material=nothing, turbulence=noth
         "per-phase `turbulence` and `energy` are reserved: no multiphase formulation with phases exists yet; give one model"))
     isempty(kwargs) || throw(ArgumentError("Physics takes no $(join(keys(kwargs), ", ")): give `flow` and `material` " *
         "(0.7 `fluid`, `solid`, `momentum`; see docs/src/migration_0.8.md)"))
-    Physics(time, flow, material, turbulence, energy, sources, Tuple(models), domain)
+    Physics(time, flow, material, turbulence, energy, map(_tuple, sources), Tuple(models), domain)
+end
+_tuple(s::Tuple) = s
+_tuple(s) = (s,)
+Simulate.case_sources(m::Physics) = m.sources
+Simulate.source_keys(m::Physics, name) =
+    !isnothing(m.flow) && name === continuity_variable(ModelFramework.params(m.flow)) ? (name, :continuity) : (name,)
+function Simulate.ddt_correction_of(m::Physics, name, memory)
+    asked = name === :U && !isnothing(m.flow) ? ddt_correction(ModelFramework.params(m.flow), m) : nothing
+    isnothing(asked) ? nothing : (; asked..., memory=@something(memory, default_flux_memory(ModelFramework.params(m.turbulence))))
 end
 
 abstract type AbstractTimeModel end
@@ -100,9 +110,8 @@ _name(x::Declared) = _name(x.params)
 _name(x) = nameof(typeof(x))
 
 # the fields of the parts of declared `model`, by name (what its region holds)
-physics_fields(model::Physics) = merge(map(_part_fields,
-    (model.material, model.flow, model.turbulence, model.energy, model.models...))...)
-_part_fields(::Nothing) = (;)
+physics_fields(model::Physics) = merge((;), map(_part_fields, ModelFramework.model_parts(model))...)
+ModelFramework.model_parts(m::Physics) = filter(!isnothing, (m.material, m.flow, m.turbulence, m.energy, m.models...))
 function _part_fields(part)
     names = filter(n -> getproperty(part, n) isa Union{AbstractField,ConstantScalar}, propertynames(part))
     NamedTuple{names}(map(n -> getproperty(part, n), names))

@@ -162,16 +162,10 @@ function _check_gamg_ids(version, ::Type{TR}, opts, N) where TR
         "a PETSc development build (3.26.99 or later), which keeps the ids as integers.")
 end
 
-# a String reaches every solve; a NamedTuple keyed by equation label adds per-equation options
-# after `all`. Labels are the ones the solvers pass to `wrap_eqn`.
-const _OPTION_KEYS = (:all, :U, :p, :k, :omega, :T, :y)
+# a String reaches every solve; a NamedTuple keyed by equation name (checked when the simulation binds) adds
+# per-equation options after `all`
 _options_for(o::AbstractString, label) = String(o)
-function _options_for(o::NamedTuple, label)
-    bad = setdiff(keys(o), _OPTION_KEYS)
-    isempty(bad) || error("petsc_options: unknown equation key(s) $(Tuple(bad)); " *
-        "use $(_OPTION_KEYS)")
-    strip(string(get(o, :all, ""), " ", isempty(label) ? "" : get(o, Symbol(label), "")))
-end
+_options_for(o::NamedTuple, label) = strip(string(get(o, :all, ""), " ", isempty(label) ? "" : get(o, Symbol(label), "")))
 
 # hypre's memory-location query reports device memory on every build (a CPU-only hypre maps device
 # memory to the host), so the execution policy (HYPRE_EXEC_DEVICE = 1) is the real answer. Querying

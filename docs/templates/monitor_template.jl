@@ -2,7 +2,7 @@
 # The whole contract is in `?AbstractMonitor`; XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
-import XCALibre.Driver: setup, update!, row, checkpoint_state, restore_state!
+import XCALibre.Driver: setup, update!, row, row_units, checkpoint_state, restore_state!
 
 # the largest value of a cell field in the window; the schedule (every, start, stop) is kept by the driver
 struct PeakTracker{E,S1,S2} <: AbstractMonitor
@@ -30,6 +30,8 @@ end
 
 # one line of postProcessing/peaktracker_p.csv each time the schedule fires
 row(m::PeakTracker, region) = (peak=m.peak[],)
+# the header's unit of `peak`, the dimension of the field (`peak [m^2/s^2]` for an incompressible `p`)
+row_units(m::PeakTracker, region) = (peak=field_units(region, m.field),)
 
 # state a restart puts back
 checkpoint_state(m::PeakTracker) = (peak=m.peak[],)

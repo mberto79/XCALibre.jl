@@ -90,7 +90,7 @@ end
 
 # Tangential face projection vc - (vc⋅n)n: same-component implicit on outflow, cross-components and inflow deferred to the source
 @inline function _tangential_divergence(ap, vc, normal, component)
-    vp = vc - (vc⋅normal)*normal
+    vp = tangential(vc, normal)
     nc = normal[component.value]
     vc_c = vc[component.value]
     vp_c = vp[component.value]

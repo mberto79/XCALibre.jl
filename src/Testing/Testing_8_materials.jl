@@ -1,11 +1,12 @@
 """
     test_material(material; T=(300.0, 600.0), p=1e5)
 
-Conformance tests of a material (`?AbstractMaterial` has the contract) at the temperatures `T` and
-pressure `p`. Checks:
+Conformance tests of a material (`?AbstractMaterial` has the contract) at the temperatures `T` (the values given to
+every field it reads: volume fractions for a `TwoPhaseMixture`) and pressure `p`. Checks:
 
 - `fields` declares only properties (none solved), and a material that reads fields (`dependencies`)
   sets its varying properties from them in `update!`, finite and positive;
+- each law among its parameters reads what it declares and answers in the precision of its input;
 - where it answers them, `temperature` inverts `enthalpy`, `specific_heat` is d`enthalpy`/dT,
   `psi` is ∂`density`/∂p and `sound_speed` is positive.
 """
@@ -14,15 +15,20 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
         specs = ModelFramework.fields(m)
         @test specs isa NamedTuple && all(s -> s isa FieldSpec && !s.solved, specs)
         deps = keys(ModelFramework.reads(m))
-        if !isempty(deps)
+        if !isempty(deps) || any(s -> !(s isa FieldSpec{ConstantScalar}), specs)
             mesh = test_mesh_2d(2, 2)
-            own = map(s -> ModelFramework.allocate(s, mesh), specs)
+            own = getfield(ModelFramework.Declared(m, mesh), :fields) # constants set as at bind
             for t ∈ T
-                read = NamedTuple{deps}(map(_ -> (f = ScalarField(mesh); f.values .= t; f), deps))
+                read = NamedTuple{deps}(map(n -> (f = _read_field(n, mesh); f.values .= t; f), deps))
                 foreach(f -> f isa Union{ScalarField,FaceScalarField} && (f.values .= 1), own) # a property the law does not set stays valid
                 ModelFramework.update!(Bound(m, merge(own, read), mesh)) # a mesh is its own region
                 @test all(f -> !(f isa Union{ScalarField,FaceScalarField}) || all(v -> isfinite(v) && v > 0, f.values), own)
             end
+        end
+        for law ∈ ModelPhysics.laws(m), t ∈ T
+            x = map(_ -> t, ModelFramework.dependencies(law))
+            @test law(x...) isa Float64 && isfinite(law(x...))
+            @test law(Float32.(x)...) isa Float32
         end
         for t ∈ T
             if applicable(ModelPhysics.enthalpy, m, t)
@@ -41,3 +47,6 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
         end
     end
 end
+
+# a name read as face values ends in f, the registry's convention (rhof, alphaf)
+_read_field(n, mesh) = endswith(string(n), "f") ? FaceScalarField(mesh) : ScalarField(mesh)

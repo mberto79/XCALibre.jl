@@ -5,17 +5,7 @@
 
 In this example a simple neural network is constructed and used to define an inlet boundary condition for the x-component of the velocity vector. This example serves to illustrate how other packages from the Julia ecosystem can be integrated into `XCALibre.jl` to extend its functionality. In particular, this example will show how to build a basic neural network using `Flux.jl` to represent a parabolic velocity profile and how this neural network can be used to define an inlet condition in `XCALibre.jl`. 
 
-The boundary condition is injected into the solution using the builtin `DirichletFunction` boundary condition, which is designed to pass arbitrary Julia functions to a given boundary.
-
-```@docs; canonical=false
-XCALibre.Discretise.DirichletFunction
-```
-
-In this example, instead of passing a Julia function, the boundary velocity profile will be given via a simple neural network. 
-
-!!! note
-    
-    This interface is experimental and subject to change. Currently it can only be used for vectors.
+The inlet is a boundary condition of its own: a type holding the network, the storage it needs on its patch (`setup`), a batched inference over the patch (`prepare!`) and the value of each face (`boundary_law`). The framework sizes the storage, calls the network outside kernels and keeps the network out of the kernels (`kernel_view`), so the same code runs on a CPU or a GPU. The contract of a boundary condition is in `?check_bc`; `docs/templates/bc_template.jl` is a template.
 
 # Set up steps
 ---
@@ -26,7 +16,7 @@ In this example, instead of passing a Julia function, the boundary velocity prof
 To be able to run this example the following modules need to be installed. This can be done by entering into package mode (using "]" in the REPL) and typing the following:
 
 ```julia
-add Plots, XCALibre, Flux, StaticArrays, LinearAlgebra, KernelAbstractions, Adapt
+add Plots, XCALibre, Flux, StaticArrays, LinearAlgebra
 ```
 
 This will download and install the required packages. Once installed, the packages can be loaded as follows:
@@ -38,7 +28,6 @@ using Flux
 using StaticArrays
 using Statistics
 using LinearAlgebra
-using KernelAbstractions
 nothing # hide
 ```
 
@@ -118,80 +107,56 @@ savefig("flux_comparison.svg"); nothing # hide
 ![](flux_comparison.svg)
 
 
-### Define inlet condition and interface
+### Define the inlet condition
 
-The next step is to define some interfaces to allow passing the model as if it was a simple Julia function. This requires only 3 key ingredients. First, a struct is defined that will contain any user data needed as well as the model itself. In this case, the following structure has been used (but users are completely free to define their own structures).  The only requirement is that the structure should be a subtype of `XCALibreUserFunctor`.
+The inlet holds the network and the two numbers that scale its input and output (the network was trained on values between 0 and 1). It is a subtype of `AbstractBoundary`, with the patch name as its first field.
 
 ```@example flux
-struct Inflow{F,I,O,N,V} <: XCALibreUserFunctor
-    U::F        # maximum velocity
-    H::F        # inlet height
-    input::I    # vector to hold input coordinates
-    output::O   # vector to hold model inferred values
-    network::N  # model itself
-    xdir::V     # struct used to define x-direction unit vector
+struct NNInlet{P,N,T} <: AbstractBoundary
+    patch::P
+    network::N  # any callable on device arrays: move it with gpu(net) to run on a GPU
+    Umax::T     # scales the network output
+    H::T        # inlet height, scales the input
 end
 ```
 
-Second, the struct above is used as a functor, defined following the requirements set by the `DirichletFunction` boundary condition. Essentially, this allows for external data to be stored in the `Inflow` object, which is then made "callable" to behave as a simple Julia function that returns the velocity vector at a given coordinate (`vec`) and time (`t`).
+`setup` returns the storage of the condition on its patch, made once when the simulation is built: here the network's input (one row, a column per face) and the velocity it gives. `face_array` makes them on the device of the mesh, in its float type; the user never counts faces.
 
 ```@example flux
-(bc::Inflow)(vec, t, i) = begin
-    velocity = @view bc.output[:,i]
-    return @inbounds SVector{3}(velocity[1], velocity[2], velocity[3])
+XCALibre.Discretise.setup(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
+```
+
+`prepare!` fills that storage on the whole patch, outside kernels, at start-up and on every outer pass: one call of the network for every face. Here the inlet does not change, so a single inference would do; it is repeated to show the interface. A condition whose inputs are flow quantities rather than coordinates returns `FeatureBuffer(patch, (:U, :p))` from `setup` and calls `pack!` here.
+
+```@example flux
+function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)
+    H = bc.H # bound locally: the closure must not capture bc
+    map!(centre -> centre[2]/H, vec(data.height), patch.centres)
+    data.Ux .= bc.Umax .* vec(bc.network(data.height))
 end
 ```
 
-The third step is to define a method of `prepare!` from the `Discretise` module for this boundary condition. XCALibre.jl calls it at start-up and on every outer pass, outside kernels, with the faces of the patch (`patch.centres`, `patch.normals`, `patch.areas`); here it updates the previously defined structure by calling the user-provided neural network model. In this particular example, this is not required since the boundary values are not changing in time (it would have been sufficient to do a single inference round and to simply store the values inside the `Inflow` struct). However, this function is implemented here to illustrate the interface. Notice that, in this particular example, its purpose is to scale the face coordinates given to the network and the velocity it infers (since it was defined with values between 0 and 1).
+Finally, the kernels receive the condition without its network (`kernel_view`), and `boundary_law` gives the value of each face from the storage.
 
 ```@example flux
-function XCALibre.Discretise.prepare!(bc::DirichletFunction{P,<:Inflow}, patch, data, clock) where P
-    (; output, input, H, U, network, xdir) = bc.value
-    input[1, :] .= getindex.(Array(patch.centres), 2) ./ H # scaled y of the face centres
-    output .= U.*network(input).*xdir
-    nothing
-end
+XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Umax, bc.H)
+@inline XCALibre.Discretise.boundary_law(bc::NNInlet, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
 ```
 
-### Create an instance of  `Inflow` 
+The mesh is loaded next.
 
-An instance of the `Inflow` object is now created. Notice that the `input` and `output` fields contain vectors to hold the boundary face information, thus, they must be of the same size as the number of boundary faces. The mesh is, therefore, loaded first.
 ```@example flux
-
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 grid = "backwardFacingStep_5mm.unv"
 mesh_file = joinpath(grids_dir, grid)
 
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
-
-nfaces = mesh.boundaries[1].IDs_range |> length
-```
-
-The `Inflow` functor is now constructed.
-
-```@example flux
-
-U = 0.5 # maximum velocity
-H = 0.1 # inlet height
-input = zeros(1,nfaces)
-input .= (H/2)/H
-output = U.*inflowNetwork(input).*[1 0 0]'
-@view output[:,2]
-
-inlet_profile= Inflow(
-    0.5,
-    0.1,
-    input,
-    output,
-    inflowNetwork,
-    [1,0,0]
-)
-
+nothing # hide
 ```
 
 ### Run simulation
 
-The final step is simply to set up and run a simulation in XCALibre.jl. Notice that this does not require any special considerations, only to remember to use the `DirichletFunction` boundary condition when setting the inlet velocity. The `inlet_profile` functor object is then passed to the boundary. 
+The final step is to set up and run the simulation; the inlet is given like any other condition, `NNInlet(:inlet, inflowNetwork, 0.5, 0.1)`.
 
 ```@example flux
 
@@ -207,7 +172,7 @@ model = Physics(
 
 BCs = (
         U = [
-            DirichletFunction(:inlet, inlet_profile), # Pass functor
+            NNInlet(:inlet, inflowNetwork, 0.5, 0.1),
             Extrapolated(:outlet),
             Wall(:wall, [0.0, 0.0, 0.0]),
             Wall(:top, [0.0, 0.0, 0.0])

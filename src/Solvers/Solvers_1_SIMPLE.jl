@@ -32,13 +32,12 @@ accepts(::Type{<:SIMPLEFamily}, fluid) = fluid isa Incompressible
 slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 distributed_ready(::Type{<:SIMPLEFamily}) = true
+restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.mdotf
 
-# fields, equations and the turbulence model shared by SIMPLE, PISO and SIMPLE_MRF; `source` is an
-# explicit momentum source (the rotating-frame term)
-function incompressible_setup(algorithm, state; source=nothing)
+# fields, equations and the turbulence model shared by SIMPLE and PISO
+function incompressible_setup(algorithm, state)
     (; model, config) = state
-    petsc_options = get(state, :petsc_options, nothing)
-    (; solvers, schemes, runtime, boundaries) = config
+    (; solvers, schemes, boundaries) = config
     (; U, p, pf) = model.flow
     mesh = model.domain
 
@@ -51,13 +50,13 @@ function incompressible_setup(algorithm, state; source=nothing)
 
     U_terms = Time(U) + Divergence(mdotf, U) -
         viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
-    U_eqn = Equation(source === nothing ? U_terms == 0 : U_terms == -Source(source);
-        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings, petsc_options, ddt_correction=(; pressure=(p, ∇p, schemes.p.laplacian)))
+    U_eqn = Equation(U_terms == 0;
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U,
+        bindings)
     p_eqn = Equation(
         -Laplacian(rDf, p) == -Source(divHv);
-        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
-        relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
+        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
+        relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p)
 
     flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, nueff, rDf, divHv,
@@ -66,20 +65,19 @@ end
 
 # what the first iteration reads
 function incompressible_start!(solver, Uface)
-    (; model, config, U, p, mdotf, nueff, ∇p, gradU) = solver
+    (; model, config, U, p, mdotf, ∇p, gradU) = solver
     mesh = model.domain
     exchange!(mesh, U); exchange!(mesh, p) # prime ghosts
     flux!(mdotf, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
-    prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
-    update_nueff!(nueff, model.material.nu, model.turbulence)
+    prime_face_nut!(model, config.boundaries, solver.region.clock.time)
+    derived!(solver)
     nothing
 end
 
 function setup(algorithm::SIMPLEFamily, state)
     (; model, config) = state
-    check_steady_runtime(model, config.runtime)
     base = incompressible_setup(algorithm, state)
     mesh = model.domain
     (; U, p, mdotf, divHv, gradU) = base
@@ -93,7 +91,8 @@ function setup(algorithm::SIMPLEFamily, state)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     div_Hv = Div(mdotf; mesh, result=divHv)
-    (; base..., S, Hv, rD, rDt, Uface, Hvface, pface, div_Hv)
+    consistent = algorithm isa SIMPLEC ? (ΔrDf=FaceView(Pointwise(-, rDt, rD); region=state.region), ∇ₙp=NormalGradient(pface)) : (;)
+    (; base..., S, Hv, rD, rDt, Uface, Hvface, pface, div_Hv, consistent...)
 end
 
 start!(solver::Bound{<:SIMPLEFamily}) = incompressible_start!(solver, solver.Uface)
@@ -109,7 +108,7 @@ function iterate!(solver::Bound{<:SIMPLEFamily})
     div!(div_Hv)
 
     solve!(p_eqn; reference=pref)
-    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
+    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config.boundaries.U)
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
     if last_pass(solver)
@@ -126,131 +125,18 @@ function predicted_flux!(solver::Bound{<:SIMPLE})
 end
 
 function predicted_flux!(solver::Bound{<:SIMPLEC})
-    (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
+    (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, ∇p, ΔrDf, ∇ₙp, config) = solver
     H!(Hv, rD, U_eqn)
     consistent_inverse_diagonal!(rDt, rD, U_eqn)
     interpolate!(U_eqn.mesh, rDf, rDt, Linear(), nothing, config.boundaries.U)
     flux!(mdotf, Hvface)
     # face and cell parts, after the fluxes were built from H/a_P
     interpolate!(pface)
-    consistent_flux!(U_eqn.mesh, mdotf, nothing, rDt, rD, p, pface.result)
-    consistent_H!(Hv, rDt, rD, ∇p, config)
+    consistent_flux!(mdotf, nothing, ΔrDf, ∇ₙp)
+    consistent_H!(Hv, rDt, rD, ∇p)
 end
-
-# the turbulence model, after the velocity correction
 
 # NEW SECTION: face flux corrections
 
-# face flux correction of a pressure equation: Laplacian flux, non-orthogonal correction and boundaries
-function correct_mass_flux!(mdotf, p_eqn::Equation, config)
-    p = p_eqn.unknown
-    (; mesh) = p_eqn
-    (; faces, cells, boundary_cellsID) = mesh
-
-    n_faces = length(faces)
-    n_bfaces = length(boundary_cellsID)
-    n_ifaces = n_faces - n_bfaces
-
-    # The face flux of the Laplacian term only: in the compressible solvers the matrix also
-    # holds the pressure-convection coefficients, which the solvers add to mdotf themselves
-    pterm = find_term(Laplacian, p_eqn)
-    launch!(_correct_mass_flux!, n_ifaces,
-        mdotf, p, pterm.flux, pterm.sign, mesh.face_gDiff, faces, n_bfaces)
-
-    correct_nonorthogonal_mass_flux!(mesh, mdotf, p_eqn.correction)
-
-    for BC ∈ p_eqn.bcs
-        correct_mass_periodic(BC, mdotf, p, pterm, cells, faces)
-    end
-
-    launch!(_correct_boundary_mass_flux!, n_bfaces, p_eqn.bcs, config.boundaries.U, mdotf, p, p_eqn.reference,
-        pterm.flux, pterm.sign, faces, boundary_cellsID, p_eqn.clock.time)
-end
-
-correct_nonorthogonal_mass_flux!(mesh, mdotf, ::Nothing) = nothing
-
-function correct_nonorthogonal_mass_flux!(mesh, mdotf, correction)
-    n_bfaces = length(mesh.boundary_cellsID)
-    launch!(_correct_nonorthogonal_mass_flux!, length(mesh.faces) - n_bfaces,
-        mdotf, correction, n_bfaces)
-end
-
-@kernel function _correct_nonorthogonal_mass_flux!(mdotf, correction, n_bfaces)
-    i = @index(Global)
-    fID = i + n_bfaces
-    @inbounds mdotf[fID] -= correction[fID]
-end
-
-@kernel function _correct_mass_flux!(mdotf, p, rhorDf, psign, face_gDiff, faces, n_bfaces)
-    i = @index(Global)
-    fID = i + n_bfaces
-
-    @inbounds begin
-        cID1, cID2 = faces.ownerCells[fID]
-        # Laplacian face coefficient, as assembled by the Laplacian{Linear} scheme
-        aN = psign*rhorDf[fID]*face_gDiff[fID]
-        mdotf[fID] += aN*(p[cID2] - p[cID1]) # positive because pressure eqn has negative sign
-    end
-end
-
-### Correct mass flux at periodic boundaries
-
-correct_mass_periodic(arg...) = nothing
-
-# The face coefficient of the PeriodicParent Laplacian, not the matrix entry: the entry also sums an
-# interior face to the same partner cell and, when compressible, the pressure-convection coefficients
-function correct_mass_periodic(
-    BC::PeriodicParent, mdotf, p, pterm, cells, faces)
-    IDs_range, value = patch_faces(BC), BC.value
-    (; face_map, transform) = value
-    launch!(_correct_mass_periodic, length(IDs_range),
-        mdotf, p, pterm.flux, pterm.sign, cells, faces, IDs_range, face_map, transform)
-end
-
-@kernel function _correct_mass_periodic(
-    mdotf, p, rhorDf, psign, cells, faces, IDs_range, face_map, transform)
-    i = @index(Global)
-    fID = IDs_range[i]
-    pfID = face_map[i]
-
-    cID1 = faces.ownerCells[fID][1]
-    cID2 = faces.ownerCells[pfID][1]
-    Ef_mag, Δ = connection_distance(faces, cells, fID, cID1, cID2, transform)
-    aN = psign*(rhorDf[fID]*Ef_mag)/Δ
-    mdotf[fID] += aN*(p[cID2] - p[cID1])
-    mdotf[pfID] = -mdotf[fID]
-end
-
-@kernel function _correct_boundary_mass_flux!(
-    p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
-    faces, boundary_cellsID, time)
-    fID = @index(Global)
-    @inbounds _boundary_mass_flux!(p_BCs, U_BCs, mdotf, p, previous, pflux, psign, faces, boundary_cellsID, time, fID)
-end
-
-# the pressure condition of face fID changes its flux by its law's boundary_flux; a lagged pressure value
-# only where the velocity condition of the patch leaves the normal velocity free
-@inline _boundary_mass_flux!(::Tuple{}, args...) = nothing
-@inline function _boundary_mass_flux!(p_BCs::Tuple, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, fID)
-    BC = first(p_BCs)
-    (; start, stop) = patch_faces(BC)
-    if start <= fID <= stop
-        @inbounds begin
-            cID = boundary_cellsID[fID]
-            face = BoundaryFace(faces, fID, cID, fID - start + 1)
-            r = boundary_law(BC, face, patch_data(BC), (; time))
-            adjustable = !_fixes_value(U_BCs, fID)
-            _add_flux!(mdotf, fID, boundary_flux(r, face, psign, pflux[fID], p[cID], previous, adjustable))
-        end
-        return nothing
-    end
-    _boundary_mass_flux!(Base.tail(p_BCs), U_BCs, mdotf, p, previous, pflux, psign, faces, boundary_cellsID, time, fID)
-end
-@inline _add_flux!(mdotf, fID, ::Nothing) = nothing
-@inline _add_flux!(mdotf, fID, x) = (@inbounds mdotf[fID] += x; nothing)
-
-# fixes_value of the velocity condition on face fID; true where there is none
-@inline _fixes_value(::Tuple{}, fID) = true
-@inline _fixes_value(BCs::Tuple, fID) =
-    patch_faces(first(BCs)).start <= fID <= patch_faces(first(BCs)).stop ? fixes_value(first(BCs)) : _fixes_value(Base.tail(BCs), fID)
+# the compressible solvers add the pressure-convection flux themselves
+correct_mass_flux!(mdotf, p_eqn::Equation, Ubcs) = add_flux!(mdotf, find_term(Laplacian, p_eqn), p_eqn; fixed=Ubcs)

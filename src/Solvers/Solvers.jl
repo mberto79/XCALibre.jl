@@ -16,43 +16,43 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!, on_step_start!, old, restart_data!, share!
+using XCALibre.Simulate: moving_frame, Clock, on_geometry!, cell_view!, old, restart_data!, share!, lookup
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, derived!, max_dt, step_limits, params
+using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, max_dt, step_limits, params
+import XCALibre.ModelFramework: derived!, advanced!
 import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
-using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,
-    ddt_weights, OldSum, BoundaryFace, boundary_flux
+using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, connection_distance, limiter_value, ddt_scheme,
+    ddt_weights, OldSum, BoundaryFace, boundary_flux, Increment
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Calculate
-using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!,
+using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!, on_patch, map_patches!, two_point_gradient,
+    convected_value,
     check_shift_perpendicular
 using XCALibre.Equations
-using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity
+using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!, FluxMemory, flux_correction
 using XCALibre.ModelPhysics
 using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames
-using XCALibre.ReferenceFrames: zone_masks!
 
 import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
-import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots,
+import XCALibre.Driver: run!, setup, start!, iterate!, predicted, constraints, built_on, accepts, writes, residuals, slots,
     update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
-    unready_models, output_fields, checkpoint_state, restore_state!
+    unready_models, output_fields, restart_flux, checkpoint_state, restore_state!
 using XCALibre.Driver: first_pass, last_pass
 import XCALibre.Driver: courant_criteria, time_step_limits, explicit, courant_rate!, face_flux, cell_weight, target_courant,
     max_time_step
 using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepControl, ConvectiveCo, update_time_step!,
-    landed_step, cell_time_step, terms_dt, courant_numbers, check_steady_runtime
+    landed_step, cell_time_step, terms_dt, courant_numbers
 
 include("Solvers_0_functions.jl")
 include("Solvers_0_viscous_stress.jl")
-include("Solvers_1_SIMPLE-MRF.jl")
 include("Solvers_1_SIMPLE.jl")
 include("Solvers_1_LAPLACE.jl")
 include("Solvers_1_CSIMPLE.jl")
@@ -64,7 +64,7 @@ include("Solvers_6_potential_flow.jl")
 include("Solvers_1_FilmModel.jl")
 
 # the reference pressure of the pressure-based algorithms, in the units of the pressure each solves
-units(::Type{<:Union{SIMPLE,SIMPLEC,SIMPLE_MRF,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
+units(::Type{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
 units(::Type{<:VOFPISO}) = (pref=SI.of(:p_rgh),)
 
 end

@@ -1,107 +1,52 @@
-export time_level!
+# NEW SECTION: midpoint schemes, solved at tⁿ⁺ᵅᶠ and advanced to tⁿ⁺¹ by the driver at the end of the step
 
-# host: the step the levels were last advanced at and how many are valid (1: ρxⁿ, 2: ρxⁿ and ddtⁿ)
-mutable struct CNLevels
-    step::Int
-    valid::Int
+const AlphaScheme = Union{CrankNicolson,GeneralizedAlpha}
+
+# (α_m, α_f, γ): α_m = (3 - ρ∞)/(2(1 + ρ∞)), α_f = 1/(1 + ρ∞), γ = 1/2 + α_m - α_f
+alphas(::CrankNicolson, T) = (T(1)/2, T(1)/2, T(1)/2)
+function alphas(s::GeneralizedAlpha, T)
+    ρ = T(s.rho_inf)
+    αm, αf = (3 - ρ)/(2(1 + ρ)), 1/(1 + ρ)
+    (αm, αf, T(1)/2 + αm - αf)
 end
-Adapt.adapt_structure(to, l::CNLevels) = l
+# those of the step; every unknown is at tⁿ⁺¹ under the other schemes and on the backward-Euler first step of a run
+@inline step_alphas(s, step) = (o = one(step.dt); (o, o, o))
+@inline step_alphas(s::AlphaScheme, step) = step.history < 2 ? (o = one(step.dt); (o, o, o)) : alphas(s, typeof(step.dt))
 
-# Old time levels of a Crank-Nicolson Time term, ddtⁿ⁺¹ = (1 + c)(ρxⁿ⁺¹ - ρxⁿ)/Δt - c ddtⁿ.
-# The operator advances them at the first assembly of a step, so the solvers need no knowledge of the scheme;
-# Δt and the previous Δt are the clock's, c follows from the levels the term holds.
-struct CNState{F,A,S}
-    ψ::F
-    old::A      # ρxⁿ, one array per component
-    ddt0::A     # ddtⁿ
-    source::S   # S = (1 + c)ρxⁿ/Δt + c ddtⁿ, the source per unit volume (a field, read as `prev`)
-    levels::CNLevels
+keeps_rate(::GeneralizedAlpha) = true
+history_levels(::AlphaScheme) = 3 # φⁿ and two steps before it (the constraint written at tⁿ⁺¹ reads α_f of the last)
+
+# ∂ρφ/∂t at tⁿ⁺ᵅᵐ = c(ρφ - ρφⁿ)/Δt + (1 - α_m/γ)·rateⁿ, c = α_m/(α_f γ); Crank-Nicolson: c = 2, no rate
+@inline function ddt_weights(s::AlphaScheme, step)
+    αm, αf, γ = step_alphas(s, step)
+    c = αm/(αf*γ)
+    (c, (c,))
 end
-Adapt.@adapt_structure CNState
+# the one old level weighted as the new
+@inline ddt_source(s::Union{CrankNicolson,Increment}, ρφ_olds, rate_old, vol, step) =
+    first(ddt_weights(s, step))*(ρφ_olds[1]*(old_volume(vol, 1)/step.dt))
+@inline ddt_source(s::GeneralizedAlpha, ρφ_olds, rate_old, vol, step) =
+    first(ddt_weights(s, step))*(ρφ_olds[1]*(old_volume(vol, 1)/step.dt)) - rate_part(s, rate_old, step)*old_volume(vol, 1)
+@inline rate_part(s::GeneralizedAlpha, rate_old, step) = ((αm, _, γ) = step_alphas(s, step); (1 - αm/γ)*rate_old)
 
-# c of the step: ψ once ddtⁿ is valid, 0 on the backward-Euler first step
-cn_coefficient(s::CNState) = s.levels.valid >= 2 ? Float64(s.ψ) : 0.0
-
-# Crank-Nicolson as the time scheme contract sees it: 1 + c and c of the step
-struct CNStep{T}
-    factor::T
-    c::T
-end
-CNStep(c) = CNStep(1 + c, c)
-keeps_rate(::Union{CrankNicolson,CNStep}) = true
-@inline ddt_diagonal(s::CNStep, ρ, vol, step) = s.factor*ρ*new_volume(vol)/step.dt
-@inline ddt_source(s::CNStep, ρφ_olds, rate_old, vol, step) = (s.factor*ρφ_olds[1]/step.dt + s.c*rate_old)*old_volume(vol, 1)
-
-_components(f::ScalarField) = (f.values,)
-_components(f::VectorField) = (f.x.values, f.y.values, f.z.values)
-_rho_values(r::ConstantScalar) = r.values
-_rho_values(r) = r.values
-
-function _cn_operator(ψ, phi)
-    source = zero(phi)
-    arrays() = map(similar, _components(source))
-    F = value_type(phi)
-    state = CNState(F(ψ), arrays(), arrays(), source, CNLevels(typemin(Int), 0))
-    Time{CrankNicolson,typeof(state)}(state)
-end
-ModelFramework.time_operator(::CrankNicolson, phi) = _cn_operator(1, phi)
-
-# kernels read the coefficients of the step, in the precision of the mesh
-function Adapt.adapt_structure(::KernelView, t::Time{CrankNicolson,<:CNState})
-    F = typeof(t.state.ψ)
-    s = CNStep(F(1 + cn_coefficient(t.state)), F(cn_coefficient(t.state)))
-    Time{CrankNicolson,typeof(s)}(s)
+# rateⁿ⁺¹ = (ρφ - ρφⁿ)/(α_f γ Δt) + (1 - 1/γ)·rateⁿ, from the solution ρφ at tⁿ⁺ᵅᶠ
+@inline function next_rate(s::AlphaScheme, ρφ, ρφ_old, rate_old, step)
+    αm, αf, γ = step_alphas(s, step)
+    (ρφ - ρφ_old)/(αf*γ*step.dt) + (1 - 1/γ)*rate_old
 end
 
-const CNTerm = Operator{<:Any,<:Any,<:Any,<:Time{CrankNicolson,<:CNState}}
+# the one level is φ⁰, weighted as φ
+@inline ddt_weights(s::Increment, step) = (a0 = first(ddt_weights(s.scheme, step)); (a0, (a0,)))
 
-# the levels a Crank-Nicolson term holds until 8b: arrays (restart data of its region) and the step they are at
-time_state_arrays(term) = ()
-time_state_arrays(t::CNTerm) = (:cn_old => t.type.state.old, :cn_ddt0 => t.type.state.ddt0)
-checkpoint_state(t::CNTerm) = (; t.type.state.levels.step, t.type.state.levels.valid)
-function restore_state!(t::CNTerm, data::NamedTuple)
-    l = t.type.state.levels
-    l.step, l.valid = data.step, data.valid
+# xⁿ⁺¹ = xⁿ + (xⁿ⁺ᵅᶠ - xⁿ)/α_f; a rate evaluated at tⁿ⁺ᵅᵐ, rateⁿ⁺¹ = rateⁿ + (rateⁿ⁺ᵅᵐ - rateⁿ)/α_m
+@inline advance(x, x0, α) = x0 + (x - x0)/α
+
+# the valid levels a scheme keeps: old levels and, for a scheme that keeps one, the rate
+history_levels(scheme) = previous_levels(scheme) + keeps_rate(scheme)
+
+function check_clock(term, clock)
+    isnothing(term) || ddt_scheme(term.type) isa SteadyState || !iszero(clock.dt) || throw(ArgumentError(
+        "a $(nameof(typeof(ddt_scheme(term.type)))) Time term needs the clock of the step (its dt is zero): bind the " *
+        "equation with `region=` or `clock=`"))
     nothing
-end
-
-"""
-    time_level!(term, prev, rho_prev, clock)
-
-Returns the field the Time term reads as its old level when the equation is discretised at the
-step of `clock`. A Crank-Nicolson term advances its stored levels on the first call of a step and
-returns its source field; other schemes return `prev`.
-"""
-time_level!(term, prev, rho_prev, clock) = (_check_dt(term, clock); prev)
-
-_check_dt(::Nothing, clock) = nothing
-_check_dt(term, clock) = ddt_scheme(term.type) isa SteadyState || !iszero(clock.dt) || throw(ArgumentError(
-    "a $(nameof(typeof(_scheme(term.type)))) Time term needs the clock of the step (its dt is zero): bind the equation with `region=` or `clock=`"))
-_scheme(::Time{T}) where T = ModelFramework._scheme_instance(T)
-
-function time_level!(
-    term::Operator{F,P,I,<:Time{CrankNicolson,<:CNState}}, prev, rho_prev, clock
-    ) where {F,P,I}
-    _check_dt(term, clock)
-    s = term.type.state
-    l = s.levels
-    l.step == clock.step && return s.source # same step: same old level
-    r = _rho_values(rho_prev)
-    if l.valid == 0 # first step of the run: backward Euler
-        foreach((o, x) -> (@. o = r*x), s.old, _components(prev))
-        foreach(d -> fill!(d, zero(eltype(d))), s.ddt0)
-    else # ddtⁿ of the completed step, then ρxⁿ
-        c0, dt0 = cn_coefficient(s), Float64(clock.dt_prev)
-        foreach(s.ddt0, s.old, _components(prev)) do d, o, x
-            @. d = (1 + c0)*(r*x - o)/dt0 - c0*d
-            @. o = r*x
-        end
-    end
-    l.step = clock.step
-    l.valid = min(l.valid + 1, 2)
-    cn, step = CNStep(cn_coefficient(s)), StepData(clock)
-    foreach(_components(s.source), s.old, s.ddt0) do b, o, d
-        b .= ddt_source.(Ref(cn), tuple.(o), d, one(eltype(b)), Ref(step))
-    end
-    s.source
 end

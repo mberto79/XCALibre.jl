@@ -13,8 +13,7 @@ const RQ = test_mesh_2d(30, 6; jitter=0.2) # row-major along the long side: RCM 
 
 # NEW SECTION: wall distance
 wall_config(tb) = Configuration(schemes=(y=Schemes(),), solvers=(y=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
-    convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), runtime=Runtime(iterations=1),
-    hardware=backend_hardware(tb), boundaries=(;))
+    convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), boundaries=(;))
 
 function wall_y(tb, mesh, walls; method=MeshWave())
     m = backend_mesh(tb, mesh)
@@ -131,8 +130,7 @@ figures(r) = Float64[r.dim, r.cells, r.faces, last.(r.patches)..., r.bounding_bo
 
         @testset "DILU diagonal extraction on an empty matrix" begin
             D = Float64[]
-            XCALibre.Solve.extract_diagonal!(D, Int[], sparsecsr(Int[], Int[], Float64[], 0, 0),
-                (; hardware=(backend=CPU(), workgroup=32)))
+            XCALibre.Solve.extract_diagonal!(D, Int[], sparsecsr(Int[], Int[], Float64[], 0, 0))
             @test isempty(D)
         end
     end
@@ -194,17 +192,17 @@ neighbour_distance(m) = sum(f -> abs(Int(f[1]) - Int(f[2])), m.face_ownerCells[l
             mktempdir() do dir
                 cd(dir) do
                     IOFormats.initialise_writer(OpenFOAM(), tet)
-                    @test !IOFormats._polyMesh_order_mismatch("constant/polyMesh", tet)
+                    @test IOFormats._foam_mesh_matches("constant/polyMesh", IOFormats.FoamLayout(tet))
                     # reorder_mesh! leaves the files alone; the writer replaces them before writing
                     reordered = reorder_mesh!(deepcopy(tet))
-                    @test IOFormats._polyMesh_order_mismatch("constant/polyMesh", reordered)
+                    @test !IOFormats._foam_mesh_matches("constant/polyMesh", IOFormats.FoamLayout(reordered))
                     IOFormats.initialise_writer(OpenFOAM(), reordered)
                     back = FOAM3D_mesh("constant/polyMesh")
                     @test back.cell_volume ≈ reordered.cell_volume && consistent_connectivity(back)
-                    @test !IOFormats._polyMesh_order_mismatch("constant/polyMesh", reordered)
+                    @test IOFormats._foam_mesh_matches("constant/polyMesh", IOFormats.FoamLayout(reordered))
                     # partitioning rewrites them too, since decomposed output indexes the partitioned mesh
                     again = reorder_mesh!(deepcopy(tet); method=:morton)
-                    @test IOFormats._polyMesh_order_mismatch("constant/polyMesh", again)
+                    @test !IOFormats._foam_mesh_matches("constant/polyMesh", IOFormats.FoamLayout(again))
                     partition_mesh(again, 2; dir="parts")
                     @test FOAM3D_mesh("constant/polyMesh").cell_volume ≈ again.cell_volume
                 end
@@ -302,47 +300,34 @@ if TB.name === :cpu
                 @test [f.ownerCells for f ∈ mesh.faces] == [f.ownerCells for f ∈ ref.faces]
                 @test [c.volume for c ∈ mesh.cells] == [c.volume for c ∈ ref.cells]
                 @test [b.IDs_range for b ∈ mesh.boundaries] == [b.IDs_range for b ∈ ref.boundaries]
-                @test !quiet(() -> XCALibre.IOFormats._polyMesh_order_mismatch(dir, mesh))
+                @test quiet(() -> XCALibre.IOFormats._foam_mesh_matches(dir, XCALibre.IOFormats.FoamLayout(mesh)))
             end
         end
 
-        @testset "OpenFOAM writer keeps a matching mesh and the coordinate precision" begin
+        @testset "OpenFOAM writer: an OpenFOAM mesh comes back in its own order, at its precision, over any files there" begin
+            quiet(f) = redirect_stdout(f, devnull)
             mktempdir() do dir
-                files = ("points", "faces", "owner", "neighbour", "boundary")
                 cd(dir) do
                     mkpath(joinpath("constant", "polyMesh"))
-                    foreach(n -> write(joinpath("constant", "polyMesh", n), "sentinel-$n"), files)
-                    XCALibre.initialise_writer(OpenFOAM(), foam3)
-                    @test all(read(joinpath("constant", "polyMesh", n), String) == "sentinel-$n" for n ∈ files)
+                    foreach(n -> write(joinpath("constant", "polyMesh", n), "sentinel-$n"), ("points", "faces", "owner"))
+                    quiet(() -> XCALibre.initialise_writer(OpenFOAM(), foam3))
+                    back = quiet(() -> FOAM3D_mesh(joinpath("constant", "polyMesh")))
+                    @test getproperty.(back.nodes, :coords) == getproperty.(foam3.nodes, :coords)
+                    @test [f.ownerCells for f ∈ back.faces] == [f.ownerCells for f ∈ foam3.faces]
                 end
-                mkpath(joinpath(dir, "generated"))
-                cd(joinpath(dir, "generated")) do
-                    XCALibre.initialise_writer(OpenFOAM(), foam3)
-                    @test getproperty.(FOAM3D_mesh(joinpath("constant", "polyMesh")).nodes, :coords) == getproperty.(foam3.nodes, :coords)
-                end
+                # in an OpenFOAM case whose polyMesh is the simulation's, the user's files (patch types, zones) stay
+                case = mkpath(joinpath(dir, "case", "constant", "polyMesh"))
+                foreach(n -> cp(joinpath(foam_cavity, n), joinpath(case, n)), readdir(foam_cavity))
+                cd(() -> quiet(() -> XCALibre.initialise_writer(OpenFOAM(), foam3)), joinpath(dir, "case"))
+                @test all(n -> read(joinpath(case, n)) == read(joinpath(foam_cavity, n)), readdir(foam_cavity))
             end
         end
 
         @testset "OpenFOAM patch entries follow foam_patch_type" begin
-            entry = XCALibre.IOFormats._foam_boundary_entry
-            @test entry(InletOutlet(:x, 1.5)) == "\t{\n\t\ttype inletOutlet;\n\t\tinletValue uniform 1.5;\n\t\tvalue uniform 1.5;\n\t}\n"
-            @test entry(Dirichlet(:x, SVector(1.0, 0.0, 2.0))) == "\t{\n\t\ttype fixedValue;\n\t\tvalue uniform (1.0 0.0 2.0);\n\t}\n"
-            @test entry(Wall(:x, 0.0)) == entry(Neumann(:x, 0.0)) == "\t{\n\t\ttype zeroGradient;\n\t}\n"
-        end
-
-        @testset "OpenFOAM writer rewrites a mismatched mesh" begin
-            mktempdir() do dir
-                cd(dir) do
-                    polymesh = joinpath("constant", "polyMesh")
-                    mkpath(polymesh)
-                    # the note holds the matching count, so a naive first-integer parser would pass
-                    write(joinpath(polymesh, "points"), "FoamFile\n{\n    version     2.0;\n    format      ascii;\n    class       vectorField;\n    note        \"nPoints: 216 nCells: 125\";\n    object      points;\n}\n\n8\n(\n(0 0 0)\n)\n")
-                    foreach(n -> write(joinpath(polymesh, n), "sentinel-$n"), ("faces", "owner", "neighbour", "boundary"))
-                    @test_logs (:warn, r"does not match") (:info, r"Writing mesh") match_mode=:any XCALibre.initialise_writer(OpenFOAM(), foam3)
-                    written = FOAM3D_mesh(polymesh)
-                    @test length(written.nodes) == length(foam3.nodes) && length(written.faces) == length(foam3.faces)
-                end
-            end
+            entry(bc) = (t = foam_patch_type(bc); (t, XCALibre.IOFormats._foam_values(Val(t), bc)))
+            @test entry(InletOutlet(:x, 1.5)) == (:inletOutlet, "\t\tinletValue uniform 1.5;\n\t\tvalue uniform 1.5;\n")
+            @test entry(Dirichlet(:x, SVector(1.0, 0.0, 2.0))) == (:fixedValue, "\t\tvalue uniform (1.0 0.0 2.0);\n")
+            @test entry(Wall(:x, 0.0)) == entry(Neumann(:x, 0.0)) == (:zeroGradient, "")
         end
 
         # the all-single (Int32, Float32) mix only adds an interaction check, kept for the polyhedral reader
@@ -518,5 +503,66 @@ if TB.name === :cpu
         @test all(isapprox(f.delta, norm(centre(f, 2) - centre(f, 1)); rtol=1e-10) for f ∈ internal)
         @test all(f.e ≈ (centre(f, 2) - centre(f, 1))/norm(centre(f, 2) - centre(f, 1)) for f ∈ internal)
         @test all(f.e ≈ (f.centre - centre(f, 1))/norm(f.centre - centre(f, 1)) for f ∈ faces[1:nb])
+    end
+end
+
+# NEW SECTION: cell groups
+const CUBE = test_mesh_3d(4, 4, 4) # unit cube, cell centres at 0.125:0.25:0.875
+const FAN = Cylinder([0.5, 0.5, 0], [0.5, 0.5, 1], 0.3) # the 4 central cells of each of 4 layers
+grouped(mesh) = add_cellgroup!(deepcopy(mesh), :fan, FAN)
+
+@testset "cell groups" begin
+    if TB.name === :mpi
+        @testset "the partition carries the groups, ghost cells included" begin
+            m = getfield(backend_mesh(TB, grouped(CUBE)), :mesh)
+            @test m.groups == [:fan] && m.cell_group == [c ∈ FAN for c ∈ m.cell_centre]
+        end
+    end
+
+    if TB.name === :cpu
+        @testset "shapes: inside and outside points, combined shapes and predicates" begin
+            p = SVector(0.5, 0.5, 0.5)
+            @test p ∈ Box([0, 0, 0], [0.5, 1, 1]) && p + SVector(1e-9, 0, 0) ∉ Box([0, 0, 0], [0.5, 1, 1])
+            @test p ∈ Sphere([0.5, 0.5, 0], 0.6) && p ∉ Sphere([0.5, 0.5, 0], 0.4) && p ∈ Sphere([0.5, 0.6], 0.2) # 2D: a disc
+            @test p ∈ Rectangle([0, 0], [1, 1]) && p ∉ Rectangle([0.6, 0], [1, 1])
+            @test p ∈ Circle([0.5, 0.8], 0.4; inner=0.2) && p ∉ Circle([0.5, 0.6], 0.4; inner=0.2) # an annulus
+            @test p ∈ Cylinder([0, 0.5, 0.5], [1, 0.5, 0.5], 0.1) && SVector(1.1, 0.5, 0.5) ∉ Cylinder([0, 0.5, 0.5], [1, 0.5, 0.5], 0.1)
+            @test p ∉ Cylinder([0, 0.4, 0.5], [1, 0.4, 0.5], 0.3; inner=0.2)
+            cone = Cone([0, 0.5, 0.5], [1, 0.5, 0.5], 0.0, 0.2) # radius 0.1 at x = 0.5
+            @test SVector(0.5, 0.59, 0.5) ∈ cone && SVector(0.5, 0.61, 0.5) ∉ cone && SVector(0.9, 0.61, 0.5) ∈ cone
+            a, b = Box([0, 0, 0], [0.6, 1, 1]), Box([0.4, 0, 0], [1, 1, 1])
+            @test p ∈ a ∩ b && SVector(0.2, 0.5, 0.5) ∈ a ∪ b && SVector(0.2, 0.5, 0.5) ∉ a ∩ b && p ∉ setdiff(a, b)
+            @test inside(x -> x[3] > 0.4, p) && !inside(x -> x[3] > 0.6, p)
+            @test Box([0, 0, 0], [1, 1, 1]; inside=2.0)(p) == 2.0 # an initial value
+        end
+
+        @testset "a group holds the cells whose centre is inside; one group per cell; listing" begin
+            m = grouped(CUBE)
+            @test cellgroups(m) == [:fan => (cells=16, volume=0.25)] && cellgroup(m, :fan) == findall(c -> c ∈ FAN, m.cell_centre)
+            add_cellgroup!(m, :core, setdiff(Box([0, 0, 0], [1, 1, 1]), FAN))
+            @test count(==(2), m.cell_group) == 48 && cellgroup_index(m, :core) == 2
+            @test_throws "belong to :fan already" add_cellgroup!(m, :more, Sphere([0.5, 0.5, 0.5], 0.3))
+            @test_throws "no cell centre lies in" add_cellgroup!(m, :none, Sphere([5, 5, 5], 0.1))
+            @test_throws "the mesh has :fan, :core" cellgroup_index(m, :fn)
+            m2 = add_cellgroup!(deepcopy(RQ), :disc, Circle([0.5, 0.1], 0.08))
+            perm = XCALibre.Mesh._reorder_mesh!(m2, :rcm)
+            @test perm !== nothing && m2.cell_group == [c ∈ Circle([0.5, 0.1], 0.08) for c ∈ m2.cell_centre]
+        end
+
+        @testset "groups are written as OpenFOAM cellZones, read back, and as a VTK cell array" begin
+            m = grouped(CUBE)
+            mktempdir() do dir
+                cd(dir) do
+                    redirect_stdout(devnull) do
+                        XCALibre.initialise_writer(OpenFOAM(), m)
+                        back = FOAM3D_mesh(joinpath("constant", "polyMesh"))
+                        @test back.groups == [:fan] && back.cell_group == m.cell_group
+                        w = XCALibre.IOFormats.VTKBinaryWriter(m)
+                        @test only(w.cell_arrays).name == "cellgroup" && reinterpret(eltype(m.cell_group),
+                            only(w.cell_arrays).bytes) == m.cell_group
+                    end
+                end
+            end
+        end
     end
 end

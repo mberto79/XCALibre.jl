@@ -1,8 +1,8 @@
 
-_potential_boundary(bc::AbstractDirichlet, value) = Dirichlet(bc.patch, value)
-_potential_boundary(bc::Periodic, value) = bc
-_potential_boundary(bc::PeriodicParent, value) = bc
-_potential_boundary(bc, value) = Zerogradient(bc.patch, value)
+potential_condition(bc::AbstractDirichlet, value) = Dirichlet(bc.patch, value)
+potential_condition(bc::Periodic, value) = bc
+potential_condition(bc::PeriodicParent, value) = bc
+potential_condition(bc, value) = Zerogradient(bc.patch, value)
 
 # divergence-free velocity from a potential whose conditions follow those of p (fixed p: zero potential, periodic
 # stays periodic, else zero gradient); `from_rest` corrects the flux of the velocity conditions only, else the
@@ -15,15 +15,12 @@ function potential_flow!(
     (; U, Uf) = model.flow
     (; schemes, solvers) = config
     boundaries = specialise(config.boundaries, (; model.flow.U), model.domain)
-    (; backend) = config.hardware
     TF = value_type(mesh)
     time_value = TF(time)
 
     potential_BCs = map(boundaries.p) do bc
-        _potential_boundary(bc, zero(TF))
+        potential_condition(bc, zero(TF))
     end
-    potential_boundaries = (; boundaries..., p=potential_BCs)
-    potential_config = @set config.boundaries = potential_boundaries
 
     Phi = ScalarField(mesh)
     divphi = ScalarField(mesh)
@@ -32,7 +29,7 @@ function potential_flow!(
     clock = Clock(TF; time=time_value)
     gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock)
     Phi_eqn = Equation(-Laplacian(unit_flux, Phi) == -Source(divphi);
-        name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p, runtime=config.runtime,
+        name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p,
         relaxation=nothing, correctors=ncorrectors, grad=gradPhi, clock, petsc_options)
 
     if from_rest # the initial flux comes from the boundary conditions only
@@ -46,9 +43,8 @@ function potential_flow!(
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
     residual = solve!(Phi_eqn; reference).initial_residual
-    correct_mass_flux!(phif, Phi_eqn, potential_config)
-    moments = KernelAbstractions.allocate(backend, TF, length(mesh.cells), 9)
-    reconstruct!(mesh, U, phif, moments)
+    correct_mass_flux!(phif, Phi_eqn, boundaries.U)
+    reconstruct!(mesh, U, phif)
     # a ghost cell has only part of its face list, so its reconstructed value is local-only
     exchange!(mesh, U)
     interpolate!(mesh, Uf, U)

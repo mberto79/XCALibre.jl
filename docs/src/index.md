@@ -46,7 +46,7 @@ XCALibre.jl ships with algorithms for steady and transient simulations. A case p
 * [Transient weakly compressible and compressible flows](@ref XCALibre.Solvers.CPISO): `CPISO()`
 * [Density-based compressible flows with shock capturing](@ref XCALibre.Solvers.Godunov): `Godunov()`
 * [Heat conduction in solids](@ref XCALibre.Solvers.HeatConduction): `HeatConduction()`
-* Two-phase flows (`VOFPISO()`), thin films (`FilmPISO()`) and multiple reference frames (`SIMPLE_MRF()`)
+* Two-phase flows (`VOFPISO()`), thin films (`FilmPISO()`), and rotating zones (multiple reference frames, `RotatingZone`) in every pressure-based algorithm but `VOFPISO`
 
 ### Turbulence and energy models
 The list of turbulence models available is expected to expand. The following turbulence models are already available in XCALibre.jl:
@@ -73,6 +73,7 @@ The list of turbulence models available is expected to expand. The following tur
 * LeastSquares - inverse-distance weighted least-squares gradient scheme, exact for linear fields on skewed meshes
 * SteadyState - dummy scheme used to dispatch solvers for operation in steady mode
 * Euler - first order semi-implicit time scheme
+* CrankNicolson, GeneralizedAlpha(ρ∞) - second order midpoint time schemes; BDF2 - second order backward differentiation (PISO, CPISO, transient HeatConduction)
 
 ### Simple API for transport equations
 

@@ -11,6 +11,7 @@ using Adapt
 using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
+using XCALibre.Fields: parts
 using XCALibre.Calculate
 using XCALibre.Discretise
 using XCALibre.Discretise: boundary_stress
@@ -20,9 +21,9 @@ using XCALibre.Simulate
 using XCALibre.Simulate: Clock, restart_data!, restart_field, shared_field, mesh, patch_values, patch_sum, allreduce_sum, _weights
 import XCALibre.Simulate: surface_integral
 using XCALibre.Driver
-using XCALibre.ModelFramework: FieldSpec, Like, SI, params, to_si, InSI, Removed08
+using XCALibre.ModelFramework: FieldSpec, Like, SI, params, to_si, with_units, InSI, Removed08
 import XCALibre.ModelFramework: units
-import XCALibre.Driver: setup, fields, update!, row, outputs, checkpoint_state, restore_state!, accumulates
+import XCALibre.Driver: setup, fields, update!, row, table, row_units, outputs, checkpoint_state, restore_state!, accumulates
 
 include("Postprocess_functions.jl")
 include("Postprocess_0_field_average.jl")
@@ -32,4 +33,6 @@ include("Postprocess_3_Q-criterion.jl")
 include("Postprocess_4_probe.jl")
 include("Postprocess_5_forces.jl")
 include("Postprocess_6_monitors.jl")
+include("Postprocess_7_cylindrical.jl")
+include("Postprocess_8_sample.jl")
 end

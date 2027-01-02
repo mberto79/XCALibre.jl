@@ -1,4 +1,5 @@
-export AbstractMaterial, Newtonian, IdealGas, ConductingSolid, TwoPhaseMixture, Sutherland, PrandtlNumber
+export AbstractMaterial, Newtonian, IdealGas, ConductingSolid, TwoPhaseMixture, PrandtlNumber
+export Orthotropic, Cartesian, Cylindrical, face_conductivity
 
 """
     AbstractMaterial <: AbstractModel
@@ -9,22 +10,6 @@ Pointwise it answers `density(m, p, T)`, `psi(m, T)`, `enthalpy(m, T)`, `tempera
 `specific_heat(m, T)` and `sound_speed(m, p, T)` where they apply; `XCALibre.Testing.test_material` checks them.
 """
 abstract type AbstractMaterial <: AbstractModel end
-
-# NEW SECTION: laws
-
-"""
-    Sutherland(; mu_ref, T_ref, S)
-
-Sutherland's law of the dynamic viscosity, μ = μ_ref (T/T_ref)^(3/2) (T_ref + S)/(T + S). Reads `T`.
-"""
-struct Sutherland{M,T,S}
-    mu_ref::M
-    T_ref::T
-    S::S
-end
-Sutherland(; mu_ref, T_ref, S) = Sutherland(_float(mu_ref), _float(T_ref), _float(S))
-Adapt.@adapt_structure Sutherland
-(law::Sutherland)(T) = law.mu_ref*(T/law.T_ref)^oftype(T, 3/2)*(law.T_ref + law.S)/(T + law.S)
 
 # NEW SECTION: materials
 
@@ -41,10 +26,10 @@ struct Newtonian{N,M,R} <: AbstractMaterial
 end
 function Newtonian(; nu=nothing, mu=nothing, rho=InSI(1.0))
     (nu === nothing) == (mu === nothing) && throw(ArgumentError("Newtonian takes one of `nu` and `mu`"))
+    any(x -> x isa AbstractLaw, (nu, mu, rho)) && throw(ArgumentError(
+        "Newtonian takes constant properties: an incompressible flow has no temperature for a law to read"))
     Newtonian(_float(nu), _float(mu), _float(rho))
 end
-_float(x::Real) = float(x) # a quantity converts exactly at bind
-_float(x) = x
 kinematic_viscosity(m::Newtonian) = m.nu === nothing ? m.mu/m.rho : m.nu
 dynamic_viscosity(m::Newtonian) = m.mu === nothing ? m.nu*m.rho : m.mu
 
@@ -58,29 +43,85 @@ struct PrandtlNumber{T}
 end
 
 """
-    IdealGas(; cp, gamma, nu or mu, kappa=PrandtlNumber(0.7))
+    IdealGas(; cp, gamma or R, nu or mu, kappa=PrandtlNumber(0.7))
 
-A calorically perfect ideal gas, `R = cp(1 - 1/γ)`: a constant kinematic viscosity `nu`, or a law of the
-dynamic viscosity `mu = Sutherland(...)`, which the material updates from `T`.
+An ideal gas, `p = ρRT`: calorically perfect with a constant `cp` and `gamma` (`R = cp(1 - 1/γ)`) or `R`; thermally
+perfect with a law `cp = Polynomial(:T, ...)` and the gas constant `R` (`γ = cₚ/(cₚ - R)` in every cell). Its
+kinematic viscosity `nu` or dynamic viscosity `mu` (`ν = μ/ρ` in every cell) is a constant or a law of `T`
+(`Sutherland(...)`).
 """
-struct IdealGas{C,G,V,K} <: AbstractMaterial
+struct IdealGas{C,G,R,N,M,K} <: AbstractMaterial
     cp::C
     gamma::G
-    viscosity::V
+    R::R
+    nu::N
+    mu::M
     kappa::K
 end
-function IdealGas(; cp, gamma, nu=nothing, mu=nothing, kappa=PrandtlNumber(0.7))
+function IdealGas(; cp, gamma=nothing, R=nothing, nu=nothing, mu=nothing, kappa=PrandtlNumber(0.7))
     (nu === nothing) == (mu === nothing) && throw(ArgumentError("IdealGas takes one of `nu` and `mu`"))
-    nu === nothing && !(mu isa Sutherland) && throw(ArgumentError(
-        "IdealGas(mu=...) takes a law of the dynamic viscosity (Sutherland(...)); give a constant as nu"))
-    IdealGas(cp, gamma, something(nu, mu), kappa)
+    (gamma === nothing) == (R === nothing) && throw(ArgumentError("IdealGas takes one of `gamma` and `R`"))
+    cp isa AbstractLaw && gamma !== nothing && throw(ArgumentError(
+        "IdealGas with a law of cp takes the gas constant `R`: γ = cp/(cp - R) follows from it"))
+    kappa isa PrandtlNumber || throw(ArgumentError("IdealGas takes the conductivity as `kappa = PrandtlNumber(Pr)`"))
+    IdealGas(_float(cp), _float(gamma), _float(R), _float(nu), _float(mu), kappa)
 end
+
+"""
+    Cartesian(e1=(1, 0, 0), e2=(0, 1, 0))
+
+Material axes fixed in space: `e1`, `e2` (orthogonal, normalised here) and `e3 = e1 × e2`.
+"""
+struct Cartesian{V}
+    e1::V
+    e2::V
+    function Cartesian(e1=(1.0, 0.0, 0.0), e2=(0.0, 1.0, 0.0))
+        a, b = normalize(SVector{3}(float.(e1))), normalize(SVector{3}(float.(e2)))
+        abs(a⋅b) < sqrt(eps()) || throw(ArgumentError("Cartesian takes orthogonal axes, got e1⋅e2 = $(a⋅b)"))
+        new{typeof(a)}(a, b)
+    end
+end
+frame(a::Cartesian, x) = (e1 = oftype(x, a.e1); e2 = oftype(x, a.e2); hcat(e1, e2, e1 × e2))
+
+"""
+    Cylindrical(axis, origin)
+
+Material axes of a body of revolution: radial, tangential and `axis` at each point, about the line through `origin`.
+"""
+struct Cylindrical{A,O}
+    axis::A
+    origin::O
+    Cylindrical(axis, origin) = (a = normalize(SVector{3}(float.(axis))); o = SVector{3}(float.(origin));
+        new{typeof(a),typeof(o)}(a, o))
+end
+units(::Type{<:Cylindrical}) = (origin=SI.distance,)
+function frame(a::Cylindrical, x)
+    ez = oftype(x, a.axis)
+    er = radial_direction(x - oftype(x, a.origin), ez)
+    er = iszero(er) ? normalize(ez × (abs(ez[1]) < oftype(ez[1], 0.9) ? oftype(x, SVector(1, 0, 0)) : oftype(x, SVector(0, 1, 0)))) : er # on the axis
+    hcat(er, ez × er, ez)
+end
+
+"""
+    Orthotropic(kx, ky, kz; axes=Cartesian())
+
+A conductivity with the principal values `kx`, `ky`, `kz` along the material `axes` (`Cartesian(e1, e2)`, or
+`Cylindrical(axis, origin)`: radial, tangential, axial), the symmetric tensor `R diag(kx, ky, kz) Rᵀ`.
+"""
+struct Orthotropic{K,A}
+    k::K
+    axes::A
+end
+Orthotropic(kx, ky, kz; axes=Cartesian()) = Orthotropic(SVector{3}(float.((kx, ky, kz))), axes)
+units(::Type{<:Orthotropic}) = (k=SI.conductivity,)
+(o::Orthotropic)(x) = (R = frame(o.axes, x); R*Diagonal(oftype(x, o.k))*R')
 
 """
     ConductingSolid(; rho, cp, kappa)
 
-A solid of density `rho`; heat capacity `cp` and conductivity `kappa` constant or laws of the temperature
-(`MaterialCoefficients`, e.g. from `material_coefficients(Aluminium())`).
+A solid of density `rho`, specific heat `cp` and conductivity `kappa`, each a constant or a law of `T`
+(`Polynomial(:T, ...)`, `Tabulated(:T, ...)`, `cryogenic_properties(:aluminium)`); `kappa` may be
+`Orthotropic(kx, ky, kz; axes)`.
 """
 struct ConductingSolid{T,C,K} <: AbstractMaterial
     rho::T
@@ -101,88 +142,135 @@ struct TwoPhaseMixture{P<:NamedTuple,T} <: AbstractMaterial
 end
 function TwoPhaseMixture(; sigma=0.0, phases...)
     length(phases) == 2 || throw(ArgumentError("TwoPhaseMixture takes two phases by name, got $(keys(phases))"))
-    TwoPhaseMixture(NamedTuple(phases), sigma)
+    all(p -> p isa Newtonian, values(phases)) || throw(ArgumentError(
+        "TwoPhaseMixture takes Newtonian phases: a two-phase flow has no temperature for a law to read"))
+    TwoPhaseMixture(NamedTuple(phases), _float(sigma))
 end
 
 # a density that varies is written with the results
 _variable_density() = FieldSpec(ScalarField; units=SI.density, solved=false, predicted=false)
 # a property given as a constant is a ConstantScalar; a law of the temperature, a field
 _law_type(::Real, F) = ConstantScalar
+_law_type(::Nothing, F) = ConstantScalar
 _law_type(law, F) = F
+_law_type(laws::Tuple, F) = all(x -> _law_type(x, F) === ConstantScalar, laws) ? ConstantScalar : F
 fields(::Newtonian) = (nu=work_field(ConstantScalar; units=SI.kinematic_viscosity),
     nuf=work_field(ConstantScalar; units=SI.kinematic_viscosity),
     rho=work_field(ConstantScalar; units=SI.density), rhof=work_field(ConstantScalar; units=SI.density))
 constants(m::Newtonian) = (nu=kinematic_viscosity(m), nuf=kinematic_viscosity(m), rho=m.rho, rhof=m.rho)
-fields(m::IdealGas) = (nu=work_field(_law_type(m.viscosity, ScalarField); units=SI.kinematic_viscosity),
-    nuf=work_field(_law_type(m.viscosity, FaceScalarField); units=SI.kinematic_viscosity),
+# ν varies with ρ when μ is given
+_nu_type(m::IdealGas, F) = m.mu === nothing ? _law_type(m.nu, F) : F
+fields(m::IdealGas) = (nu=work_field(_nu_type(m, ScalarField); units=SI.kinematic_viscosity),
+    nuf=work_field(_nu_type(m, FaceScalarField); units=SI.kinematic_viscosity),
     rho=_variable_density(), rhof=work_field(FaceScalarField; units=SI.density),
-    cp=work_field(ConstantScalar; units=SI.specific_heat), gamma=work_field(ConstantScalar),
-    Pr=work_field(ConstantScalar), R=work_field(ConstantScalar; units=SI.specific_heat))
-constants(m::IdealGas) = (_constant_viscosity(m.viscosity)..., cp=m.cp, gamma=m.gamma, Pr=m.kappa.Pr, R=_R(m))
-_constant_viscosity(nu::Real) = (nu=nu, nuf=nu)
-_constant_viscosity(law) = (;)
-fields(m::ConductingSolid) = (k=work_field(_law_type(m.kappa, ScalarField); units=SI.conductivity),
-    kf=work_field(_law_type(m.kappa, FaceScalarField); units=SI.conductivity),
-    cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat), rho=work_field(ConstantScalar; units=SI.density),
-    rhocp=work_field(_law_type(m.cp, ScalarField)), rDf=work_field(_law_type(m.kappa, FaceScalarField)))
-constants(m::ConductingSolid) = (rho=m.rho, _conduction_constants(m.kappa)..., _capacity_constants(m.rho, m.cp)...)
-_conduction_constants(kappa::Real) = (k=kappa, kf=kappa, rDf=1/kappa)
-_conduction_constants(law) = (;)
-_capacity_constants(rho, cp::Real) = (cp=cp, rhocp=rho*cp)
-_capacity_constants(rho, law) = (;)
+    cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat), gamma=work_field(_law_type(m.cp, ScalarField)),
+    gammaf=work_field(_law_type(m.cp, FaceScalarField)), Pr=work_field(ConstantScalar),
+    R=work_field(ConstantScalar; units=SI.specific_heat))
+constants(m::IdealGas) = merge(_constant(m.mu === nothing ? m.nu : nothing, :nu, :nuf), _constant(m.cp, :cp),
+    _constant(m.cp isa Real ? _gamma(m) : nothing, :gamma, :gammaf), (Pr=m.kappa.Pr, R=_R(m)))
+fields(m::ConductingSolid) = (_conductivity_fields(m.kappa)...,
+    cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat),
+    rho=work_field(_law_type(m.rho, ScalarField); units=SI.density),
+    rhocp=work_field(_law_type((m.rho, m.cp), ScalarField)), rhocpf=work_field(_law_type((m.rho, m.cp), FaceScalarField)))
+constants(m::ConductingSolid) = merge(_constant(m.rho, :rho), _constant(m.kappa isa Orthotropic ? nothing : m.kappa, :k, :kf), _constant(m.cp, :cp),
+    _constant(m.rho isa Real && m.cp isa Real ? m.rho*m.cp : nothing, :rhocp, :rhocpf))
+_conductivity_fields(kappa) = (k=work_field(_law_type(kappa, ScalarField); units=SI.conductivity),
+    kf=work_field(_law_type(kappa, FaceScalarField); units=SI.conductivity))
+_conductivity_fields(::Orthotropic) = (;) # the tensor is evaluated at the faces where it is read (face_conductivity)
+# the constants of a property under its names; none for a law
+_constant(c::Real, names...) = NamedTuple{names}(map(_ -> c, names))
+_constant(law, names...) = (;)
 fields(::TwoPhaseMixture) = (rho=_variable_density(), rhof=work_field(FaceScalarField; units=SI.density),
     nu=work_field(ScalarField; units=SI.kinematic_viscosity), nuf=work_field(FaceScalarField; units=SI.kinematic_viscosity))
 units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, mu=SI.dynamic_viscosity, rho=SI.density)
-units(::Type{<:IdealGas}) = (cp=SI.specific_heat, viscosity=SI.kinematic_viscosity, gamma=SI.dimensionless, kappa=SI.conductivity)
+units(::Type{<:IdealGas}) = (cp=SI.specific_heat, gamma=SI.dimensionless, R=SI.specific_heat, nu=SI.kinematic_viscosity,
+    mu=SI.dynamic_viscosity, kappa=SI.conductivity)
 units(::Type{<:ConductingSolid}) = (rho=SI.density, cp=SI.specific_heat, kappa=SI.conductivity)
-units(::Type{<:Sutherland}) = (mu_ref=SI.dynamic_viscosity, T_ref=SI.temperature, S=SI.temperature_difference)
 units(::Type{<:TwoPhaseMixture}) = (sigma=SI.surface_tension,)
 
-dependencies(::Type{<:IdealGas{<:Any,<:Any,<:Sutherland}}) = (:T,)
-dependencies(::Type{<:ConductingSolid}) = (:T,)
-dependencies(::Type{<:ConductingSolid{<:Any,<:Real,<:Real}}) = ()
+# a material reads the fields its laws read
+dependencies(m::AbstractMaterial) = Tuple(unique!(Symbol[n for law ∈ laws(m) for n ∈ dependencies(law)]))
 
 update!(m::Bound{<:AbstractMaterial}) = derived!(m)
 
-function derived!(m::Bound{<:IdealGas{<:Any,<:Any,<:Sutherland}})
-    (; nu, nuf, rho, T) = m
-    law = m.params.viscosity
-    foreach_cell(nu) do i
-        @inbounds nu[i] = law(T[i])/rho[i]
-    end
-    interpolate!(mesh(m.region), nuf, nu)
+derived!(m::Bound{<:IdealGas}) = (_viscosity!(m.params.nu, m.params.mu, m); _heat_capacity!(m.params.cp, m); nothing)
+_viscosity!(nu, ::Nothing, m) = (evaluate!(m.nu, nu, m); interpolate!(mesh(m.region), m.nuf, m.nu))
+# ν = μ/ρ
+_viscosity!(::Nothing, mu::Real, m) = (@. m.nu = mu/m.rho; interpolate!(mesh(m.region), m.nuf, m.nu))
+_viscosity!(::Nothing, mu, m) = (evaluate!(m.nu, mu, m); @. m.nu = m.nu/m.rho; interpolate!(mesh(m.region), m.nuf, m.nu))
+_heat_capacity!(::Real, m) = nothing
+function _heat_capacity!(law, m)
+    (; cp, gamma, gammaf) = m
+    R = _R(m.params)
+    evaluate!(cp, law, m)
+    @. gamma = _gamma(cp, R)
+    interpolate!(mesh(m.region), gammaf, gamma)
 end
 
-# the properties of the solid given as laws of T, with the face conductance and ρcₚ the conduction equation reads
-derived!(m::Bound{<:ConductingSolid}) = (_conduction!(m.params.kappa, m); _capacity!(m.params.cp, m); nothing)
-_conduction!(::Real, m) = nothing
-function _conduction!(kappa, m)
-    (; k, kf, rDf, T) = m
-    @. k.values = kappa(T.values)
-    interpolate_harmonic!(mesh(m.region), kf, k)
-    @. rDf.values = inv(kf.values)
+# the properties of the solid given as laws of T, with the face conductivity and ρcₚ the conduction equation reads
+function derived!(m::Bound{<:ConductingSolid})
+    (; rho, cp, kappa) = m.params
+    evaluate!(m.rho, rho, m)
+    evaluate!(m.cp, cp, m)
+    _conductivity!(kappa, m)
+    rho isa Real && cp isa Real || (@. m.rhocp = m.rho*m.cp; interpolate!(mesh(m.region), m.rhocpf, m.rhocp))
+    nothing
 end
-_capacity!(::Real, m) = nothing
-function _capacity!(law, m)
-    (; cp, rho, rhocp, T) = m
-    @. cp.values = law(T.values)
-    @. rhocp.values = rho.values * cp.values
+
+dependencies(::TwoPhaseMixture) = (:alpha, :alphaf)
+slot(::TwoPhaseMixture) = AfterPhase()
+
+# a property of the phases in the fraction α of the first
+@inline blend(a, b, α) = a*α + b*(1 - α)
+# the mixture of the phases in the fraction α of the first: ρ = ρ₁α + ρ₂(1 - α), ν = (μ₁α + μ₂(1 - α))/ρ
+function derived!(m::Bound{<:TwoPhaseMixture})
+    phases = values(m.params.phases)
+    _mixture!(m.rho, m.nu, m.alpha, phases...)
+    _mixture!(m.rhof, m.nuf, m.alphaf, phases...)
+    nothing
 end
+function _mixture!(rho, nu, α, a, b)
+    ρa, ρb, μa, μb = a.rho, b.rho, dynamic_viscosity(a), dynamic_viscosity(b)
+    # one launch for both: the mixture is updated on every pass
+    foreach_cell(rho) do i
+        rho[i] = blend(ρa, ρb, α[i])
+        nu[i] = blend(μa, μb, α[i])/rho[i]
+    end
+end
+
+_conductivity!(kappa, m) = (evaluate!(m.k, kappa, m); interpolate_harmonic!(mesh(m.region), m.kf, m.k))
+_conductivity!(::Orthotropic, m) = nothing
+
+"""
+    face_conductivity(material, mesh)
+
+κ at the faces, the coefficient of a conduction `Laplacian`: the field `kf`, or an `Orthotropic` tensor at the face
+centres (`FaceTensor`).
+"""
+face_conductivity(material, mesh) = _face_conductivity(ModelFramework.params(material).kappa, material, mesh)
+_face_conductivity(kappa, m, mesh) = m.kf
+_face_conductivity(kappa::Orthotropic, m, mesh) = FaceTensor(kappa, mesh.faces)
 
 # NEW SECTION: pointwise answers
 
-_R(m::IdealGas) = m.cp*(1 - 1/m.gamma)
+_R(m::IdealGas) = m.R === nothing ? m.cp*(1 - 1/m.gamma) : m.R
+# γ of a constant cp, and at T
+_gamma(cp::Real, R::Real) = cp/(cp - R)
+_gamma(m::IdealGas) = m.gamma === nothing ? _gamma(m.cp, m.R) : m.gamma
+_gamma(m::IdealGas, T) = m.cp isa Real ? _gamma(m) : _gamma(m.cp(T), _R(m))
+# cᵥ = cₚ - R: cₚ/γ for a constant cₚ, a law otherwise
+cv(m::IdealGas) = m.cp isa Real ? m.cp/_gamma(m) : m.cp - _R(m)
 density(m::IdealGas, p, T) = p/(_R(m)*T)
 psi(m::IdealGas, T) = 1/(_R(m)*T)
-enthalpy(m::IdealGas, T) = m.cp*T
-temperature(m::IdealGas, h) = h/m.cp
-specific_heat(m::IdealGas, T) = m.cp
-sound_speed(m::IdealGas, p, T) = sqrt(m.gamma*_R(m)*T)
-enthalpy(m::ConductingSolid, T) = m.cp*T
-temperature(m::ConductingSolid, h) = h/m.cp
-specific_heat(m::ConductingSolid, T) = _at(m.cp, T)
-_at(c::Real, T) = c
-_at(law, T) = law(T)
+sound_speed(m::IdealGas, p, T) = sqrt(_gamma(m, T)*_R(m)*T)
+
+# h = ∫cₚ dT from 0 K for a constant cₚ, from 298.15 K for a law (whose fit may not reach 0 K)
+const CaloricMaterial = Union{IdealGas,ConductingSolid}
+enthalpy(m::CaloricMaterial, T) = integral(m.cp, _reference(m.cp, T), T)
+temperature(m::CaloricMaterial, h, guess=300.0) = inverse_integral(m.cp, _reference(m.cp, h), h, oftype(h, guess))
+specific_heat(m::CaloricMaterial, T) = oftype(T, value_at(m.cp, (T,), 1))
+_reference(::Real, T) = zero(T)
+_reference(law, T) = oftype(T, 298.15)
 
 # the bound material of an algorithm, whose properties its start reads
 material(solver::Bound) = _material(solver.models...)

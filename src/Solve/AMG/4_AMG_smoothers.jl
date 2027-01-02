@@ -1,20 +1,20 @@
-@kernel function _amg_residual_kernel!(r, Ax, b)
+@kernel function _amg_residual!(r, Ax, b)
     i = @index(Global)
     @inbounds r[i] = b[i] - Ax[i]
 end
 
-@kernel function _amg_fill_kernel!(x, value)
+@kernel function _amg_fill!(x, value)
     i = @index(Global)
     @inbounds x[i] = value
 end
 
-@kernel function _amg_copy_kernel!(dest, src)
+@kernel function _amg_copy!(dest, src)
     i = @index(Global)
     @inbounds dest[i] = src[i]
 end
 
 # Residual form preserves bits near the fixed point; diagonal-excluded form injects Float32 noise
-@kernel function _amg_jacobi_step_kernel!(x_new, x_old, b, rowptr, colval, nzval, invdiag, omega)
+@kernel function _amg_jacobi_step!(x_new, x_old, b, rowptr, colval, nzval, invdiag, omega)
     i = @index(Global)
     T = eltype(x_new)
     sigma = zero(T)
@@ -26,13 +26,13 @@ end
     end
 end
 
-@kernel function _amg_weighted_diagonal_correction_kernel!(x, residual, invdiag, omega)
+@kernel function _amg_weighted_diagonal_correction!(x, residual, invdiag, omega)
     i = @index(Global)
     @inbounds x[i] += omega * invdiag[i] * residual[i]
 end
 
 function _amg_axpy!(hierarchy::AbstractAMGHierarchy, x, a, y)
-    launch!(_amg_axpy_kernel!, length(x), x, a, y)
+    launch!(_amg_axpy_at!, length(x), x, a, y)
     return x
 end
 
@@ -42,7 +42,7 @@ function _amg_scale_factor(num::T, den::T) where {T}
     return isfinite(sf) ? sf : one(T)
 end
 
-@kernel function _amg_extract_diagonal_kernel!(diagonal, inv_diagonal, nzval, diagonal_index)
+@kernel function _amg_extract_diagonal!(diagonal, inv_diagonal, nzval, diagonal_index)
     i = @index(Global)
     T = eltype(diagonal)
     @inbounds begin
@@ -53,23 +53,23 @@ end
     end
 end
 
-@kernel function _amg_powiter_seed_kernel!(v, invn)
+@kernel function _amg_powiter_seed!(v, invn)
     i = @index(Global)
     T = eltype(v)
     @inbounds v[i] = (isodd(i) ? one(T) : -one(T)) * invn
 end
 
-@kernel function _amg_powiter_scale_kernel!(w, invdiag)
+@kernel function _amg_powiter_scale!(w, invdiag)
     i = @index(Global)
     @inbounds w[i] *= invdiag[i]
 end
 
-@kernel function _amg_powiter_normalize_kernel!(v, w, lambda)
+@kernel function _amg_powiter_normalize!(v, w, lambda)
     i = @index(Global)
     @inbounds v[i] = w[i] / lambda
 end
 
-@kernel function _amg_gershgorin_kernel!(bound, rowptr, colval, nzval, invdiag)
+@kernel function _amg_gershgorin!(bound, rowptr, colval, nzval, invdiag)
     i = @index(Global)
     T = eltype(bound)
     acc = zero(T)
@@ -79,7 +79,7 @@ end
     @inbounds bound[i] = acc * abs(invdiag[i])
 end
 
-@kernel function _amg_chebyshev_first_step_kernel!(x, direction, residual, invdiag, alpha)
+@kernel function _amg_chebyshev_first_step!(x, direction, residual, invdiag, alpha)
     i = @index(Global)
     @inbounds begin
         direction[i] = invdiag[i] * residual[i]
@@ -87,7 +87,7 @@ end
     end
 end
 
-@kernel function _amg_chebyshev_step_kernel!(x, direction, residual, invdiag, alpha, beta)
+@kernel function _amg_chebyshev_step!(x, direction, residual, invdiag, alpha, beta)
     i = @index(Global)
     @inbounds begin
         direction[i] = invdiag[i] * residual[i] + beta * direction[i]
@@ -96,17 +96,17 @@ end
 end
 
 function _fill_amg!(hierarchy::AbstractAMGHierarchy, x, value)
-    launch!(_amg_fill_kernel!, length(x), x, value)
+    launch!(_amg_fill!, length(x), x, value)
     return x
 end
 
 function _copy_amg!(hierarchy::AbstractAMGHierarchy, dest, src)
-    launch!(_amg_copy_kernel!, length(dest), dest, src)
+    launch!(_amg_copy!, length(dest), dest, src)
     return dest
 end
 
 function _residual!(hierarchy::AMGHierarchy, r, A::AMGMatrixCSR, x, b)
-    launch!(_amg_csr_residual_kernel!, _m(A), r, _rowptr(A), _colval(A), _nzval(A), x, b)
+    launch!(_amg_csr_residual!, _m(A), r, _rowptr(A), _colval(A), _nzval(A), x, b)
     return r
 end
 
@@ -129,7 +129,7 @@ _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AM
 function _amg_jacobi!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AMGLevel, A::AMGMatrixCSR, b, loops)
     omega = _level_jacobi_omega(smoother, level)
     for _ in 1:loops
-        launch!(_amg_jacobi_step_kernel!,
+        launch!(_amg_jacobi_step!,
             length(level.x),
             level.tmp,
             level.x,
@@ -160,7 +160,7 @@ function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Chebyshe
         center, radius = _chebyshev_bounds(smoother, level)
         alpha = inv(center)
         _residual!(hierarchy, level.tmp, level.A, level.x, b)
-        launch!(_amg_chebyshev_first_step_kernel!,
+        launch!(_amg_chebyshev_first_step!,
             length(level.x),
             level.x,
             level.direction,
@@ -172,7 +172,7 @@ function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Chebyshe
             beta = (T(0.5) * radius * alpha)^2
             alpha = inv(center - beta / alpha)
             _residual!(hierarchy, level.tmp, level.A, level.x, b)
-            launch!(_amg_chebyshev_step_kernel!,
+            launch!(_amg_chebyshev_step!,
                 length(level.x),
                 level.x,
                 level.direction,

@@ -30,6 +30,7 @@ struct ProcessorPatch{VI<:AbstractVector{<:Integer}}
     recv_ghosts::VI           # ghost local cell ids to fill on receipt
 end
 
+# mutable: every field holds it by reference, which cuts the first compile of a distributed case about 5x
 """
     DistributedMesh <: AbstractMesh
 
@@ -37,7 +38,6 @@ Wraps a rank-local mesh (owned + one ghost layer) with partition and communicati
 metadata. All non-metadata properties forward to the wrapped mesh, so fields, `Physics`
 and kernels treat it as a normal mesh.
 """
-# mutable: every field holds it by reference, which cuts the first compile of a distributed case about 5x
 mutable struct DistributedMesh{M<:AbstractMesh,P<:Partition,PP<:ProcessorPatch,VG<:AbstractVector{GlobalInt},H} <: AbstractMesh
     mesh::M                   # local Mesh3/Mesh2
     partition::P
@@ -63,6 +63,10 @@ Base.getproperty(dm::DistributedMesh, s::Symbol) =
     s in _DM_FIELDS ? getfield(dm, s) : getproperty(getfield(dm, :mesh), s)
 Base.propertynames(dm::DistributedMesh) =
     (_DM_FIELDS..., propertynames(getfield(dm, :mesh))...)
+
+# cell groups are named on the serial mesh, which the partitioner carries to ghost cells
+Mesh._add_group!(::DistributedMesh, name, members) = throw(ArgumentError("add cell group :$name to the serial " *
+    "mesh before distributing it: the partitioner gives ghost cells their group"))
 
 # NEW SECTION: GPU adaptation
 

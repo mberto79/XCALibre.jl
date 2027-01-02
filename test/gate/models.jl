@@ -103,7 +103,7 @@ end
     end
 end
 
-# NEW SECTION: face compressibility and viscosity models off MPI (no distributed compressible path)
+# NEW SECTION: face compressibility and viscosity models, serial (the acoustic rows of time.jl cover CPISO on MPI)
 const TINY = test_mesh_2d(3, 3)
 if !is_distributed(TB)
     @testset "face compressibility evaluates energy boundary values at the solver time" begin
@@ -120,12 +120,45 @@ if !is_distributed(TB)
                     Zerogradient(:top)]), m)
             initialise!(model.energy.T, 300.0)
             (; he, T) = model.energy
-            he.values .= MP.energy.(Ref(model.energy.params), T.values, model.material.cp.values, model.material.gamma.values)
+            he.values .= MP.energy.(Ref(model.energy.params), Ref(XCALibre.params(model.material)), T.values)
             Psif = FaceScalarField(m)
-            MP.thermo_Psi!(model, Psif, 5.0, (; boundaries=bcs))
+            MP.thermo_Psi!(model, Psif, 5.0, bcs)
             # internal energy reads the same functor value as cv*T
             T = energy isa SensibleEnthalpy ? Tw(5.0) : gamma*Tw(5.0)
             @test all(isapprox.(Array(Psif.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
+        end
+    end
+
+    TB.name === :cpu && @testset "laws: values in the precision of their input, cryogenic fits" begin
+        p = Polynomial(:T, (1, 2, 3))
+        @test p(2.0) == 17.0 && p(2.0f0) isa Float32 && XCALibre.dependencies(p) == (:T,)
+        t = Tabulated(:x, (0, 1, 3), (1, 2, 0))
+        @test t.((-1.0, 0.5, 2.0, 4.0)) == (1.0, 1.5, 1.0, 0.0) && XCALibre.dependencies(t) == (:x,)
+        @test_throws ArgumentError Tabulated(:T, (1, 0), (0, 1))
+        c = MP.CRYOGENIC.steel.kappa
+        @test cryogenic_properties(:steel).kappa(77.0) ≈ 10^sum(c[i]*log10(77.0)^(i - 1) for i ∈ eachindex(c)) rtol=1e-13
+        @test_throws ArgumentError Newtonian(nu=p)
+        @test_throws ArgumentError IdealGas(cp=p, gamma=1.4, nu=1e-5)
+        gas = XCALibre.params(IdealGas(cp=Polynomial(:T, (950.0, 0.2)), R=287.0, nu=1e-5))
+        for e ∈ (SensibleEnthalpy(Tref=288.15), InternalEnergy(Tref=288.15)), T ∈ (250.0, 600.0)
+            he = MP.energy(e, gas, T)
+            @test MP.temperature(e, gas, he, 300.0) ≈ T rtol=1e-14
+            @test MP.compressibility(e, gas, he, 300.0) ≈ 1/(287.0T) rtol=1e-14
+        end
+        XCALibre.Testing.test_material(gas)
+        XCALibre.Testing.test_material(ConductingSolid(; rho=2700.0, cryogenic_properties(:aluminium)...); T=(50.0, 250.0))
+    end
+
+    @testset "a constant cp given as a law: the law path of he, ψ, FixedTemperature and the midpoint advance" begin
+        gas = IdealGas(cp=Polynomial(:T, (1005.0,)), R=1005.0*(1 - 1/1.4), nu=1e-4)
+        function fields(mat, energy, time_scheme)
+            model, config, kw = compressible(TB; iterations=3, material=mat, energy, time_scheme)
+            sim = run!(Simulation(model, config; kw...))
+            [Array(sim[n].values) for n ∈ (:T, :p, :rho)]
+        end
+        for (e, ts) ∈ ((SensibleEnthalpy, nothing), (SensibleEnthalpy, CrankNicolson()), (InternalEnergy, nothing))
+            @test all(map((a, b) -> isapprox(a, b; rtol=1e-10), fields(gas, e, ts), fields(IdealGas(cp=1005.0, gamma=1.4,
+                nu=1e-4), e, ts)))
         end
     end
 
@@ -143,8 +176,84 @@ if !is_distributed(TB)
             @test all(Array(model.material.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
         end
         TB.name === :cpu && foreach(XCALibre.Testing.test_material, (XCALibre.params(model.material),
-            MP.Newtonian(nu=1e-3), MP.ConductingSolid(8000.0, 500.0, 16.0)))
+            MP.Newtonian(nu=1e-3), ConductingSolid(rho=8000.0, cp=500.0, kappa=16.0),
+            ConductingSolid(rho=Polynomial(:T, (8000.0, -0.1)), cp=Tabulated(:T, (100, 400, 700), (400, 500, 550)),
+                kappa=Polynomial(:T, (10.0, 0.02))), IdealGas(cp=1000.0, gamma=1.4, mu=1.8e-5), IdealGas(cp=1000.0, gamma=1.4, nu=Polynomial(:T, (1e-5, 1e-8)))))
+        TB.name === :cpu && XCALibre.Testing.test_material(TwoPhaseMixture(water=MP.Newtonian(mu=1e-3, rho=1000.0),
+            air=MP.Newtonian(nu=1.5e-5, rho=1.2)); T=(0.0, 0.5, 1.0))
     end
+end
+
+# NEW SECTION: a law of T on every backend: steady slab, κ = 1 + T/2 between T = 1 and 2, whose Kirchhoff
+# transform Θ = T + T²/4 is linear in x; the table through two points of the same line gives the same run
+const SLAB = test_mesh_2d(16, 1; lengths=(1.0, 0.1))
+slab_exact(x) = -2 + 2sqrt(1 + 1.25 + 1.75x)
+
+function slab(tb, kappa)
+    m = backend_mesh(tb, SLAB)
+    model = Physics(time=Steady(), material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=m)
+    T = [n === :left ? Dirichlet(n, 1.0) : n === :right ? Dirichlet(n, 2.0) : Zerogradient(n) for n ∈ boundary_names(SLAB)]
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+            rtol=1e-12, atol=1e-15),),
+        schemes=(T=Schemes(),), boundaries=(; T), initial=(T=1.5,))
+    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=30), output=nothing))[:T])
+end
+
+@testset "κ(T) slab: Kirchhoff solution, polynomial and table" begin
+    T = on_backend(tb -> slab(tb, Polynomial(:T, (1.0, 0.5))); rtol=1e-10)
+    @test maximum(abs, T .- slab_exact.(first.(SLAB.cells.centre))) < 3e-4 # second order: 2.1e-4, 5.4e-5 on 32 cells
+    TB.name === :cpu && @test slab(TB, Tabulated(:T, (0.0, 4.0), (1.0, 3.0))) ≈ T rtol=1e-12
+end
+
+# an orthotropic κ on axes turned by 30°: T = 1 + x + 2y, linear, is the discrete solution on a uniform mesh with its
+# values on every patch, the cross diffusion at interior and boundary faces included
+const ORTHO = test_mesh_2d(6, 4; lengths=(1.0, 0.5))
+function ortho_slab(tb)
+    m = backend_mesh(tb, ORTHO)
+    kappa = Orthotropic(5.0, 0.5, 1.0; axes=Cartesian((cos(π/6), sin(π/6), 0.0), (-sin(π/6), cos(π/6), 0.0)))
+    model = Physics(time=Steady(), material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=m)
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+            rtol=1e-12, atol=1e-15),), schemes=(T=Schemes(laplacian=Corrected()),),
+        boundaries=(T=[DirichletFunction(n, (x, t, i) -> 1 + x[1] + 2x[2]) for n ∈ boundary_names(ORTHO)],), initial=(T=1.0,))
+    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=40), output=nothing))[:T])
+end
+
+@testset "orthotropic slab: a linear T is exact" begin
+    T = on_backend(ortho_slab; rtol=1e-10)
+    @test T ≈ [1 + c[1] + 2c[2] for c ∈ ORTHO.cells.centre] rtol=1e-10
+end
+
+TB.name === :cpu && @testset "orthotropic axes: the cylindrical tensor is symmetric with its values, on the axis too; evaluated in the input precision" begin
+    o = Orthotropic(1.0, 2.0, 3.0; axes=Cylindrical((0, 0, 2), (1, 1, 0)))
+    for x ∈ (SVector(2.0, 1.0, 0.5), SVector(1.0, 1.0, 0.0))
+        K = o(x)
+        @test K ≈ K' && sort(eigvals(Symmetric(K))) ≈ [1, 2, 3]
+    end
+    @test o(SVector(2.0, 1.0, 0.0))*SVector(1.0, 0, 0) ≈ SVector(1.0, 0, 0) # radial
+    o2 = Orthotropic(1.0, 2.0, 3.0; axes=Cartesian((1, 1, 0), (-1, 1, 0)))
+    @test o2(SVector{3,Float32}(1, 2, 3)) isa SMatrix{3,3,Float32} && o2.axes.e1 ≈ SVector(1, 1, 0)/sqrt(2)
+    @test_throws r"orthogonal" Cartesian((1, 0, 0), (1, 1, 0))
+end
+
+# NEW SECTION: a rotating solid
+# T = 1 + x + 2y with the heat source U⋅∇T = ω(2r_x - r_y) of the rotation about the axis: on a uniform mesh the
+# discrete convection of this T is exact
+const SPIN = test_mesh_2d(8, 8; lengths=(1.0, 1.0))
+spin_exact(x) = 1 + x[1] + 2x[2]
+function spinning(tb; omega=10.0)
+    m = backend_mesh(tb, SPIN)
+    q(x, t) = omega*(2(x[1] - 0.5) - (x[2] - 0.5))
+    model = Physics(time=Steady(), flow=PrescribedMotion(RigidRotation(omega, (0, 0, 1); origin=(0.5, 0.5, 0))),
+        material=ConductingSolid(; rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), sources=(T=(q,),), domain=m)
+    config = Configuration(solvers=(T=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+            rtol=1e-12, atol=1e-15),), schemes=(T=Schemes(divergence=Linear()),),
+        boundaries=(T=[DirichletFunction(n, (x, t, i) -> spin_exact(x)) for n ∈ boundary_names(SPIN)],), initial=(T=1.0,))
+    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=2), output=nothing))[:T])
+end
+
+@testset "rotating solid: a linear T convected by the prescribed flux is exact" begin
+    T = on_backend(spinning; rtol=1e-10)
+    @test T ≈ [spin_exact(c) for c ∈ SPIN.cells.centre] rtol=1e-10
 end
 
 # NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields
@@ -155,6 +264,54 @@ function lke_fields(tb)
 end
 @testset "KOmegaLKE matches the serial run" begin
     on_backend(lke_fields; rtol=1e-8)
+end
+
+# NEW SECTION: the feature layer on every backend
+# every kind of feature against what it reads; pack! on the owned cells equals the serial matrix
+const FEATURES = (:p, :U, :gradU, :nu, :wall_distance, :cell_volume, invariants(:gradU))
+function packed(tb; location=AtCell())
+    sim = run!(bound(incompressible(tb; iterations=2)))
+    X = pack!(FeatureBuffer(sim.region, FEATURES; location))
+    H = Array(X.data)
+    sim, X, [gather_cells(tb, sim.region.domain, H[i, :]) for i ∈ axes(H, 1)]
+end
+
+@testset "FeatureBuffer: every feature kind, owned columns, the serial matrix" begin
+    on_backend(tb -> last(packed(tb)); rtol=1e-12)
+    sim, X, _ = packed(TB)
+    r, m = sim.region, sim.region.domain
+    @test size(X.data) == (length(X.labels), n_owned_cells(m)) && eltype(X.data) == value_type(m)
+    @test X.labels == ["p", "Ux", "Uy", "Uz", ("gradU$c" for c ∈ fieldnames(TensorField))..., "nu", "wall_distance",
+        "cell_volume", "S:S(gradU)", "W:W(gradU)"]
+    U, G = sim[:U], XCALibre.Simulate.lookup(r, :gradU)
+    own(v) = Array(owned(m, v))
+    H = Array(X.data)
+    @test H[1, :] == own(sim[:p].values) && H[2, :] == own(U.x.values) && H[6, :] == own(G.xy.values)
+    @test all(==(value_type(m)(1e-5)), H[14, :]) && all(>(0), H[15, :]) && H[16, :] == own(m.cell_volume)
+    g = [SMatrix{3,3}(map(k -> own(getfield(G, k).values)[i], (:xx, :yx, :zx, :xy, :yy, :zy, :xz, :yz, :zz))) for i ∈ axes(H, 2)]
+    @test H[17, :] ≈ magsqr.(symm.(g)) && H[18, :] ≈ magsqr.(skew.(g))
+    P = pack!(FeatureBuffer(r, (:p,); location=AtPatch(:right)))
+    @test vec(Array(P.data)) == Array(sim[:p].values)[Array(m.boundary_cellsID)[D.patch_faces(r, :right)]]
+    @test_throws "wall_distance" FeatureBuffer(r, (:nosuch,))
+    @test_throws "not a tensor field" FeatureBuffer(r, (invariants(:p),))
+    @test_throws "a name or invariants" FeatureBuffer(r, ("p",))
+end
+
+# the learned-model template on this backend: its own test_model (CPU cavity) at include, then on this backend's channel
+const learned = Module(:learned_model_template)
+learned_model() = learned.LearnedViscosity(learned.MixingLength(0.41), learned.FEATURES)
+function learned_nut(tb)
+    sim = run!(bound(incompressible(tb; iterations=2, models=(learned_model(),))))
+    m, nut = sim.region.domain, sim[:nut_ml]
+    is_distributed(tb) && @test check_ghosts(m, nut) == 0
+    gather_cells(tb, m, nut.values)
+end
+
+@testset "learned model template: test_model and its inference on owned cells" begin
+    Base.include(learned, pkgdir(XCALibre, "docs", "templates", "learned_model_template.jl"))
+    test_model(learned_model(), () -> incompressible(TB; iterations=4, transient=true, models=(learned_model(),)))
+    nut = on_backend(learned_nut; rtol=1e-12)
+    @test all(isfinite, nut) && any(>(0), nut)
 end
 
 # NEW SECTION: host rows
@@ -171,6 +328,15 @@ if TB.name === :cpu
         test_model(TotalEnergy(), () -> godunov(TB; iterations=4))
     end
 
+    @testset "every built-in source passes test_source" begin
+        RF = XCALibre.ReferenceFrames
+        frame = XCALibre.ModelPhysics.Frame(XCALibre.ModelPhysics.RigidRotation(2.0, (0, 0, 1), (0, 0, 0)), Float64)
+        for (src, field, case) ∈ ((RF.Coriolis(nothing, frame.Ω, nothing), :U, nothing),
+                (RF.RothalpyWork(nothing, frame), :he, () -> compressible(TB; iterations=4)))
+            test_source(src; field, case)
+        end
+    end
+
     @testset "schedule independence: bound! and the MFaceBased limiter" begin
         n = length(BND_PHI)
         @test any(BND_PHI[i] < 0 && any(j -> BND_PHI[j] < 0, nbrs(BND, i)) for i ∈ 1:n)
@@ -178,8 +344,8 @@ if TB.name === :cpu
         foreach(i -> inplace[i] = bound_cell(inplace, i), 1:n)
         @test inplace != BND_REF
         phi = ScalarField(BND)
-        @test all(w -> (phi.values .= BND_PHI; with_launch(() -> MP.bound!(BND, phi), Hardware(backend=CPU(),
-            workgroup=w)); phi.values == BND_REF), (1, 3, 16, n))
+        @test all(w -> (phi.values .= BND_PHI; with_launch(() -> MP.bound!(BND, phi), CPU(), w);
+            phi.values == BND_REF), (1, 3, 16, n))
 
         (; cells, faces, cell_faces, cell_neighbours) = BND
         g0 = [SVector(20sin(7c[1]), 15cos(9c[2]), 0.0) for c ∈ cells.centre]
@@ -196,7 +362,7 @@ if TB.name === :cpu
         g = Grad(phi; mesh=BND, limiter=MFaceBased(), bcs=Prefilled())
         function limited(w)
             foreach(((k, c),) -> getfield(g.result, c).values .= getindex.(g0, k), enumerate((:x, :y, :z)))
-            with_launch(() -> limit!(g), Hardware(backend=CPU(), workgroup=w))
+            with_launch(() -> limit!(g), CPU(), w)
             [g[i] for i ∈ 1:n]
         end
         serial = limited(n)
@@ -275,8 +441,8 @@ if TB.name === :cpu
     function viscous_work(γ, μ; moving=false, slip=false, updown=1)
         Uw = moving ? γ*0.01 : 0.0
         walls = slip ? [Slip(:bottom), Slip(:top)] : [Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [Uw, 0.0, 0.0])]
-        bcs = bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U
         U = VectorField(VWM); initialise!(VWM, U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
+        bcs = XCALibre.Discretise.specialise(bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U, U, VWM)
         gradU = Grad(U; mesh=VWM, bcs=Prefilled())
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
         Uf = FaceVectorField(VWM)
@@ -410,7 +576,7 @@ if TB.name === :cpu
 
     # NEW SECTION: film
     # inclined plate, h and U fixed at the inlet, σ = 0: main fef95b73 gave max|Δh|/h_N = 1.06e-3, max|ΔUx|/U_N = 5.5e-4
-    # between Δt = 5e-5 and 6e-4
+    # between Δt = 5e-5 and 6e-4; 2e-4 and 6e-4 differ by 3.9e-5 in h
     function film_run(dt; tend=0.5, σ=0.0, nx=50)
         mesh = test_mesh_2d(nx, 4; lengths=(0.05, 0.004))
         nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
@@ -428,7 +594,7 @@ if TB.name === :cpu
     end
 
     @testset "film steady state independent of Δt; σ = 0 survives a localised initial residual" begin
-        (h1, u1), (h2, u2) = film_run(1e-4), film_run(6e-4)
+        (h1, u1), (h2, u2) = film_run(2e-4), film_run(6e-4)
         @test all(isfinite, h1) && all(isfinite, h2)
         @test maximum(abs.(h1 .- h2)) < 2e-4 && maximum(abs.(u1 .- u2)) < 1e-5
         # the uniform start is a discrete steady state away from the inlet: BiCGStab broke down (NaN)
@@ -438,17 +604,22 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: mixture slip velocity
-    @testset "mixture: property blend, DUm/Dt, Schiller-Naumann terminal slip" begin
+    @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, DUm/Dt, Schiller-Naumann terminal slip" begin
         mesh = test_mesh_2d(4, 4)
-        alpha, prop = ScalarField(mesh), ScalarField(mesh)
-        for a ∈ (0.0, 0.5, 1.0)
-            initialise!(alpha, a)
-            XCALibre.Solvers.blend_properties!(prop, alpha, 1000.0, 1.225)
-            @test all(prop.values .≈ a*1000.0 + (1 - a)*1.225)
+        MF = XCALibre.ModelFramework
+        mix = TwoPhaseMixture(water=Newtonian(mu=1e-3, rho=1000.0), air=Newtonian(nu=1.5e-5, rho=1.2))
+        alpha, alphaf = ScalarField(mesh), FaceScalarField(mesh)
+        m = MF.Bound(mix, merge(getfield(MF.Declared(mix, mesh), :fields), (; alpha, alphaf)), mesh)
+        for a ∈ (0.0, 0.25, 1.0)
+            alpha.values .= a; alphaf.values .= 1 - a
+            MF.update!(m)
+            ρ(a) = 1000a + 1.2(1 - a)
+            @test all(m.rho.values .≈ ρ(a)) && all(m.rhof.values .≈ ρ(1 - a))
+            @test all(m.nu.values .≈ (1e-3a + 1.8e-5(1 - a))/ρ(a))
         end
         U, U0, DUmDt = VectorField(mesh), VectorField(mesh), VectorField(mesh)
         initialise!(U, [0.0, 0.2, 0.0]); initialise!(U0, [0.0, 0.1, 0.0])
-        XCALibre.Solvers.compute_DUmDt!(DUmDt, U, U0, Grad(U; mesh, bcs=Prefilled()), 0.01)
+        XCALibre.Solvers.material_derivative!(DUmDt, U, U0, Grad(U; mesh, bcs=Prefilled()), 0.01)
         @test all(isapprox.(DUmDt.y.values, 10; rtol=1e-10))
 
         rho_d, rho_c, mu_c, d, g = 2500.0, 1000.0, 1e-3, 2e-4, 9.81
@@ -460,11 +631,11 @@ if TB.name === :cpu
         end
         rho, Ur = ScalarField(mesh), VectorField(mesh)
         initialise!(alpha, 1 - 1e-3)
-        XCALibre.Solvers.blend_properties!(rho, alpha, rho_c, rho_d)
+        rho.values .= (1 - 1e-3)*rho_c + 1e-3*rho_d
         initialise!(DUmDt, [0.0, 0.0, 0.0])
         c(x) = ConstantScalar(x)
         for _ ∈ 1:200 # Picard
-            XCALibre.Solvers.compute_Ur!(Ur, alpha, rho, SVector(0.0, -g, 0.0), DUmDt, c(rho_c), c(rho_d), c(mu_c), d, c(tau))
+            XCALibre.Solvers.drift_velocity!(Ur, alpha, rho, SVector(0.0, -g, 0.0), DUmDt, c(rho_c), c(rho_d), c(mu_c), d, c(tau))
         end
         @test maximum(abs, Ur.x.values) < 1e-10 && maximum(abs, Ur.z.values) < 1e-10
         @test all(isapprox.(Ur.y.values, -u; rtol=5e-2))

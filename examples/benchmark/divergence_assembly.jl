@@ -37,7 +37,7 @@ function bench(S, kind)
             Source(ScalarField(mesh))) → ScalarEquation(mesh, ())
         phi = k
     end
-    run() = (discretise!(mesh, eqn, phi, config); KA.synchronize(backend))
+    run() = (discretise!(mesh, eqn, (phi,), config); KA.synchronize(backend))
     t_first = @elapsed run() # includes compilation
     run()
     alloc = @allocated run()

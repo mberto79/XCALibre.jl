@@ -14,13 +14,13 @@ the region's mesh and clock, whose time the time-dependent boundary values read,
 data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
 gradient.
 """
-struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C,G} <: AbstractField
+struct Grad{S<:AbstractScheme,F,R,I,M,L,FB,W,C,G} <: AbstractField
     field::F
     result::R
     correctors::I
     mesh::M
     limiter::L
-    bcs::B
+    bcs # untyped, as Configuration.boundaries
     buffer::FB
     work::W
     clock::C
@@ -30,7 +30,7 @@ function Adapt.adapt_structure(to, g::Grad{S}) where {S}
     a(x) = Adapt.adapt_structure(to, x)
     args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), a(g.bcs), a(g.buffer),
         a(g.work), g.clock, a(g.raw))
-    Grad{S,map(typeof, args)...}(args...)
+    Grad{S}(args...)
 end
 Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
 Base.transpose(g::Grad) = T(g)
@@ -64,7 +64,7 @@ function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientSche
     correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
     Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer, limiter_work(limiter, mesh), clock, raw)
 end
-Grad{S}(args...) where S = Grad{S,map(typeof, args)...}(args...)
+Grad{S}(args...) where S = Grad{S,map(typeof, args[[1:5; 7:10]])...}(args...)
 
 _raw_buffer(::Nothing, φ, mesh) = _grad_buffer(φ, mesh)
 _raw_buffer(raw, φ, mesh) = raw.buffer
@@ -87,9 +87,9 @@ function grad!(∇φ::Grad)
 end
 
 _compute!(∇φ, ::Nothing, ::Prefilled) =
-    _grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.clock.time, launch_config(∇φ.result))
+    _grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.clock.time)
 _compute!(∇φ, ::Nothing, bcs) =
-    _grad!(∇φ, ∇φ.buffer, ∇φ.field, bcs, ∇φ.clock.time, launch_config(∇φ.result))
+    _grad!(∇φ, ∇φ.buffer, ∇φ.field, bcs, ∇φ.clock.time)
 _compute!(∇φ, raw::Grad, bcs) = _copy!(∇φ.result, raw.result)
 
 _copy!(a::VectorField, b::VectorField) = (copyto!(a.x.values, b.x.values); copyto!(a.y.values, b.y.values);
@@ -138,19 +138,19 @@ end
 
 ## Gauss (uncorrected) gradient calculation
 
-function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time, config) where {F,R<:VectorField,I,M}
+function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time) where {F,R<:VectorField,I,M}
     interpolate!(grad.mesh, phif, phi)
     correct_boundaries!(grad.mesh, phif, phi, BCs, time)
-    green_gauss!(grad, phif, config)
+    green_gauss!(grad, phif)
     exchange!(grad.mesh, grad.result)
 end
 
 # Tensor field function definition
 
-function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time, config) where {F,R<:TensorField,I,M}
+function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time) where {F,R<:TensorField,I,M}
     interpolate!(grad.mesh, psif, psi)
     correct_boundaries!(grad.mesh, psif, psi, BCs, time)
-    green_gauss!(grad, psif, config)
+    green_gauss!(grad, psif)
     exchange!(grad.mesh, grad.result)
 end
 
@@ -226,12 +226,12 @@ function correct_interpolation!(grad, phif, phi)
     # Set initial weight using the field storage type.
     weight = value_type(phif)(0.5)
 
-    launch!(correct_interpolation_kernel!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
+    launch!(_corrected_face_values!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
 end
 
 # Correct interpolation kernel definition
 
-@kernel inbounds=true function correct_interpolation_kernel!(faces, cells, nbfaces, phi, weight, grad, phif::Field) where {Field}
+@kernel inbounds=true function _corrected_face_values!(faces, cells, nbfaces, phi, weight, grad, phif::Field) where {Field}
     i = @index(Global)
     i += nbfaces # Set i such that it does not index boundary faces
 
@@ -272,40 +272,39 @@ end
       
 end
 
-function _grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
+function _grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time) where {F,R,I,M}
     interpolate_midpoint!(grad.mesh, phif, phi)
     correct_boundaries!(grad.mesh, phif, phi, BCs, time)
-    green_gauss!(grad, phif, config)
+    green_gauss!(grad, phif)
 
     # Loop to run correction and green-gauss required number of times over all dimensions
     for i ∈ 1:2
         correct_interpolation!(grad, phif, phi)
-        green_gauss!(grad, phif, config)
+        green_gauss!(grad, phif)
     end
     exchange!(grad.mesh, grad.result)
 end
 
 # This is a gradient method that does not take BCs as arguments (implicitly assuming the the gradient at boundaries is 0)
-function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, time, config) where {F,R<:VectorField,I,M}
-    green_gauss!(grad, phif, config)
+function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, time) where {F,R<:VectorField,I,M}
+    green_gauss!(grad, phif)
     exchange!(grad.mesh, grad.result)
 end
 
-function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, time, config) where {F,R<:TensorField,I,M}
-    green_gauss!(grad, psif, config)
+function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, time) where {F,R<:TensorField,I,M}
+    green_gauss!(grad, psif)
     exchange!(grad.mesh, grad.result)
 end
 
 ## Least-squares gradients (LeastSquares). See Calculate_1_least_squares.jl
 
-function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
+function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time) where {F,R,I,M}
     interpolate!(grad.mesh, phif, phi)
     correct_boundaries!(grad.mesh, phif, phi, BCs, time)
-    _lsq_empty_faces!(grad.mesh, phif, phi, BCs)
-    least_squares!(grad, phif, phi, config)
+    least_squares!(grad, phif, phi, _empty_faces(BCs)) # empty patches carry no information
 end
 
 # Without BCs: boundary faces use the values already stored in the face field
-function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, time, config) where {F,R,I,M}
-    least_squares!(grad, phif, phi, config)
+function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, time) where {F,R,I,M}
+    least_squares!(grad, phif, phi)
 end

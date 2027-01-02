@@ -2,12 +2,17 @@ export grad, face, node, Bindings, bind!
 
 """
     grad(φ; limited=true, buffer=nothing)
+    grad(name::Symbol; limited=true)
 
 Description of the gradient of the cell field `φ`. `bind!(b, grad(φ))` returns the bound `Grad`
 with the gradient scheme, limiter and boundary conditions of `φ`; `limited=false` binds the raw
 gradient (no limiter). `buffer` is the face field for the boundary values (a new one if not given).
+With a field name it is a dependency (`dependencies(::Type{<:MySource}) = (gT = grad(:T),)`): the
+gradient the owner of the field refreshes, else one bound for and refreshed by the reader.
 """
 grad(φ::AbstractField; limited::Bool=true, buffer=nothing) = GradDescription(φ, limited, buffer)
+grad(name::Symbol; limited::Bool=true) = GradDescription(name, limited, nothing)
+ModelFramework.registry_name(d::GradDescription{Symbol}) = d.field
 
 """
     face(φ; bcs=nothing, buffer=nothing)
@@ -42,15 +47,16 @@ Base.div(flux::Union{FaceScalarField,FaceVectorField}; result=nothing) = DivDesc
 The bound object of a `grad`, `face`, `node` or `div` description. An identical earlier request returns
 the same object.
 """
-function bind!(b::Bindings, d::GradDescription)
+bind!(b::Bindings, d::GradDescription) = get!(() -> bound_grad(b, d), b.bound, _key(b, d))
+
+# the gradient of a description with the schemes and conditions of its field, not kept in `b`
+function bound_grad(b::Bindings, d::GradDescription)
     name = _name(b, d.field)
     s = b.schemes[name]
-    get!(b.bound, _key(b, d)) do
-        limiter = d.limited ? s.limiter : NoLimiter()
-        raw = limiter isa NoLimiter ? nothing : _find(b, grad(d.field; limited=false))
-        Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=b.boundaries[name], raw,
-            (isnothing(raw) ? _buffer(d.buffer) : (;))...)
-    end
+    limiter = d.limited ? s.limiter : NoLimiter()
+    raw = limiter isa NoLimiter ? nothing : _find(b, grad(d.field; limited=false))
+    Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=b.boundaries[name], raw,
+        (isnothing(raw) ? _buffer(d.buffer) : (;))...)
 end
 function bind!(b::Bindings, d::FaceDescription)
     get!(() -> FaceView(d.field; b.common..., bcs=_face_bcs(b, d.bcs), _buffer(d.buffer)...), b.bound, _key(b, d))

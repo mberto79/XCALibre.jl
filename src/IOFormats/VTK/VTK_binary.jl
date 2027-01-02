@@ -17,8 +17,10 @@ function VTKBinaryWriter(mesh, ncells=length(mesh.cells); rank=0, parts=0)
     offsets = I.(cumsum([length(c.nodes_range) for c ∈ owned]))
     arrays = VTKArray[_vtk_array("", 3, points), _vtk_array("connectivity", 1, conn), _vtk_array("offsets", 1, offsets),
         _vtk_array("types", 1, _cell_types(mesh, owned)), _polyhedra(mesh, ncells, I)...]
+    groups = isempty(mesh.groups) ? VTKArray[] :
+        [_vtk_array("cellgroup", 1, view(get_data(mesh.cell_group, _get_backend(mesh)), 1:ncells))]
     ext = parts > 0 ? ".pvtu" : ".vtu"
-    VTKBinaryWriter(length(nodes), ncells, arrays, rank, parts, Collection(ext; root=rank == 0))
+    VTKBinaryWriter(length(nodes), ncells, arrays, groups, rank, parts, Collection(ext; root=rank == 0))
 end
 
 _cell_types(::Mesh2, cells) = UInt8[(n = length(c.nodes_range); n == 3 ? 5 : n == 4 ? 9 : 7) for c ∈ cells]
@@ -57,7 +59,7 @@ _interleave(components, n) = vec(permutedims(reduce(hcat, (view(Array(c.values),
 function write_results(iteration, time, mesh, w::VTKBinaryWriter, BCs, args...; suffix="")
     name = _vtk_name(iteration, time)*suffix
     cells, points = by_location(args)
-    data = (cells=[_data_array(label, field, w.ncells) for (label, field) ∈ cells],
+    data = (cells=[w.cell_arrays; [_data_array(label, field, w.ncells) for (label, field) ∈ cells]],
         points=[_data_array(label, field, w.npoints) for (label, field) ∈ points])
     if w.parts == 0
         _write_piece(name*".vtu", w, data)
@@ -68,13 +70,17 @@ function write_results(iteration, time, mesh, w::VTKBinaryWriter, BCs, args...; 
     nothing
 end
 
+# the DataArray of `a` in appended data at `offset[]`, which moves past it
+function _appended_tag(io, a, offset)
+    print(io, "    <DataArray type=\"$(a.type)\"", isempty(a.name) ? "" : " Name=\"$(a.name)\"",
+        " NumberOfComponents=\"$(a.components)\" format=\"appended\" offset=\"$(offset[])\"/>\n")
+    offset[] += sizeof(UInt64) + length(a.bytes)
+end
+_appended_data(io, arrays) = foreach(a -> write(io, UInt64(length(a.bytes)), a.bytes), arrays)
+
 function _write_piece(file, w, data)
     offset = Ref(0)
-    function tag(io, a)
-        print(io, "    <DataArray type=\"$(a.type)\"", isempty(a.name) ? "" : " Name=\"$(a.name)\"",
-            " NumberOfComponents=\"$(a.components)\" format=\"appended\" offset=\"$(offset[])\"/>\n")
-        offset[] += sizeof(UInt64) + length(a.bytes)
-    end
+    tag(io, a) = _appended_tag(io, a, offset)
     open(file, "w") do io
         print(io, "<?xml version=\"1.0\"?>\n<VTKFile type=\"UnstructuredGrid\" version=\"1.0\" byte_order=\"$(_BYTE_ORDER)\" ",
             "header_type=\"UInt64\">\n <UnstructuredGrid>\n  <Piece NumberOfPoints=\"$(w.npoints)\" NumberOfCells=\"$(w.ncells)\">\n",
@@ -89,9 +95,7 @@ function _write_piece(file, w, data)
         foreach(a -> tag(io, a), data.points)
         isempty(data.points) || print(io, "   </PointData>\n")
         print(io, "  </Piece>\n </UnstructuredGrid>\n <AppendedData encoding=\"raw\">\n_")
-        for a ∈ (w.mesh_arrays..., data.cells..., data.points...)
-            write(io, UInt64(length(a.bytes)), a.bytes)
-        end
+        _appended_data(io, (w.mesh_arrays..., data.cells..., data.points...))
         print(io, "\n </AppendedData>\n</VTKFile>\n")
     end
 end
@@ -109,5 +113,47 @@ function _write_pvtu(name, w, data)
         isempty(data.points) || print(io, "  </PPointData>\n")
         foreach(r -> print(io, "  <Piece Source=\"$(name)/$(name)_$(r).vtu\"/>\n"), 0:w.parts-1)
         print(io, " </PUnstructuredGrid>\n</VTKFile>\n")
+    end
+end
+
+# NEW SECTION: patch values as binary VTK PolyData, one file per field and patch (and rank)
+
+_rank_suffix(w::VTKBinaryWriter) = w.parts > 0 ? "_$(w.rank)" : ""
+_rank_suffix(w) = ""
+
+function write_patch_values(iteration, time, mesh, w::Union{VTKWriter2D,VTKWriter3D,VTKBinaryWriter}, args...)
+    _, _, patches = by_location(args)
+    for (label, pf) ∈ patches
+        file = _vtk_name(iteration, time) * "_$(label)_$(location(pf).patch)$(_rank_suffix(w)).vtp"
+        _write_vtp(file, mesh, pf.faces, [_vtk_array(label, 1, Array(pf.values))])
+    end
+end
+
+# the faces `faces` of `mesh` (2D: lines, 3D: polygons) with cell data `arrays`
+function _write_vtp(file, mesh, faces, arrays)
+    backend = _get_backend(mesh)
+    nodes, mfaces, face_nodes = map(a -> get_data(a, backend), (mesh.nodes, mesh.faces, mesh.face_nodes))
+    I, C = eltype(face_nodes), typeof(first(nodes).coords)
+    ids = Vector{I}[face_nodes[mfaces[f].nodes_range] for f ∈ faces] # none on a rank without faces of the patch
+    used = sort!(unique(reduce(vcat, ids; init=I[])))
+    label = Dict(n => I(i - 1) for (i, n) ∈ enumerate(used))
+    points = collect(reinterpret(eltype(C), C[nodes[n].coords for n ∈ used]))
+    geometry = [_vtk_array("", 3, points), _vtk_array("connectivity", 1, I[label[n] for f ∈ ids for n ∈ f]),
+        _vtk_array("offsets", 1, I.(cumsum(length.(ids))))]
+    kind = _mesh_dim(mesh) == 2 ? "Lines" : "Polys"
+    offset = Ref(0)
+    tag(io, a) = _appended_tag(io, a, offset)
+    open(file, "w") do io
+        print(io, "<?xml version=\"1.0\"?>\n<VTKFile type=\"PolyData\" version=\"1.0\" byte_order=\"$(_BYTE_ORDER)\" ",
+            "header_type=\"UInt64\">\n <PolyData>\n  <Piece NumberOfPoints=\"$(length(used))\" Number", kind == "Lines" ? "OfLines" : "OfPolys",
+            "=\"$(length(ids))\">\n   <Points>\n")
+        tag(io, geometry[1])
+        print(io, "   </Points>\n   <$kind>\n")
+        foreach(a -> tag(io, a), geometry[2:3])
+        print(io, "   </$kind>\n   <CellData>\n")
+        foreach(a -> tag(io, a), arrays)
+        print(io, "   </CellData>\n  </Piece>\n </PolyData>\n <AppendedData encoding=\"raw\">\n_")
+        _appended_data(io, (geometry..., arrays...))
+        print(io, "\n </AppendedData>\n</VTKFile>\n")
     end
 end

@@ -1,4 +1,4 @@
-@kernel function _amg_coarse_diagonal_solve_kernel!(x, rowptr, colval, nzval, b)
+@kernel function _amg_coarse_diagonal_solve!(x, rowptr, colval, nzval, b)
     i = @index(Global)
     T = eltype(x)
     value = zero(T)
@@ -28,7 +28,7 @@ function _is_diagonal_matrix(A)
 end
 
 function _coarse_solve_on_device!(hierarchy::AMGHierarchy, level::AMGLevel, b)
-    launch!(_amg_coarse_diagonal_solve_kernel!,
+    launch!(_amg_coarse_diagonal_solve!,
         _m(level.A),
         level.x,
         _rowptr(level.A),
@@ -67,7 +67,7 @@ Base.size(A::_AMGCoarseOp, d::Integer) = d == 1 ? A.m : d == 2 ? A.n : 1
 Base.eltype(::_AMGCoarseOp{RP,CV,NZ}) where {RP,CV,NZ} = eltype(NZ)
 
 function LinearAlgebra.mul!(y, A::_AMGCoarseOp, x)
-    launch!(_amg_csr_matvec_kernel!, A.m, y, A.rowptr, A.colval, A.nzval, x)
+    launch!(_amg_csr_matvec!, A.m, y, A.rowptr, A.colval, A.nzval, x)
     return y
 end
 

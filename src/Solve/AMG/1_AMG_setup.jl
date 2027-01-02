@@ -308,16 +308,16 @@ function _refresh_lambda_device!(hierarchy::AMGHierarchy, level::AMGLevel; iters
     v = level.rhs
     w = level.tmp
     invn = one(T) / sqrt(T(n))
-    launch!(_amg_powiter_seed_kernel!, n, v, invn)
+    launch!(_amg_powiter_seed!, n, v, invn)
     lambda = one(T)
     for _ in 1:iters
         _matvec!(hierarchy, w, A, v)
-        launch!(_amg_powiter_scale_kernel!, n, w, invdiag)
+        launch!(_amg_powiter_scale!, n, w, invdiag)
         lambda = max(norm(w), eps(T))
-        launch!(_amg_powiter_normalize_kernel!, n, v, w, lambda)
+        launch!(_amg_powiter_normalize!, n, v, w, lambda)
     end
     bound = level.direction
-    launch!(_amg_gershgorin_kernel!, n, bound, _rowptr(A), _colval(A), _nzval(A), invdiag)
+    launch!(_amg_gershgorin!, n, bound, _rowptr(A), _colval(A), _nzval(A), invdiag)
     level.lambda_max = max(lambda, maximum(bound), one(T))
     return level
 end
@@ -326,7 +326,7 @@ _refresh_finest_lambda_device!(hierarchy::AMGHierarchy) =
     (_refresh_lambda_device!(hierarchy, hierarchy.levels[1]); hierarchy)
 
 function _refresh_diag_device!(hierarchy::AMGHierarchy, level::AMGLevel)
-    launch!(_amg_extract_diagonal_kernel!, length(level.diagonal),
+    launch!(_amg_extract_diagonal!, length(level.diagonal),
         level.diagonal, level.inv_diagonal, _nzval(level.A), level.diagonal_index
     )
     return level
@@ -773,7 +773,6 @@ function setup_hierarchy(A, solver::AMG, backend; log_diagnostics=true, index_ty
     _check_smoother_backend(backend, solver.smoother)
     host_levels = nothing
     transfer_csc = Any[]
-    galerkin_caches = Any[]
     TI = index_type
     current_A = _amg_matrix(A, TI)
     current_candidates = _initial_candidates(solver.coarsening)
@@ -798,7 +797,6 @@ function setup_hierarchy(A, solver::AMG, backend; log_diagnostics=true, index_ty
         P = _amg_matrix(P_csc, TI)
         R = _amg_matrix(R_csc, TI)
         plan = _build_rap_plan_cpu(R, current_A, P)
-        push!(galerkin_caches, nothing)
         P_csc = nothing; R_csc = nothing  # CSC matrices no longer needed
         push!(transfer_csc, plan)
         GC.gc(false)
@@ -845,7 +843,6 @@ function setup_hierarchy(A, solver::AMG, backend; log_diagnostics=true, index_ty
         Ref{Any}(_colval(A)),
         pattern_hash,
         transfer_csc,
-        galerkin_caches,
         is_symmetric,
         operator_complexity,
         grid_complexity,

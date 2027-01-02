@@ -16,6 +16,9 @@ close_to(a, b; rtol) = maxdiff(a, b) <= rtol*scale(b)
 mean_of(xs) = sum(xs)/length(xs)
 const SIDES = (:left, :right, :bottom, :top)
 patch_range(m, name) = (b = get_boundaries(m.boundaries); b[findfirst(p -> p.name === name, b)].IDs_range)
+# the internal values (or those of `patch`) of an OpenFOAM field file, `m` elements of type `E`
+foam_values(path, E, m; patch=nothing) = (IO = XCALibre.IOFormats; f = IO.foam_file(path);
+    IO._entry_values(f, isnothing(patch) ? f.d["internalField"] : IO._patch_entry(f.d["boundaryField"], patch)["value"], E, m))
 read_series(dir, file, delim; header=true) =
     [parse.(Float64, split(l, delim; keepempty=false)) for l ∈ readlines(joinpath(dir, file))[1+header:end]]
 
@@ -166,7 +169,7 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
     if rank() == 0
         @test last_row("flowrate_left.csv")[1] ≈ Q rtol=1e-12
         mb = last_row("massbalance.csv")
-        @test readlines(joinpath(dir, "postProcessing/massbalance.csv"))[1] == "time,left,right,bottom,top,total"
+        @test readlines(joinpath(dir, "postProcessing/massbalance.csv"))[1] == "time [s],left [m^3/s],right [m^3/s],bottom [m^3/s],top [m^3/s],total [m^3/s]"
         @test mb[1] ≈ Q rtol=1e-12
         @test mb[3] == 0 && mb[4] == 0
         @test mb[5] ≈ sum(mb[1:4]) rtol=1e-12
@@ -188,6 +191,20 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
         yp = [(t = τ[k]; n = m.faces.normal[f]; m.faces.delta[f]*sqrt(norm(t - (t ⋅ n)*n))/1e-5) for (k, f) ∈ enumerate(rb)]
         A = m.faces.area[rb]
         @test last_row("yplus_bottom.csv") ≈ [minimum(yp), sum(yp .* A)/sum(A), maximum(yp)] rtol=1e-10
+        # the wall field: OpenFOAM patch values of `yplus` (zero in the cells), a VTK surface of the patch
+        name, pf = only(XCALibre.Driver.outputs(only(s.monitor for s ∈ sim.monitors if s.monitor isa YPlus)))
+        @test name === :yplus && isapprox(Array(pf.values), yp; rtol=1e-12)
+        cd(mktempdir()) do
+            for w ∈ quietly(() -> (initialise_writer(OpenFOAM(), m), initialise_writer(VTK(), m)))
+                save_postprocessing(5, nothing, m, w, nothing, ("yplus", pf))
+            end
+            S1 = SVector{1,Float64}
+            @test only.(foam_values(joinpath("5", "yplus"), S1, length(m.cells))) == zeros(length(m.cells))
+            @test only.(foam_values(joinpath("5", "yplus"), S1, length(rb); patch="bottom")) == pf.values
+            vtp = read("iteration_5_yplus_bottom.vtp", String)
+            @test occursin("Number$(m isa Mesh2 ? "OfLines" : "OfPolys")=\"$(length(rb))\"", vtp) && occursin("Name=\"yplus\"", vtp)
+            @test !isfile("iteration_5_postprocessed.vtu") && !isfile("iteration_5_postprocessed.vtk") # no cell data to write
+        end
     end
 end
 
@@ -253,10 +270,10 @@ function pp_run(tb)
     dir = shared_dir(tb)
     sim = cd(() -> quietly(() -> Simulation(model, config; runtime=Runtime(iterations=NSTEP, dt=DT), output=nothing,
         monitors=pp)), dir)
-    bms = [s.monitor for s ∈ sim.monitors]
+    bms = [s.monitor for s ∈ sim.monitors if !(s.monitor isa Courant)]
     rec.Q[] = bms[5].Q
     cd(() -> quietly(() -> run!(sim)), dir)
-    m, bms, dir
+    m, bms, dir, sim
 end
 
 # accumulated fields, each scaled by its own size so the small ones are compared too
@@ -266,7 +283,8 @@ function accumulated(tb, m, pp)
 end
 
 TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterion and Probe in one run" begin
-    m, pp, dir = pp_run(TB)
+    m, pp, dir, sim = pp_run(TB)
+    @test sim[:U_mean] === pp[1].mean # monitor fields are read like the flow's
     on_backend(tb -> tb === TB ? accumulated(TB, m, pp) : accumulated(tb, pp_run(tb)[1:2]...); rtol=1e-6)
     S = pp[end].samples
     @test length(S) == NSTEP
@@ -308,7 +326,7 @@ weighted(w, xs) = sum(w .* xs)/sum(w)
     for (F, rtol) ∈ ((Float64, 1e-12), (Float32, 1e-3))
         m = backend_mesh(TB, convert_mesh_float(PP_MESH, F))
         U, p, ids = VectorField(m), ScalarField(m), cell_ids(TB, m)
-        region = Region(:main, m, Clock(F), (; U, p), (hardware=backend_hardware(TB),))
+        region = Region(:main, m, Clock(F), (; U, p), (;))
         a, r, rs = bind.((FieldAverage(:U; name="a"), FieldRMS(:p; name="r"), ReynoldsStress(:U)), Ref(region))
         for (k, dt) ∈ enumerate(ACC_DT)
             region.clock.dt = dt
@@ -399,7 +417,7 @@ checkpoint_state(::HalfState) = (n=1,)
     p_total = sum(gather_cells(TB, sim.region.domain, sim[:p]))
     barrier()
     if rank() == 0
-        @test readlines(joinpath(dir, "postProcessing", "sampled.csv"))[1] == "time,n,total"
+        @test readlines(joinpath(dir, "postProcessing", "sampled.csv"))[1] == "time,n,total" # steady: iterations
         @test split(readlines(joinpath(dir, "postProcessing", "summed.dat"))[1]) == ["time", "n", "total"]
         a, b = read_series(dir, "postProcessing/sampled.csv", ','), read_series(dir, "postProcessing/summed.dat", ' ')
         c = read_series(dir, "postProcessing/plain.txt", ' '; header=false)
@@ -424,6 +442,23 @@ checkpoint_state(::HalfState) = (n=1,)
     @test_throws XCALibre.Driver.MissingMethodError restore_state!(HalfState(), (n=1,))
 end
 
+# training data: the features and targets of a due step on rank 0, one line per cell in the serial order
+function sampled(tb)
+    dir = shared_dir(tb)
+    sim = cd(() -> quietly(() -> run!(bound(incompressible(tb; iterations=4);
+        monitors=[Sample((:U, :wall_distance); targets=(:p,), every=Iterations(2))]))), dir)
+    files, lines = is_report_rank(sim.region.domain) ? (readdir(joinpath(dir, "postProcessing", "sample")),
+        readlines(joinpath(dir, "postProcessing", "sample", "4.csv"))) : (String[], String[])
+    sim, broadcast(sim.region, files), broadcast(sim.region, lines)
+end
+@testset "Sample: features and targets of each due step, a line per cell in the serial order" begin
+    sim, files, lines = sampled(TB)
+    @test files == ["2.csv", "4.csv"] && lines[1] == "Ux,Uy,Uz,wall_distance,p"
+    @test [parse(Float64, split(l, ',')[5]) for l ∈ lines[2:end]] == gather_cells(TB, sim.region.domain, sim[:p])
+    parsed(ls) = [SVector{5}(parse.(Float64, split(l, ','))) for l ∈ ls[2:end]]
+    on_backend(tb -> parsed(tb === TB ? lines : sampled(tb)[3]); rtol=1e-12)
+end
+
 @testset "monitor contract: a time schedule fires on flow time" begin
     c = incompressible(TB; iterations=10, transient=true) # dt 2e-4
     timed = PSum("timed"; every=TimeInterval(4e-4), start=AtTime(6e-4), stop=AtTime(1.6e-3))
@@ -444,7 +479,7 @@ if TB.name === :cpu
         @test transpose(gradU)[1] == XCALibre.T(gradU)[1] # T(gradU) kept until 0.8.0 (B11)
         gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
         gradU.result.yx.values .= -1.0
-        region = Region(:main, PP_MESH, Clock(Float64), (; U), (hardware=backend_hardware(TB),))
+        region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
         @test_throws "flow case" setup(Qcriterion(:U), region)
         XCALibre.Simulate.restart_data!(region, :gradU, gradU.result) # as a flow algorithm marks it
         q = bind(Qcriterion(:U), region)
@@ -452,9 +487,20 @@ if TB.name === :cpu
         @test all(≈(1.0), q.Q.values)
     end
 
+    @testset "CylindricalVelocity of solid-body rotation with an axial stream is (0, ωr, w)" begin
+        a, x0, ω, w = normalize(SVector(1.0, 2.0, 2.0)), SVector(0.3, 0.4, 0.0), 2.0, 0.5
+        U = VectorField(PP_MESH)
+        foreach(i -> U[i] = ω*a × (PP_MESH.cell_centre[i] - x0) + w*a, eachindex(U.x.values))
+        region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
+        m = bind(CylindricalVelocity(:U; axis=2a, origin=x0), region)
+        update!(m, region)
+        r(i) = (d = PP_MESH.cell_centre[i] - x0; norm(d - (d ⋅ a)*a))
+        @test all(i -> m.Up[i] ≈ SVector(0, ω*r(i), w), eachindex(U.x.values))
+    end
+
     @testset "monitors allocate in setup: the constructor records names and options" begin
         for m ∈ (FieldAverage(:U; name="a"), FieldRMS(:U; name="r"), ReynoldsStress(:U), Qcriterion(:U),
-                Probe(:U, PROBE_AT; name="p"))
+                Probe(:U, PROBE_AT; name="p"), CylindricalVelocity(:U; axis=(0, 0, 1)), Sample((:U, :p); targets=(:p,)))
             @test !any(f -> getfield(m, f) isa Union{AbstractField,DenseArray,Base.RefValue}, fieldnames(typeof(m)))
         end
         @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
@@ -478,7 +524,8 @@ if TB.name === :cpu
                 Qcriterion(:U; location=AtCell(), every=every2), Qcriterion(:U), Probe(:U, [0.5, 0.5, 0.0]; name="probe_U", every=every2),
                 Forces((:top, :bottom); p_ref=1.0, every=Iterations(2)), SurfaceAverage(:U, :top),
                 ForceCoefficients(:top; Uref=1.0, Aref=1.0), YPlus(:top), Courant(every=Iterations(3)), FlowRate(:left),
-                MassBalance(), FieldMinMax(:p, :U), VolumeAverage(:U), MomentumFlux(:top; p_ref=1.0))
+                MassBalance(), FieldMinMax(:p, :U), VolumeAverage(:U), MomentumFlux(:top; p_ref=1.0),
+                CylindricalVelocity(:U; axis=(0, 0, 1), origin=(0.5, 0.5, 0)), Sample((:U, invariants(:gradU)); targets=(:p,), every=Iterations(2)))
             quietly(() -> test_monitor(m, () -> cavity_case(transient=true, iterations=6)))
         end
     end
@@ -547,10 +594,10 @@ if TB.name !== :cuda
             TB.name === :cpu && @test occursin("[1 -3 0 0 0 0 0]", txt)
             if is_distributed(TB)
                 n = m.partition.n_owned
-                @test length(D._read_foam_lists(joinpath(t, "U_mean"), SVector{3,Float64})[1]) == n
+                @test length(foam_values(joinpath(t, "U_mean"), SVector{3,Float64}, n)) == n
                 npts = parse(Int, match(r"nPoints: (\d+)", read(joinpath("processor$(rank())", "constant", "polyMesh", "owner"), String))[1])
-                @test length(D._read_foam_lists(joinpath(t, "Q_nodes"), Float64)[1]) == npts
-                @test D._read_foam_lists(joinpath(t, "U"), SVector{3,Float64})[1] ≈ [c.centre for c ∈ m.cells[1:n]] rtol=1e-14
+                @test length(foam_values(joinpath(t, "Q_nodes"), SVector{1,Float64}, npts)) == npts
+                @test foam_values(joinpath(t, "U"), SVector{3,Float64}, n) ≈ [c.centre for c ∈ m.cells[1:n]] rtol=1e-14
             end
         end
         if TB.name === :mpi
@@ -590,6 +637,30 @@ if TB.name !== :cuda
             # some rank holds no face of a patch: the integrals above summed an empty range
             empties = [Int(isempty(b.IDs_range)) for b ∈ get_boundaries(backend_mesh(TB, G).boundaries)]
             @test any(>(0), D.MPI.Allreduce(empties, +, TB.comm))
+        end
+    end
+end
+
+TB.name !== :cuda && @testset "OpenFOAM files round trip: scalar, vector, tensor, symmetric tensor and flux, 2D and 3D" begin
+    for mesh ∈ (BOX, test_mesh_2d(4, 3; jitter=0.15))
+        m = backend_mesh(TB, mesh)
+        U, p, G, S, phi = VectorField(m), ScalarField(m), TensorField(m), SymmetricTensorField(m), FaceScalarField(m)
+        initialise!(m, U, box_u)
+        for (k, c) ∈ enumerate((p, Fields.parts(G)..., Fields.parts(S)...))
+            c.values .= k .+ (1:length(c.values)) ./ 7
+        end
+        phi.values .= sin.(1:length(phi.values))
+        cd(shared_dir(TB)) do
+            w = quietly(() -> initialise_writer(OpenFOAM(), m))
+            attach_state!(w, phi, (; dt=0.1))
+            quietly(() -> write_results(2, nothing, m, w, (;), ("U", U), ("p", p), ("G", G), ("S", S)))
+            t, l = joinpath(w.dir, "2"), w.layout
+            back(name, f; cell=true) = XCALibre.IOFormats.read_foam_field(joinpath(t, name), Float64, length(Fields.parts(f)), l;
+                cell, oriented=!cell)
+            n = l.n_cells
+            @test all(((name, f),) -> back(name, f) == [c.values[1:n] for c ∈ Fields.parts(f)], (("U", U), ("p", p), ("G", G), ("S", S)))
+            @test back("phi", phi; cell=false)[1] == phi.values
+            @test occursin("class       volSymmTensorField", read(joinpath(t, "S"), String)) && isfile(joinpath(t, "uniform", "time"))
         end
     end
 end
@@ -673,7 +744,7 @@ function q_of(m, bcs, U0, scheme=Gauss())
     g = Grad(U; mesh=m, bcs, scheme)
     grad!(g)
     map((AtCell(), AtNode())) do location
-        r = Region(:main, m, Clock(Float64), (; U), (hardware=backend_hardware(TB), boundaries=(; U=bcs)))
+        r = Region(:main, m, Clock(Float64), (; U), (; boundaries=(; U=bcs)))
         XCALibre.Simulate.restart_data!(r, :gradU, g.result)
         q = bind(Qcriterion(:U; location), r)
         update!(q, r)
@@ -718,8 +789,7 @@ TB.name === :cpu && @testset "Qcriterion at the nodes: point data in VTK (ASCII,
                 quietly(() -> save_postprocessing(3, nothing, mesh, w, (; U=bcs), ("Qn", Qn)))
                 f = read(joinpath("3", "Qn"), String)
                 @test occursin("class       pointScalarField", f) && count("type calculated", f) == length(mesh.boundaries)
-                list = split(f[findfirst("List<scalar>", f).stop+1:end], '(')[2]
-                @test parse.(Float64, split(split(list, ')')[1])) == Qn.values
+                @test only.(foam_values(joinpath("3", "Qn"), SVector{1,Float64}, length(Qn.values))) == Qn.values
             else
                 txt = read("iteration_2_postprocessed.vtk", String)
                 tail = txt[findfirst("POINT_DATA $(length(mesh.node_coords))", txt).stop:end]
@@ -779,7 +849,7 @@ TB.name === :cpu && @testset "JSON writer: escapes, non-finite numbers as null, 
 end
 
 @testset "case.json is describe(sim); a fresh run over another run's files is refused, a continued or restarted run is not" begin
-    case(; kw...) = bound(incompressible(TB; iterations=2); output=Output(), kw...)
+    case(; kw...) = bound(incompressible(TB; iterations=2); output=Output(), monitors=(Forces(:bottom),), kw...)
     n = cd(shared_dir(TB)) do
         fresh = refused(() -> run!(case()))
         again = refused(() -> case(; checkpoint=Checkpoint(every=Iterations(1))))
@@ -796,7 +866,7 @@ end
         shown = sprint(show, MIME"text/plain"(), desc)
         barrier()
         if rank() == 0
-            @test occursin(r"U +cell +U +- +yes", shown) && desc.run.directory == "."
+            @test occursin(r"U +m/s +cell +U +- +yes", shown) && desc.run.directory == "."
             d = read_json(read("case.json", String))
             @test d["xcalibre"]["version"] == string(pkgversion(XCALibre)) && d["julia"] == string(VERSION)
             @test d["ranks"] == (is_distributed(TB) ? D.MPI.Comm_size(TB.comm) : 1) && d["mesh"]["cells"] == length(channel_mesh().cells)
@@ -805,6 +875,8 @@ end
             f = Dict(x["name"] => x for x ∈ d["fields"])
             @test (f["U"]["location"], f["U"]["solved"], f["p"]["solved"], d["run"]["directory"]) == ("cell", "U", "p", ".")
             @test all(x -> x["solved"] === nothing, (x for x ∈ d["fields"] if x["name"] ∉ ("U", "p")))
+            @test (f["U"]["units"], f["p"]["units"], d["monitors"][1]["row_units"]["Fpx"], d["monitors"][1]["row_units"]["Mz"]) ==
+                ("m/s", "m^2/s^2", "N", "N*m")
             @test f["U"]["written"] && length(f["U"]["min"]) == 3 && f["U"]["min"][1] <= f["U"]["max"][1] && f["p"]["min"] <= f["p"]["max"]
             @test d["run"]["runtime"]["iterations"] == 2 && d["run"]["output"]["type"] == "Output" && d["equations"] == ["U", "p"]
         end

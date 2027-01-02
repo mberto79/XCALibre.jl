@@ -1,7 +1,7 @@
 ### PREPARATORY FUNCTIONS
 
 
-function alpha_0(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function alpha_0(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; T_c, a_coeffs, k_coeffs) = constants
     sum_val = zero(F)
     for i in 4:lastindex(a_coeffs)
@@ -10,15 +10,15 @@ function alpha_0(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: A
     return log(δ) + ( (a_coeffs[1] - one(F)) * log(τ) ) + a_coeffs[2] + ( a_coeffs[3] * τ ) + sum_val
 end
 
-function d_alpha_0_d_delta(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d_alpha_0_d_delta(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     return one(F) / δ
 end
 
-function d2_alpha_0_d_delta2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d2_alpha_0_d_delta2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     return -one(F) / (δ^2)
 end
 
-function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; T_c, a_coeffs, k_coeffs) = constants
     sum_val = zero(F)
     for i in 4:lastindex(a_coeffs)
@@ -27,7 +27,7 @@ function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) wher
     return ((a_coeffs[1] - one(F))/τ) + a_coeffs[3] + sum_val
 end
 
-function d2_alpha_0_d_tau2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d2_alpha_0_d_tau2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; T_c, a_coeffs, k_coeffs) = constants
     sum_val = zero(F)
     for i in 4:lastindex(a_coeffs)
@@ -38,7 +38,7 @@ end
 
 
 ### Residual Part
-function alpha_r(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function alpha_r(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -64,7 +64,7 @@ function alpha_r(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: A
 end
 
 
-function d_alpha_r_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d_alpha_r_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -92,7 +92,7 @@ function d_alpha_r_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) wher
     return term1 + term2 + term3
 end
 
-function d_alpha_r_d_delta(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d_alpha_r_d_delta(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -121,7 +121,7 @@ function d_alpha_r_d_delta(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) wh
 end
 
 
-function d2_alpha_r_d_tau2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d2_alpha_r_d_tau2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -148,7 +148,7 @@ function d2_alpha_r_d_tau2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) wh
     return term1 + term2 + term3
 end
 
-function d2_alpha_r_d_delta2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d2_alpha_r_d_delta2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -177,7 +177,7 @@ function d2_alpha_r_d_delta2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) 
 end
 
 
-function d2_alpha_r_d_delta_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <: AbstractFloat
+function d2_alpha_r_d_delta_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -207,7 +207,7 @@ end
 
 ### NORMAL HYDROGEN
 
-function EOS_wrapper_H2(fluid::H2, T::F, pressure::F) where F <: AbstractFloat
+function EOS_wrapper_H2(fluid::H2, T::F, pressure::F) where F <:Real
     constants = HelmholtzFluidConstants(
         F(33.145), # T_c (K)
         F(15.508e3), # rho_c (mol/m^3)
@@ -269,7 +269,7 @@ end
 
 ### PARAHYDROGEN
 
-function EOS_wrapper_H2(fluid::H2_para, T::F, pressure::F) where F <: AbstractFloat
+function EOS_wrapper_H2(fluid::H2_para, T::F, pressure::F) where F <:Real
 
     constants = HelmholtzFluidConstants(
         F(32.938),      # T_c

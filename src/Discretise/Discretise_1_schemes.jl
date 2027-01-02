@@ -66,8 +66,8 @@ struct OldSum{A}
 end
 @inline (s::OldSum)(x...) = old_sum(s.a, x)
 
-# grouped as Euler's, so the backward-Euler first step is Euler's to the bit
-@inline ddt_diagonal(s::BDF2, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
+# the schemes with weights; grouped as Euler's, so the backward-Euler first step is Euler's to the bit
+@inline ddt_diagonal(s::Union{BDF2,CrankNicolson,GeneralizedAlpha,Increment}, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
 @inline ddt_source(s::BDF2, ρφ_olds, rate_old, vol, step) = old_sum(last(ddt_weights(s, step)),
     (ρφ_olds[1]*(old_volume(vol, 1)/step.dt), ρφ_olds[2]*(old_volume(vol, 2)/step.dt)))
 
@@ -83,17 +83,14 @@ end
     s = ddt_scheme(term.type)
     vol = cells.volume[cID]
     ac = ddt_diagonal(s, term.flux[cID], vol, step)
-    b = keeps_rate(s) ? prev[cID]*vol : ddt_source(s, _ρφ_olds(Val(previous_levels(s)), prev, rho_prev, cID), nothing, vol, step)
+    b = keeps_rate(s) ? prev[cID]*vol : ddt_source(s, _ρφ_olds(prev, rho_prev, cID), nothing, vol, step)
     ac, b
 end
 
-# the scheme a kernel sees; a scheme with step state adapts its Time operator to carry it
-@inline ddt_scheme(::Time{T,Nothing}) where T = ModelFramework._scheme_instance(T)
-@inline ddt_scheme(t::Time) = t.state
+@inline ddt_scheme(::Time{T}) where T = ModelFramework._scheme_instance(T)
 
-@inline _ρφ_olds(::Val{0}, prev, rho_prev, cID) = ()
-@inline _ρφ_olds(::Val{1}, prev, rho_prev, cID) = (rho_prev[cID]*prev[cID],)
-@inline _ρφ_olds(::Val{2}, prev, rho_prev, cID) = (rho_prev[1][cID]*prev[1][cID], rho_prev[2][cID]*prev[2][cID])
+# the old levels (ρφ)ⁿ, (ρφ)ⁿ⁻¹, ... of a cell from the tuples of old levels of φ and ρ
+@inline _ρφ_olds(prev::Tuple, rho_prev::Tuple, cID) = map((ρ, φ) -> ρ[cID]*φ[cID], rho_prev, prev)
 
 # LAPLACIAN
 
@@ -168,6 +165,37 @@ end
 @inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
 @inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = w*oftype(w, μc[o])*To + (one(w) - w)*oftype(w, μc[n])*Tn
 
+# NEW SECTION: tensor diffusivity
+# ∇·(K∇φ), K a symmetric face tensor: the matrix takes the normal diffusivity n·K·n as a scalar Laplacian, the
+# cross diffusion (K n - (n·K·n) n)·(∇φ)_f A goes to the right-hand side
+
+"""
+    NormalDiffusivity(K, normals)
+
+`n·K·n` of the face tensor `K` at each face, the scalar coefficient a tensor Laplacian puts in the matrix.
+"""
+struct NormalDiffusivity{K,N} <: AbstractScalarField
+    K::K
+    normals::N
+end
+Adapt.@adapt_structure NormalDiffusivity
+Base.@propagate_inbounds Base.getindex(d::NormalDiffusivity, i::Integer) = (n = d.normals[i]; n⋅(d.K[i]*n))
+Base.length(d::NormalDiffusivity) = length(d.normals)
+
+# the explicit cross diffusion of a tensor Laplacian, from the cell gradient `grad` of the unknown
+struct CrossDiffusion{K,G}
+    K::K
+    grad::G
+end
+Adapt.@adapt_structure CrossDiffusion
+@inline cross_diffusion(K, n, ∇φ, area) = (Kn = K*n; reconstruct(∇φ, Kn - (n⋅Kn)*n)*area)
+
+@inline function explicit_flux(p::CrossDiffusion, t, cells, faces, fID, ns)
+    o, n = faces.ownerCells[fID]
+    w = faces.weight[fID]
+    cross_diffusion(p.K[fID], faces.normal[fID], w*p.grad[o] + (one(w) - w)*p.grad[n], faces.area[fID])
+end
+
 @inline store_face_correction!(::Nothing, fID, value) = nothing
 @inline store_face_correction!(store, fID, value) = (@inbounds store[fID] = value; nothing)
 
@@ -175,6 +203,14 @@ end
 @inline _explicit_sum(::Union{Nothing,Tuple{}}, args...) = nothing
 @inline _explicit_sum(parts::Tuple, args...) =
     _add_flux(explicit_flux(first(parts), args...), _explicit_sum(Base.tail(parts), args...))
+# the explicit flux of a Laplacian's parts as its last assembly gave it (a stored non-orthogonal correction is read
+# back: recomputed in another kernel it may round differently), for the face flux of the solved equation
+@inline assembled_flux(p::NonOrthogonal{G,Nothing}, t, cells, faces, fID) where G = explicit_flux(p, t, cells, faces, fID, 0)
+@inline assembled_flux(p::NonOrthogonal, t, cells, faces, fID) = @inbounds p.store[fID]
+@inline assembled_flux(p, t, cells, faces, fID) = explicit_flux(p, t, cells, faces, fID, 0)
+@inline _assembled_sum(::Union{Nothing,Tuple{}}, args...) = nothing
+@inline _assembled_sum(parts::Tuple, args...) =
+    _add_flux(assembled_flux(first(parts), args...), _assembled_sum(Base.tail(parts), args...))
 @inline _add_flux(a, b) = a + b
 @inline _add_flux(a, ::Nothing) = a
 @inline _add_flux(::Nothing, b) = b

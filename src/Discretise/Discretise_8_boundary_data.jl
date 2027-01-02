@@ -1,4 +1,4 @@
-export check_bc, dependencies, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value
+export check_bc, dependencies, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value, law_reads_data
 
 # NEW SECTION: the contract of a boundary condition
 
@@ -25,7 +25,7 @@ end
 
 contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(dependencies, setup, prepare!, begin_step!,
     checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
-    normal_gradient, impermeable, iswall, carries_shear, fixes_value, upwind_biased, foam_patch_type))
+    normal_gradient, law_reads_data, impermeable, iswall, carries_shear, fixes_value, upwind_biased, foam_patch_type))
 
 # NEW SECTION: dependencies and hooks of a boundary condition
 
@@ -34,11 +34,12 @@ contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(depe
 
 The fields the law and hooks of `bc` read, as `(name = :field, ...)` or `(:field, ...)`. Bind resolves them
 by field name into the `data` that `boundary_law`, `prepare!` and the cell hooks receive. Define it on the
-type (or the instance); default none. A BC with dependencies is applied in launches of its own.
+type (or the instance); default none. A BC whose law reads its data is applied in launches of its own; one whose data
+only its cell hooks read defines `law_reads_data(::Type{<:MyBC}) = false` and stays in the shared kernel.
 """
 dependencies(::Type{<:AbstractBoundary}) = ()
 
-# per-patch storage of `bc`, made once at bind (`face_array(patch)`) and added to its data
+# per-patch storage of `bc`, made once at bind (`face_array(patch)`, `FeatureBuffer(patch, names)`) and added to its data
 setup(bc::AbstractBoundary, patch) = (;)
 
 """
@@ -124,6 +125,31 @@ function patch_cells(mesh, faces)
     PatchCells(adapt(backend, pc), adapt(backend, pr), adapt(backend, pf))
 end
 
+# NEW SECTION: features of a BC's patch
+
+struct PatchFeatures{P,N}
+    patch::P
+    names::N
+end
+
+"""
+    FeatureBuffer(patch, names)
+
+In the `setup` of a boundary condition: the features `names` on `patch`, a column per face with the values of its
+cell, resolved by name at bind (a field of the region, a row per component of a vector or tensor, or `:cell_volume`;
+derived features such as `:wall_distance` are bound later, with the models); its `prepare!` calls `pack!`.
+"""
+FeatureBuffer(p::PatchView, names) = PatchFeatures(p, Tuple(names))
+bind_storage(s, fields, owner) = s
+function bind_storage(s::PatchFeatures, fields, owner)
+    m = getfield(s.patch, :mesh)
+    FeatureBuffer(n -> feature_rows(fields, m, scoped_name(owner, n)), s.names, owner_cells(m, getfield(s.patch, :faces)), m)
+end
+feature_rows(fields::NamedTuple, m, n::Symbol) = n === :cell_volume ? feature_rows(m, Val(n)) : haskey(fields, n) ?
+    feature_rows(n, fields[n]) : throw(ArgumentError("FeatureBuffer on a patch: `$n` is not a field of the region; " *
+    "its fields are $(join(keys(fields), ", ")), and :cell_volume"))
+feature_rows(fields::NamedTuple, m, n) = throw(ArgumentError("FeatureBuffer on a patch: a feature is a name, got $n"))
+
 # NEW SECTION: binding the data
 
 # per-cell sums and counts shared by the cell hooks of one field's BCs
@@ -135,20 +161,21 @@ Adapt.@adapt_structure CellGather
 CellGather(mesh) = (z() = KernelAbstractions.zeros(KernelAbstractions.get_backend(mesh.boundary_cellsID),
     value_type(mesh), length(mesh.cells)); CellGather(z(), z()))
 
-# each field's BCs with their data: dependencies resolved by field name, setup storage and the cell gather
-bind_data(bcs::NamedTuple, fields::NamedTuple, mesh) =
-    NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], fields, mesh, k), keys(bcs)))
-function _bind_data(bcs::Tuple, fields, mesh, name)
+# each field's BCs with their data: dependencies resolved by field name (scoped as the model of `models` that owns the
+# field), setup storage and the cell gather
+bind_data(bcs::NamedTuple, fields::NamedTuple, mesh, models=nothing) =
+    NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], fields, mesh, k, field_owner(models, k)), keys(bcs)))
+function _bind_data(bcs::Tuple, fields, mesh, name, owner)
     gather = any(has_cell_hook, bcs) ? CellGather(mesh) : nothing
-    map(bc -> _bind_data(bc, fields, mesh, name, gather), bcs)
+    map(bc -> _bind_data(bc, fields, mesh, name, owner, gather), bcs)
 end
-_bind_data(bcs, fields, mesh, name) = bcs
+_bind_data(bcs, fields, mesh, name, owner) = bcs
 
-function _bind_data(bc, fields, mesh, name, gather)
+function _bind_data(bc, fields, mesh, name, owner, gather)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
-    deps = reads(bc)
-    storage = setup(bc, PatchView(mesh, bc))
+    deps = map(d -> scoped_name(owner, d), reads(bc))
+    storage = map(s -> bind_storage(s, fields, owner), setup(bc, PatchView(mesh, bc)))
     hooks = has_cell_hook(bc) ? (; gather) : (;)
     isempty(deps) && isempty(storage) && isempty(hooks) && return bc
     label = "$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name`"
@@ -174,11 +201,15 @@ end
 _needs_data(bc) = !isempty(dependencies(bc)) || has_cell_hook(bc) ||
     which(setup, Tuple{typeof(bc),Any}) !== which(setup, Tuple{AbstractBoundary,Any})
 
-# a BC with data is applied in launches of its own; the others share one kernel
-depends(bc) = !(patch_data(bc) isa Nothing)
+# a BC whose law reads its data is applied in launches of its own; the others share one kernel, without their data
+# (read by the cell hooks only), so its arguments do not grow
+law_reads_data(::Type{<:AbstractBoundary}) = true
+law_reads_data(bc) = law_reads_data(typeof(bc))
+depends(bc) = !(patch_data(bc) isa Nothing) && law_reads_data(bc)
 shared(::Tuple{}) = ()
 shared(t::Tuple) = (_shared(first(t))..., shared(Base.tail(t))...)
-@inline _shared(bc) = depends(bc) ? () : (_unbound(bc),)
+@inline _shared(bc) = depends(bc) ? () : (_law_view(bc),)
+@inline _law_view(bc) = patch_data(bc) isa Nothing ? _unbound(bc) : (@set bc.patch = BoundPatch(patch_index(bc), patch_faces(bc)))
 # the type-level part of check_bound, at every launch: free for a BC without dependencies
 @inline _unbound(bc) = isempty(dependencies(bc)) ? bc : throw(ArgumentError(
     "$(nameof(typeof(bc))) on patch $(patch_index(bc)) reads fields it was not bound to; see `bind_data`"))
@@ -244,10 +275,10 @@ cell_average!(values, hook, BCs, mesh) = false
 
 function _gather!(sums, counts, hook, bc, mesh)
     n = length(patch_cell_table(bc).cells)
-    n == 0 || launch!(_gather_kernel!, n, sums, counts, hook, bc, mesh.faces)
+    n == 0 || launch!(_gather_hook!, n, sums, counts, hook, bc, mesh.faces)
 end
 
-@kernel function _gather_kernel!(sums, counts, hook, bc, faces)
+@kernel function _gather_hook!(sums, counts, hook, bc, faces)
     j = @index(Global)
     @inbounds begin
         table = patch_cell_table(bc)
@@ -265,12 +296,12 @@ end
 end
 
 function _average!(values, sums, counts, bc, mesh)
-    isempty(patch_faces(bc)) || launch!(_average_kernel!, length(patch_faces(bc)), values, sums, counts,
+    isempty(patch_faces(bc)) || launch!(_average_hook!, length(patch_faces(bc)), values, sums, counts,
         mesh.boundary_cellsID, first(patch_faces(bc)))
 end
 
 # the write is the same from every face of a cell; a cell without a contribution keeps its value
-@kernel function _average_kernel!(values, sums, counts, boundary_cellsID, start)
+@kernel function _average_hook!(values, sums, counts, boundary_cellsID, start)
     i = @index(Global)
     @inbounds begin
         cID = boundary_cellsID[i + start - 1]
@@ -300,7 +331,7 @@ function cell_constraints!(eqn, BCs::Tuple, mesh)
     _gather(ConstraintHook(), BCs) === nothing && return nothing
     A, b = _A(eqn), _b(eqn, nothing)
     _each_hook(ConstraintHook(), BCs) do bc
-        isempty(patch_faces(bc)) || launch!(_fix_row_kernel!, length(patch_faces(bc)),
+        isempty(patch_faces(bc)) || launch!(_fix_row!, length(patch_faces(bc)),
             _rowptr(A), _nzval(A), eqn.equation.diag_nz, b, mesh.boundary_cellsID, first(patch_faces(bc)))
     end
     cell_average!(b, ConstraintHook(), BCs, mesh)
@@ -309,7 +340,7 @@ end
 cell_constraints!(eqn, BCs, mesh) = nothing
 
 # every face of a cell writes the same row
-@kernel function _fix_row_kernel!(rowptr, nzval, diag_nz, b, boundary_cellsID, start)
+@kernel function _fix_row!(rowptr, nzval, diag_nz, b, boundary_cellsID, start)
     i = @index(Global)
     @inbounds begin
         cID = boundary_cellsID[i + start - 1]

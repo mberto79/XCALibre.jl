@@ -30,8 +30,4 @@ struct DirichletFunction{P,V} <: AbstractDirichlet
 end
 units(::Type{<:DirichletFunction}) = (value=SI.of_field,)
 
-adapt_value(value::XCALibreUserFunctor, mesh) = begin
-    value
-end
-
 @inline boundary_law(bc::DirichletFunction, face, data, step) = Value(bc.value(face.centre, step.time, face.patch_index))

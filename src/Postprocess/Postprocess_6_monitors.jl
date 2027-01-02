@@ -1,4 +1,4 @@
-export ForceCoefficients, YPlus, Courant, FlowRate, MassBalance, FieldMinMax, VolumeAverage, MomentumFlux
+export ForceCoefficients, YPlus, FlowRate, MassBalance, FieldMinMax, VolumeAverage, MomentumFlux
 
 # NEW SECTION. Force coefficients
 
@@ -49,6 +49,7 @@ function row(m::ForceCoefficients, region)
     F = pressure + viscous
     (Cd=(F ⋅ m.drag)/q, Cl=(F ⋅ m.lift)/q, Cm=(moment ⋅ (m.drag × m.lift))/(q*m.lref))
 end
+row_units(::ForceCoefficients, region) = (Cd=SI.dimensionless, Cl=SI.dimensionless, Cm=SI.dimensionless)
 
 # NEW SECTION. Wall and cell numbers
 
@@ -57,7 +58,9 @@ end
 
 Monitor of the minimum, area-weighted mean and maximum `y⁺ = δ u_τ / ν` on the wall `patch`: `δ` the distance
 from the wall face to its cell centre, `u_τ = √|τ_w|` from the tangential part of the viscous stress of
-[`wall_shear_stress`](@ref). Columns `min`, `mean`, `max`; series `postProcessing/yplus_<patch>.csv`.
+[`wall_shear_stress`](@ref). Columns `min`, `mean`, `max`; series `postProcessing/yplus_<patch>.csv`. The values of
+its last row on the patch are written with the results as the wall field `yplus` (OpenFOAM: patch values of one
+`yplus` field for every `YPlus` patch; VTK: `<results>_yplus_<patch>.vtp`).
 """
 struct YPlus{E,S,B,N,O,W} <: AbstractMonitor
     patch::Symbol
@@ -70,48 +73,26 @@ struct YPlus{E,S,B,N,O,W} <: AbstractMonitor
 end
 YPlus(patch::Symbol; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV()) =
     YPlus(patch, every, start, stop, name, format, nothing)
-setup(m::YPlus, region) = YPlus(m.patch, m.every, m.start, m.stop, m.name, m.format, _force_inputs(region, nothing; bound=true))
+setup(m::YPlus, region) = YPlus(m.patch, m.every, m.start, m.stop, m.name, m.format,
+    (; _force_inputs(region, nothing; bound=true)..., last=Ref{Any}(nothing)))
 update!(::YPlus, region) = nothing
+outputs(m::YPlus) = m.state.last[] === nothing ? () : (:yplus => m.state.last[],)
 function row(m::YPlus, region)
     s = m.state
     τ = _traction(s, region, m.patch, _patch_bc(s.bcs, boundary_index(s.boundary_info, m.patch)))
     τf, i0, nu = τ.values, first(τ.faces) - 1, s.nu
     yplus = PatchField(region, m.patch, (fID, d) -> (t = τf[fID - i0]; n = d.faces.normal[fID];
-        d.faces.delta[fID]*sqrt(norm(t - (t ⋅ n)*n))/nu[d.owner[fID]]))
+        d.faces.delta[fID]*sqrt(norm(tangential(t, n)))/nu[d.owner[fID]]))
+    s.last[] = yplus
     (min=_extreme(region, min, yplus.values), mean=surface_average(yplus), max=_extreme(region, max, yplus.values))
 end
+
+row_units(::YPlus, region) = (min=SI.dimensionless, mean=SI.dimensionless, max=SI.dimensionless)
 
 # min or max over ranks; a rank without values gives the neutral value
 _extreme(region, op, v) = allreduce(region, op, isempty(v) ? _neutral(op, eltype(v)) : reduce(op, v))
 _neutral(::typeof(min), T) = typemax(T)
 _neutral(::typeof(max), T) = typemin(T)
-
-"""
-    Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
-
-Monitor of the maximum and volume-weighted mean cell Courant number `|U| Δt / Δx`, with `Δx = V^(1/d)` (the
-convective criterion of `Adaptive` time steps). Columns `max`, `mean`; series `postProcessing/courant.csv`.
-"""
-struct Courant{E,S,B,N,O} <: AbstractMonitor
-    every::E
-    start::S
-    stop::B
-    name::N
-    format::O
-end
-Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV()) = Courant(every, start, stop, name, format)
-update!(::Courant, region) = nothing
-function row(::Courant, region)
-    m = mesh(region)
-    U, cells, dt = _region_field(region, :U), m.cells, region.clock.dt
-    d = _mesh_dim(m)
-    range = 1:n_owned_cells(m)
-    Co = patch_values(c -> norm(U[c])*dt/_cell_length(cells[c].volume, d), range, m.faces.area)
-    V = allreduce_sum(region, patch_sum(c -> cells[c].volume, range, m.faces.area))
-    (max=_extreme(region, max, Co), mean=allreduce_sum(region, patch_sum(c -> Co[c]*cells[c].volume, range, Co))/V)
-end
-
-_cell_length(V, d) = d == 2 ? sqrt(V) : V^(one(V)/3)
 
 # NEW SECTION. Flow through patches
 
@@ -134,6 +115,7 @@ FlowRate(patch::Symbol; every=Iterations(1), start=nothing, stop=nothing, name=n
     FlowRate(patch, every, start, stop, name, format)
 update!(::FlowRate, region) = nothing
 row(m::FlowRate, region) = (flow=_flow(region, m.patch),)
+row_units(::FlowRate, region) = (flow=field_units(region, :mdotf),)
 _flow(region, patch) = surface_integral(region, patch, (fID, d) -> one(eltype(d.faces.area)); weight=MassFlux())
 
 """
@@ -160,6 +142,7 @@ function row(m::MassBalance, region)
     flows = map(p -> _flow(region, p), m.patches)
     NamedTuple{(m.patches..., :total)}((flows..., sum(flows)))
 end
+row_units(m::MassBalance, region) = NamedTuple{(m.patches..., :total)}(map(_ -> field_units(region, :mdotf), (m.patches..., :total)))
 
 """
     MomentumFlux(patch; p_ref=0, rho=nothing, every=Iterations(1), start=nothing, stop=nothing, name=nothing,
@@ -202,6 +185,7 @@ function row(m::MomentumFlux, region)
     end)
     (x=F[1], y=F[2], z=F[3])
 end
+row_units(::MomentumFlux, region) = (x=SI.force, y=SI.force, z=SI.force)
 
 # NEW SECTION. Field extremes and averages
 
@@ -232,6 +216,7 @@ function row(m::FieldMinMax, region)
     names = Tuple(Symbol(n, s) for n ∈ m.field for s ∈ (:_min, :_max))
     NamedTuple{names}(Tuple(x for v ∈ vals for x ∈ v))
 end
+row_units(m::FieldMinMax, region) = merge(map(n -> (d = field_units(region, n); NamedTuple{(Symbol(n, :_min), Symbol(n, :_max))}((d, d))), m.field)...)
 _magnitude(x::Number) = x
 _magnitude(x::SVector) = norm(x)
 
@@ -256,5 +241,6 @@ function row(m::VolumeAverage, region)
     parts = map(n -> _averaged(n, volume_average(region, n)), m.field)
     merge(parts...)
 end
+row_units(m::VolumeAverage, region) = merge(map(n -> _units_of(region, n, x -> _averaged(n, x)), m.field)...)
 _averaged(n, x::Number) = NamedTuple{(n,)}((x,))
 _averaged(n, x::AbstractVector) = NamedTuple{(Symbol(n, :_x), Symbol(n, :_y), Symbol(n, :_z))}(Tuple(x))

@@ -1,10 +1,12 @@
 using XCALibre
-using LinearAlgebra
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 grid = "rotating_flatPlate.unv"
 mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
+
+# the rotating zone: a cell group, here the cells within 0.2 m of the rotor axis
+add_cellgroup!(mesh, :rotor_zone, Circle([0.0, 0.0], 0.2))
 @test typeof(mesh) <: Mesh2
 
 backend = CPU(); workgroup = 1024
@@ -14,8 +16,9 @@ nu = 1e-3
 u_mag = 0.0
 velocity = [u_mag, 0.0, 0.0]
 
+# the zone rotates at omega (rad/s) about the axis
 omega, x0, rotaxis = 10, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]
-zone = RotatingZone(:rotor_zone; omega, axis=rotaxis, origin=x0, radius_outer=0.2)
+zone = RotatingZone(:rotor_zone; omega, axis=rotaxis, origin=x0)
 
 model = Physics(
     time = Steady(),
@@ -68,31 +71,16 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(300)), workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(300)), workgroup = workgroup, progress = false,
+    monitors = (CylindricalVelocity(:U; axis=rotaxis, origin=x0),)))
 
 MRFCell = 2000 
 inertialCell = 10
 
-mask = sim.region.models.sources.U[1].global_mask
-@test mask[MRFCell] == 1.0
-@test mask[inertialCell] == 0.0
+zone_cells = cellgroup(mesh, :rotor_zone)
+@test MRFCell ∈ zone_cells && inertialCell ∉ zone_cells
 
-U = sim[:U]
-mesh = mesh_dev
-cells = mesh.cells
-
-Up = VectorField(mesh)
-
-for i ∈ eachindex(Up.x.values)
-    r = cells[i].centre - x0
-    r_norm = r./norm(r)
-    tang = r_norm × rotaxis
-    Up.x.values[i] = U[i] ⋅ r_norm
-    Up.z.values[i] = U.z.values[i]
-    Up.y.values[i] = -(U[i] ⋅ tang)
-end
-
-maxval = maximum(Up.x.values)
+maxval = maximum(sim[:Up].x.values)
 
 @test maxval < 0.8 # outward velocity tends to 0 with convergence; bound re-baselined at 300 iterations
 @test sim.log.Ux.initial_residual[end] < 1e-2*maximum(sim.log.Ux.initial_residual) # 420x below the peak at 300 iterations

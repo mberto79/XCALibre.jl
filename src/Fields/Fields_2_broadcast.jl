@@ -11,7 +11,8 @@ Base.broadcastable(f::AbstractField) = f
 Broadcast.materialize!(dest::AbstractField, bc::Broadcast.Broadcasted) = _field_broadcast!(dest, bc)
 Broadcast.materialize!(dest::AbstractField, x) = _field_broadcast!(dest, Broadcast.broadcasted(identity, x))
 
-function _field_broadcast!(dest, bc)
+function _field_broadcast!(dest, bc0)
+    bc = _unref(bc0)
     _check_lengths(length(dest), bc)
     foreach_cell(dest) do i
         @inbounds dest[i] = _bceval(bc, i)
@@ -19,13 +20,29 @@ function _field_broadcast!(dest, bc)
     dest
 end
 
+# a Ref-wrapped argument (a constant vector, the function and Val of a literal power x^2) as one value for every index,
+# immutable so a kernel captures it
+struct Uniform{T}
+    value::T
+end
+Adapt.@adapt_structure Uniform
+# a type argument (`convert.(Float32, φ)`) as a field-free struct: a `Type` field is not isbits
+struct UniformType{T} end
+Uniform(::Type{T}) where T = UniformType{T}()
+_unref(bc::Broadcast.Broadcasted) = Broadcast.Broadcasted(bc.style, bc.f, map(_unref, bc.args), bc.axes)
+_unref(x::Base.RefValue) = Uniform(x[])
+_unref(x) = x
+
 @inline _bceval(x::Number, i) = x
+@inline _bceval(x::Uniform, i) = x.value
+@inline _bceval(::UniformType{T}, i) where T = T
 @inline _bceval(bc::Broadcast.Broadcasted, i) = bc.f(_bcargs(bc.args, i)...)
 @inline _bceval(x, i) = @inbounds x[i]
 @inline _bcargs(args::Tuple, i) = (_bceval(first(args), i), _bcargs(Base.tail(args), i)...)
 @inline _bcargs(::Tuple{}, i) = ()
 
-_check_lengths(n, x::Number) = nothing
+_check_lengths(n, x::Union{Number,Uniform,UniformType}) = nothing
+_check_lengths(n, x::Union{ConstantScalar,ConstantVector}) = nothing
 _check_lengths(n, bc::Broadcast.Broadcasted) = foreach(a -> _check_lengths(n, a), bc.args)
 _check_lengths(n, x) = length(x) == n ||
     throw(DimensionMismatch("field broadcast over $n entries meets an argument of length $(length(x))"))

@@ -10,12 +10,13 @@ import XCALibre.Mesh: wall_normal_distance
 @inline wall_normal_distance(face::BoundaryFace) = face.delta
 
 # parallel velocity difference over the wall distance
-sngrad(Ui, Uw, delta, normal) = (Udiff = Ui - Uw; (Udiff - (Udiff⋅normal)*normal)/delta)
+sngrad(Ui, Uw, delta, normal) = tangential(Ui - Uw, normal)/delta
 
 # NEW SECTION: KWallFunction, the production in the wall cell
 
 dependencies(::Type{<:KWallFunction}) = (rho=:rho, U=:U, Uf=:Uf, k=:k, nu=:nu)
 @inline boundary_law(bc::KWallFunction, face, data, step) = Gradient(0)
+law_reads_data(::Type{<:KWallFunction}) = false
 
 @inline function cell_source(bc::KWallFunction, ::Production, face, data)
     (; kappa, cmu, E, yPlusLam) = bc.value
@@ -34,6 +35,7 @@ end
 
 dependencies(::Type{<:OmegaWallFunction}) = (k=:k, nu=:nu)
 @inline boundary_law(bc::OmegaWallFunction, face, data, step) = LaggedValue()
+law_reads_data(::Type{<:OmegaWallFunction}) = false
 
 @inline function cell_constraint(bc::OmegaWallFunction, face, data)
     (; kappa, beta1, cmu, yPlusLam) = bc.value
@@ -66,7 +68,7 @@ dependencies(::Type{<:NutMixingLengthWallFunction}) = (U=:U, nu=:nu)
     delta = wall_normal_distance(face)
     nuc = data.nu[cID]
     Ucell = data.U[cID]
-    U_tang_mag = mag(Ucell - (Ucell ⋅ n) * n)
+    U_tang_mag = mag(tangential(Ucell, n))
     u_tau = sqrt(nuc * U_tang_mag / delta + T(1e-20))
     for _ in 1:10
         yp  = u_tau * delta / nuc

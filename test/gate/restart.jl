@@ -15,7 +15,7 @@ const EXTRA = [
     "piso_bdf2" => (cell(incompressible, 0, (transient=true, time_scheme=BDF2())), K0, nothing),
     "piso_komega_cn" => (cell(incompressible, 0, (turbulence=KOmega(), transient=true, time_scheme=CrankNicolson())), K0, nothing),
     "piso_adaptive" => (cell(incompressible, 0, (transient=true, dt=Adaptive(initial=2e-4, max_courant=0.3))), K0, nothing),
-    "cpiso_bdf2" => (cell(compressible, 0, (time_scheme=BDF2(),); distributed=false), K0, nothing),
+    "cpiso_bdf2" => (cell(compressible, 0, (time_scheme=BDF2(),)), K0, nothing),
     "godunov_lts" => (cell(godunov, 0, (dt=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=6),)), K0, nothing),
     "godunov_forces" => (cell(godunov, 0), K0, (Forces(:bottom; every=Iterations(2)),)),
     "simple_amg" => (cell(incompressible, 0, (p_preconditioner=AMG(),)), K0, nothing),
@@ -129,7 +129,7 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l �
     end
 end
 
-@testset "restart checks the manifest: another mesh or a missing field is an error naming it; changed numerics are logged" begin
+@testset "restart checks the manifest: another mesh or a missing field is an error naming it; changed numerics are logged; the flux is oriented" begin
     cells = Dict(CELLS)
     write1(name) = finish!(step!(start_run!(case_on(cells[name], 1, nothing; checkpoint=Checkpoint(every=Iterations(1)),
         overwrite=true))))
@@ -140,6 +140,8 @@ end
         @test occursin(is_distributed(TB) ? "another mesh (cells:" : "another mesh (cells: 72 there, 144 here)",
             msg(() -> restart("heat_transient_tri")))
         write1("simple_laminar")
+        oriented(f) = occursin("oriented", read(part(joinpath("1", f)), String)) # as OpenFOAM reads a flux
+        @test oriented("phi") && !oriented("U")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
         @test restart("simple_orthogonal").clock.step == 1
         is_distributed(TB) && D.MPI.Comm_rank(TB.comm) != 0 ||
@@ -205,7 +207,7 @@ end
     end
 end
 
-# NEW SECTION: restart from decomposed OpenFOAM output (distributed, 3D only), no time history: one Euler step, logged
+# NEW SECTION: restart from OpenFOAM output (serial or decomposed), no time history: one Euler step, logged
 # resumed at K, the run retraces the straight run's last K steps: the time path (PISO) and turbulence fields (SST);
 # the resumed run never ran steps 1:K
 const BOX = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), jitter=0.1)
@@ -232,22 +234,37 @@ function restart_case(; transient, sst, iterations, every)
     model, config, (; runtime=Runtime(; iterations, dt=transient ? 2e-4 : nothing), output=Output(; format=OpenFOAM(), every))
 end
 
-if is_distributed(TB)
-    @testset "restart retraces the straight run: $name" for (name, transient, sst) ∈ (("PISO", true, false),
-            ("SIMPLE k-omega SST", false, true))
-        K, N = 4, 8
-        cd(shared_dir()) do
-            straight = run!(bound(restart_case(; transient, sst, iterations=N, every=Iterations(K))))
-            resumed = run!(bound(restart_case(; transient, sst, iterations=N, every=nothing);
-                restart=transient ? round(K*2e-4; digits=8) : K)) # restart=<time> of OpenFOAM output
-            @test resumed.clock.step == N && resumed.log.p.step == K+1:N
+# on the GPU one row per reader (cell and face fields): its sums run in another order, so the rows agree to round-off
+@testset "restart from OpenFOAM output retraces the straight run, FromFile starts from it: $name" for (name, transient, sst) ∈
+        (TB.name === :cuda ? (("PISO", true, false),) : (("PISO", true, false), ("SIMPLE k-omega SST", false, true)))
+    K, N = 4, 8
+    cd(shared_dir()) do
+        straight = run!(bound(restart_case(; transient, sst, iterations=N, every=Iterations(K))))
+        resumed = run!(bound(restart_case(; transient, sst, iterations=N, every=nothing);
+            restart=transient ? round(K*2e-4; digits=8) : K)) # restart=<time> of OpenFOAM output
+        @test resumed.clock.step == N && resumed.log.p.step == K+1:N
+        m = straight.region.domain
+        cells(sim, n) = host_cells(TB, m, sim[n])
+        same(a, b) = TB.name === :cuda ? isapprox(a, b; rtol=1e-8) : a == b
+        if TB.name === :cuda
+            @test all(n -> same(cells(resumed, n), cells(straight, n)), (:U, :p))
+        else
             @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N]
             # the flow's face flux is filled by the restart only; the algorithm's is compared below
             solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf,)})
             @test isequal(solution(resumed), solution(straight))
             @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
-            D.MPI.Comm_rank(TB.comm) == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))
         end
+        rank = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
+        rank == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))
+        # FromFile in 3D: the fields of the last output
+        part = is_distributed(TB) ? joinpath("results", "processor$rank") : "results"
+        last_time = argmax(d -> something(tryparse(Float64, d), -Inf), readdir(part))
+        model, config, kw = restart_case(; transient, sst, iterations=N, every=nothing)
+        from = FromFile(abspath(joinpath("results", last_time)))
+        started = cd(() -> Simulation(model, Configuration(; config.solvers, config.schemes, config.time, config.boundaries,
+            initial=from); kw...), shared_dir()) # a new run, in its own directory
+        @test all(n -> same(cells(started, n), cells(straight, n)), (:U, :p))
     end
 end
 

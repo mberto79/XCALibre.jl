@@ -75,7 +75,7 @@ end
 
 # Restriction rc[coarse_pos[g]] = (Σ_{k in aggregate g} r[k]) / sqrt(w_g). One thread per aggregate.
 # coarse_pos maps aggregate id g (this level) to the child level's permuted row position.
-@kernel function _amg_matrix_free_restrict_kernel!(rc, @Const(r), @Const(agg_offsets),
+@kernel function _amg_matrix_free_restrict!(rc, @Const(r), @Const(agg_offsets),
                                               @Const(inv_sqrt_w), @Const(coarse_pos))
     g = @index(Global)
     T = eltype(rc)
@@ -88,7 +88,7 @@ end
 end
 
 # Prolongation x[k] += xc[coarse_pos[g(k)]] / sqrt(w). One thread per fine row (additive correction).
-@kernel function _amg_matrix_free_prolong_add_kernel!(x, @Const(xc), @Const(row_macro),
+@kernel function _amg_matrix_free_prolong_add!(x, @Const(xc), @Const(row_macro),
                                              @Const(inv_sqrt_w), @Const(coarse_pos))
     k = @index(Global)
     @inbounds begin
@@ -101,7 +101,7 @@ end
 # A_l·x = R…R·A_0·P…P applied exactly with one fine SpMV, so A_1…A_k are never stored; gated to the top `fused_top` levels.
 
 # Overwrite prolongation y[k] = xc[coarse_pos[g(k)]] / sqrt(w) (the chain needs set, not the += variant).
-@kernel function _amg_matrix_free_prolong_set_kernel!(x, @Const(xc), @Const(row_macro),
+@kernel function _amg_matrix_free_prolong_set!(x, @Const(xc), @Const(row_macro),
                                              @Const(inv_sqrt_w), @Const(coarse_pos))
     k = @index(Global)
     @inbounds begin
@@ -111,13 +111,13 @@ end
 end
 
 # r[i] = b[i] - r[i] (turn a stored A·x into the residual b - A·x in place).
-@kernel function _amg_residual_in_place_kernel!(r, @Const(b))
+@kernel function _amg_residual_in_place!(r, @Const(b))
     i = @index(Global)
     @inbounds r[i] = b[i] - r[i]
 end
 
 # Weighted-Jacobi correction x[i] += omega·invdiag[i]·r[i] (matrix-free: r is b - A·x precomputed).
-@kernel function _amg_jacobi_correction_kernel!(x, @Const(r), @Const(invdiag), omega)
+@kernel function _amg_jacobi_correction!(x, @Const(r), @Const(invdiag), omega)
     i = @index(Global)
     @inbounds x[i] += omega * invdiag[i] * r[i]
 end
@@ -245,7 +245,7 @@ end
 
 _mf_coarse_smooth!(::Jacobi, lv, k) = smooth_level!(lv, lv.rhs, k)
 _mf_coarse_smooth!(s::Chebyshev, lv, k) = _chebyshev_sweeps!(lv, s, lv.rhs, k, lv.r, (r, x, b) ->
-    launch!(_amg_csr_residual_kernel!, lv.n, r, _rowptr(lv.A), _colval(lv.A), _nzval(lv.A), x, b))
+    launch!(_amg_csr_residual!, lv.n, r, _rowptr(lv.A), _colval(lv.A), _nzval(lv.A), x, b))
 
 # NativeAMG(coarse=Iterative(...)): Jacobi-preconditioned Krylov on the device coarsest level
 struct _MFKrylovCoarse{K,L}
@@ -260,10 +260,13 @@ function _mf_coarse!(st, c::_MFKrylovCoarse)
     lv.x === st.coarse_x || (st.coarse_x .= lv.x)
 end
 
+# a host array on `backend`: a copy on the CPU
+_on_backend(to, v) = to isa CPU ? copy(v) : Adapt.adapt(to, v)
+
 # a coarsest level sharing the refreshed coarsest CSR, for smoother and Krylov coarse solves; its x and rhs
 # are st.coarse_x/coarse_rhs when the precisions match (refresh uses rhs as scratch, never mid-cycle)
 function _mf_coarsest_level(A, backend, ::Type{T}, smoother, st) where {T}
-    dev(v) = backend isa CPU ? copy(v) : Adapt.adapt(backend, v)
+    dev = Base.Fix1(_on_backend, backend)
     n = _m(A); di = dev(_diag_index(AMGMatrixCSR(Array(_rowptr(A)), Array(_colval(A)), Array(_nzval(A)), n, n)))
     z() = dev(zeros(T, n)); e = dev(Int32[])
     own(v) = eltype(v) === T ? v : z()
@@ -295,7 +298,7 @@ end
 # after a coarse refresh: new diagonal (and eigenvalue for smoothers) of the coarsest level
 _refresh_mf_coarse!(c, warm=true) = nothing
 function _refresh_mf_coarse!(lv::MatrixFreeLevel)
-    launch!(_amg_invdiag_kernel!, lv.n, lv.invdiag, _nzval(lv.A), lv.diag_index)
+    launch!(_amg_invdiag!, lv.n, lv.invdiag, _nzval(lv.A), lv.diag_index)
 end
 function _refresh_mf_coarse!(c::_MFSmoothedCoarse, warm=true)
     lv = c.level; T = eltype(lv.x)
@@ -358,7 +361,7 @@ function build_matrix_free_hierarchy(A, merge_levels::Integer, backend; pre::Int
     end
 
     fused_top = clamp(Int(fused_top), 0, M - 1)  # level 1 (fine A_0) is never matrix-free
-    dev(v) = backend isa CPU ? copy(v) : Adapt.adapt(backend, v)
+    dev = Base.Fix1(_on_backend, backend)
     TI = eltype(_rowptr(Am))
     empty_csr(n) = AMGMatrixCSR(dev(TI[]), dev(TI[]), dev(T[]), n, n)
     levels = MatrixFreeLevel[]
@@ -403,7 +406,7 @@ function smooth_level!(lv::MatrixFreeLevel, rhs, k::Int)
     rp, cv, nz = _rowptr(lv.A), _colval(lv.A), _nzval(lv.A)
     src, dst = lv.x, lv.tmp
     for _ in 1:k
-        launch!(_amg_jacobi_step_kernel!, lv.n, dst, src, rhs, rp, cv, nz,
+        launch!(_amg_jacobi_step!, lv.n, dst, src, rhs, rp, cv, nz,
                             lv.invdiag, lv.omega)
         src, dst = dst, src
     end
@@ -421,17 +424,17 @@ function apply_fused_operator!(out_l, st::MatrixFreeHierarchy, l::Int, x_l, cy, 
     copyto!(view(cur, 1:nl), view(x_l, 1:nl))
     for j in (l - 1):-1:1                                   # prolong chain level l -> fine
         lv = st.levels[j]
-        launch!(_amg_matrix_free_prolong_set_kernel!, lv.n, oth, cur,
+        launch!(_amg_matrix_free_prolong_set!, lv.n, oth, cur,
                             lv.row_macro, lv.inv_sqrt_w, lv.coarse_pos)
         cur, oth = oth, cur
     end
     A1 = st.levels[1].A                                     # the one materialized fine SpMV
-    launch!(_amg_csr_matvec_kernel!, st.levels[1].n, oth,
+    launch!(_amg_csr_matvec!, st.levels[1].n, oth,
                         _rowptr(A1), _colval(A1), _nzval(A1), cur)
     cur, oth = oth, cur
     for j in 1:(l - 1)                                      # restrict chain fine -> level l
         lv = st.levels[j]
-        launch!(_amg_matrix_free_restrict_kernel!, lv.n_coarse, oth, cur,
+        launch!(_amg_matrix_free_restrict!, lv.n_coarse, oth, cur,
                             lv.agg_offsets, lv.inv_sqrt_w, lv.coarse_pos)
         cur, oth = oth, cur
     end
@@ -444,8 +447,8 @@ function smooth_fused_level!(st::MatrixFreeHierarchy, l::Int, rhs, k::Int, cy, c
     lv = st.levels[l]
     for _ in 1:k
         apply_fused_operator!(lv.r, st, l, lv.x, cy, cz)
-        launch!(_amg_residual_in_place_kernel!, lv.n, lv.r, rhs)
-        launch!(_amg_jacobi_correction_kernel!, lv.n, lv.x, lv.r, lv.invdiag, lv.omega)
+        launch!(_amg_residual_in_place!, lv.n, lv.r, rhs)
+        launch!(_amg_jacobi_correction!, lv.n, lv.x, lv.r, lv.invdiag, lv.omega)
     end
     return lv.x
 end
@@ -457,10 +460,10 @@ function _mf_residual!(st::MatrixFreeHierarchy, l::Int, r, x, rhs, cy, cz)
     lv = st.levels[l]
     if is_fused_level(st, l)
         apply_fused_operator!(r, st, l, x, cy, cz)
-        launch!(_amg_residual_in_place_kernel!, lv.n, r, rhs)
+        launch!(_amg_residual_in_place!, lv.n, r, rhs)
     else
         A = lv.A
-        launch!(_amg_csr_residual_kernel!, lv.n, r, _rowptr(A), _colval(A), _nzval(A), x, rhs)
+        launch!(_amg_csr_residual!, lv.n, r, _rowptr(A), _colval(A), _nzval(A), x, rhs)
     end
     return r
 end
@@ -485,12 +488,12 @@ function _chebyshev_sweeps!(lv::MatrixFreeLevel, s::Chebyshev, rhs, k, r, residu
     for _ in 1:k
         alpha = inv(center)
         residual!(r, lv.x, rhs)
-        launch!(_amg_chebyshev_first_step_kernel!, lv.n, lv.x, lv.dir, r, lv.invdiag, alpha)
+        launch!(_amg_chebyshev_first_step!, lv.n, lv.x, lv.dir, r, lv.invdiag, alpha)
         for _ in 2:s.degree
             beta = (T(0.5) * radius * alpha)^2
             alpha = inv(center - beta / alpha)
             residual!(r, lv.x, rhs)
-            launch!(_amg_chebyshev_step_kernel!, lv.n, lv.x, lv.dir, r, lv.invdiag, alpha, beta)
+            launch!(_amg_chebyshev_step!, lv.n, lv.x, lv.dir, r, lv.invdiag, alpha, beta)
         end
     end
     return lv.x
@@ -522,20 +525,20 @@ function apply_scaled_coarse_correction!(st::MatrixFreeHierarchy, l::Int, child_
     lv = st.levels[l]
     T = eltype(lv.x)
     c = lv.tmp
-    launch!(_amg_matrix_free_prolong_set_kernel!, lv.n, c, child_x,
+    launch!(_amg_matrix_free_prolong_set!, lv.n, c, child_x,
                         lv.row_macro, lv.inv_sqrt_w, lv.coarse_pos)
     if is_fused_level(st, l)
         apply_fused_operator!(lv.sc, st, l, c, cy, cz)                                      # Ac
     else
         rp, cv, nz = _rowptr(lv.A), _colval(lv.A), _nzval(lv.A)
-        launch!(_amg_csr_matvec_kernel!, lv.n, lv.sc, rp, cv, nz, c)          # Ac
+        launch!(_amg_csr_matvec!, lv.n, lv.sc, rp, cv, nz, c)          # Ac
         # level 1's lv.r aliases the matfree chain scratch cz; with fused levels above it is stale by
         # the time the up-sweep reaches l=1, so recompute (cz is free here: deeper levels are done)
         l == 1 && st.fused_top > 0 &&
-            launch!(_amg_csr_residual_kernel!, lv.n, lv.r, rp, cv, nz, lv.x, lv.rhs)
+            launch!(_amg_csr_residual!, lv.n, lv.r, rp, cv, nz, lv.x, lv.rhs)
     end
     sf = _amg_scale_factor(T(dot(lv.r, c)), T(dot(c, lv.sc)))
-    launch!(_amg_axpy_kernel!, lv.n, lv.x, sf, c)
+    launch!(_amg_axpy_at!, lv.n, lv.x, sf, c)
     return lv.x
 end
 
@@ -553,7 +556,7 @@ function matrix_free_cycle!(st::MatrixFreeHierarchy, rhs_dev)
         _mf_smooth!(st, l, lv.rhs, _pre_sweeps(st.sweeps, l), cy, cz)
         _mf_residual!(st, l, lv.r, lv.x, lv.rhs, cy, cz)
         child_rhs = l < M ? st.levels[l + 1].rhs : st.coarse_rhs
-        launch!(_amg_matrix_free_restrict_kernel!, lv.n_coarse, child_rhs, lv.r,
+        launch!(_amg_matrix_free_restrict!, lv.n_coarse, child_rhs, lv.r,
                             lv.agg_offsets, lv.inv_sqrt_w, lv.coarse_pos)
     end
     # coarsest solve (zero-alloc: device GEMV, reusable-buffer host LU, or a device smoother/Krylov)
@@ -565,7 +568,7 @@ function matrix_free_cycle!(st::MatrixFreeHierarchy, rhs_dev)
         if st.scale_correction
             apply_scaled_coarse_correction!(st, l, child_x, cy, cz)
         else
-            launch!(_amg_matrix_free_prolong_add_kernel!, lv.n, lv.x, child_x,
+            launch!(_amg_matrix_free_prolong_add!, lv.n, lv.x, child_x,
                                 lv.row_macro, lv.inv_sqrt_w, lv.coarse_pos)
         end
         # Coarse levels post-smooth against lv.r (the pre-smoothing residual), matching the reference

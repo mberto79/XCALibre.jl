@@ -23,7 +23,7 @@ function update!(m::AbstractAccumulator, region)
     w = Float64(region.clock.dt)
     w > 0 || return nothing # a clock without a step (dt 0) would divide 0 by 0
     W = m.weight[] += w
-    _accumulate!(m, eltype(first(_components(m.mean)).values)(w/W))
+    _accumulate!(m, eltype(first(parts(m.mean)).values)(w/W))
     nothing
 end
 
@@ -32,8 +32,6 @@ _monitor_field(region, m) = Driver.cell_field(m, _source(m), _region_field(regio
 _vector_field(m, φ) = φ isa VectorField ? φ :
     throw(ArgumentError("$(nameof(typeof(m))) reads a vector field; $(m.field) is a $(nameof(typeof(φ)))"))
 
-_components(f::ScalarField) = (f,)
-_components(f::VectorField) = (f.x, f.y, f.z)
 # the field a monitor writes: its name, or the field's name and the suffix of its kind
 _default_name(name, field, suffix) = String(name)
 _default_name(::Nothing, field::Symbol, suffix) = string(field, suffix)
@@ -72,7 +70,7 @@ fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{_source(
 _bound(m::FieldAverage, φ, region) = FieldAverage(m.field, m.name, shared_field(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), φ)
 
 _accumulate!(avg::FieldAverage, α) =
-    foreach((m, x) -> (@. m.values += α*(x.values - m.values)), _components(avg.mean), _components(avg.source))
+    foreach((m, x) -> (@. m.values += α*(x.values - m.values)), parts(avg.mean), parts(avg.source))
 
 outputs(avg::FieldAverage) = (avg.name => avg.mean,)
 accumulated_fields(avg::FieldAverage) = (Symbol(avg.name) => avg.mean,)

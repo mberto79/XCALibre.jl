@@ -58,6 +58,27 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     (; algorithm, schemes, solvers, boundaries, time) = config
     next = Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time, initial=FromSimulation(sim)); kw...)
     @test temperature(TB, next) == ref
+
+    # or from its OpenFOAM output, every field or one; an OpenFOAM case in ASCII reads the same; a 2D run restarts
+    # from its output and retraces the straight one
+    cd(shared_dir()) do
+        output = Output(format=OpenFOAM(), every=Iterations(10))
+        run!(Simulation(model, config; kw..., output))
+        dir = joinpath("results", "2.00000000")
+        for initial ∈ (FromFile(dir), (T=FromFile(dir),))
+            @test temperature(TB, Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time, initial); kw...)) == ref
+        end
+        @test temperature(TB, run!(Simulation(model, config; kw..., output, restart=1.0))) == ref
+        if TB.name === :cpu
+            ascii = mkpath("ascii")
+            write(joinpath(ascii, "T"), "FoamFile\n{\n    format      ascii;\n    class       volScalarField;\n    object      T;\n}\n" *
+                "internalField   nonuniform List<scalar>\n$(length(ref))\n(\n$(join(string.(ref), '\n'))\n)\n;\nboundaryField\n{\n}\n")
+            @test temperature(TB, Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time,
+                initial=FromFile(ascii)); kw...)) == ref
+            @test_throws "FromFile: " Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time,
+                initial=FromFile("nowhere")); kw...)
+        end
+    end
 end
 
 # NEW SECTION: stops
@@ -264,8 +285,35 @@ if TB.name === :cpu
         nut = [DirichletFunction(:left, (c, t, i) -> 2t), Extrapolated(:right), Dirichlet(:bottom, 0.0), Symmetry(:top)]
         sim = Simulation(model, with_boundaries(c; nut); kw...)
         bcs = sim.region.numerics.boundaries
-        XCALibre.Solvers.prime_face_nut!(sim.region.models, bcs, 1.5, sim.region.numerics)
+        XCALibre.Solvers.prime_face_nut!(sim.region.models, bcs, 1.5)
         @test all(==(3.0), Array(sim[:nutf].values)[collect(patch_faces(bcs.nut[1]))])
+    end
+
+    @testset "start-up: derived! makes ν_t unless the case gives it, then ν_eff" begin
+        model, c, kw = incompressible(TB; iterations=1, turbulence=KOmega())
+        with_nut(nut) = Configuration(; c.algorithm, c.schemes, c.solvers, c.boundaries, c.time,
+            initial=(; Base.structdiff(c.initial, (; nut=0))..., (isnothing(nut) ? (;) : (; nut))...))
+        function started(cfg; rebound=false)
+            sim = Simulation(model, cfg; kw...)
+            rebound && rebind!(sim, sim.region.domain) # keeps what the case gave
+            start_run!(sim)
+            r = (host_cells(TB, sim.region.domain, sim[:nut]), maximum(Array(sim.algorithm.nueff.values)))
+            finish!(sim); r
+        end
+        nut, nueff = started(with_nut(3.0); rebound=true)
+        @test all(==(3.0), nut) && nueff ≈ 1e-5 + 3.0
+        nut, nueff = started(with_nut(nothing))
+        @test all(≈(K_IN/W_IN), nut) && nueff ≈ 1e-5 + K_IN/W_IN
+        # per-equation petsc_options name flow and model equations
+        @test Simulation(model, c; kw..., petsc_options=(all="", p="", k="", omega="")) isa Simulation
+        @test_throws "no equation named P" Simulation(model, c; kw..., petsc_options=(P="",))
+    end
+
+    @testset "start-up: he from the T of initialise!" begin
+        sim = initialise!(bound(compressible(TB; iterations=1)), :T, 350.0)
+        start_run!(sim)
+        @test all(≈(1005.0*(350.0 - 288.15)), host_cells(TB, sim.region.domain, sim[:he]))
+        finish!(sim)
     end
 
     # NEW SECTION: mesh changes (serial host meshes only)
@@ -387,11 +435,11 @@ if TB.name === :cpu
     @testset "units: $kind" for (kind, good, si, bad, named) ∈ (
             ("scalar", () -> to_si(Newtonian(nu=15u"mm^2/s"), nothing, "the material").nu, 1.5e-5,
                 () -> to_si(Newtonian(nu=1u"Pa*s"), nothing, "the material"), "the material `nu` is given in Pa s, " *
-                "which is not a unit of m^2*s^-1 (a quantity per unit mass: divide by the density)"),
+                "which is not a unit of m^2/s (a quantity per unit mass: divide by the density)"),
             ("vector", () -> to_si(Dirichlet(:left, [36, 0, 0]u"km/hr"), SI.velocity, "U").value, [10.0, 0, 0],
                 () -> to_si(Dirichlet(:left, [36, 0, 0]u"km"), SI.velocity, "U"), "U `value`"),
             ("vector mixing quantities and numbers", () -> to_si(Box([0, 0, 0]u"mm", [1, 2, 3]u"mm"; inside=1u"m/s"),
-                SI.velocity, "U").hi, [1e-3, 2e-3, 3e-3], () -> to_si(Dirichlet(:left, [1u"m/s", 0, 0]), SI.velocity, "U"),
+                SI.velocity, "U").shape.hi, [1e-3, 2e-3, 3e-3], () -> to_si(Dirichlet(:left, [1u"m/s", 0, 0]), SI.velocity, "U"),
                 "U `value` mixes quantities and bare numbers"),
             ("function", () -> to_si(DirichletFunction(:left, sample), SI.velocity, "U").value, sample,
                 () -> to_si(DirichletFunction(:left, (x, t, i) -> SVector(1, 0, 0)u"m/s"), SI.velocity, "U"),
@@ -410,6 +458,15 @@ if TB.name === :cpu
         @test_throws named bad()
     end
 
+    @testset "units: labels name N and Pa, else base units as a fraction; forces(...; units=true) are quantities" begin
+        @test string.((SI.force, SI.pressure, SI.kinematic_viscosity, SI.dynamic_viscosity, SI.density, SI.dimensionless)) ==
+            ("N", "Pa", "m^2/s", "kg/(m*s)", "kg/m^3", "-")
+        sim = cd(() -> run!(bound(incompressible(TB; iterations=1))), mktempdir())
+        F, Fq = forces(sim, :bottom), forces(sim, :bottom; units=true)
+        @test unit(Fq.viscous[1]) == u"N" && unit(Fq.moment[1]) == u"N*m" && ustrip.(Fq.viscous) == F.viscous &&
+            ustrip.(Fq.moment) == F.moment && Fq.time == F.time
+    end
+
     @testset "units: strict refuses a bare number, absolute temperatures warn when mixed" begin
         with(UNIT_BIND => UnitBind(true)) do
             @test to_si(0, SI.velocity, "U") == 0
@@ -424,7 +481,7 @@ if TB.name === :cpu
     # the same case given with units and in bare SI numbers; strict_units refuses the bare one
     @testset "units: a case with and without units is the same" begin
         _, config, _ = incompressible(TB; iterations=2, transient=true)
-        schemes = map(s -> Schemes(SteadyState(), s.divergence, s.laplacian, s.gradient, s.limiter), config.schemes)
+        (; schemes) = config
         # unit values whose SI value is exactly the bare one
         function channel(units; kw...)
             v(quantity, bare) = units ? quantity : bare
@@ -455,10 +512,9 @@ if TB.name === :cpu
         model, config, kw = cavity_case()
         @test_throws XCALibre.Removed08 run!(model, config)
         @test_throws "give `flow` and `material`" Physics(; time=Steady(), fluid=nothing, domain=model.domain)
-        @test_throws "Simulation(model, config; runtime" Simulation(model, Configuration(; config.schemes, config.solvers,
-            config.boundaries, runtime=kw.runtime); kw...)
-        @test_throws "adapt(backend, mesh)" Simulation(model, Configuration(; config.schemes, config.solvers,
-            config.boundaries, hardware=:cpu); kw...)
+        @test_throws "Simulation(model, config; runtime" Configuration(; config.schemes, config.solvers,
+            config.boundaries, runtime=kw.runtime)
+        @test_throws "adapt(backend, mesh)" Configuration(; config.schemes, config.solvers, config.boundaries, hardware=:cpu)
         @test_throws "give the run settings" Simulation(model, config)
         @test_throws "monitors=" Configuration(; config.schemes, config.solvers, config.boundaries, postprocess=())
         @test_throws "`cAlpha` to `VOFPISO`" VOF(sigma=0.07, cAlpha=1.0, gravity=[0, -9.81, 0])
@@ -466,7 +522,7 @@ if TB.name === :cpu
         @test_throws XCALibre.Removed08 FieldAverage(VectorField(model.domain))
         @test_throws XCALibre.Removed08 Schemes(laplacian=Linear())
         @test_throws XCALibre.Removed08 Schemes(limiter=nothing)
-        @test_throws "rotating zones" Simulation(model, Configuration(; algorithm=SIMPLE_MRF(), config.schemes, config.solvers,
-            config.boundaries); kw...)
+        @test_throws XCALibre.Removed08 SIMPLE_MRF()
+        @test_throws "a rotating zone is a cell group" RotatingZone(:fan; omega=1, axis=(0, 0, 1), radius_outer=0.1)
     end
 end

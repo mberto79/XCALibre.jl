@@ -1,4 +1,4 @@
-export orient_faces!, compute_geometry!
+export orient_faces!, compute_geometry!, radial_direction, tangential, edge_normal, cell_normals!, extent_along
 
 # NEW SECTION. Face orientation
 
@@ -79,7 +79,7 @@ function _provisional_faces(mesh::Mesh2)
     TF = value_type(mesh)
     ends = [(nodes[face_nodes[f.nodes_range[1]]].coords, nodes[face_nodes[f.nodes_range[2]]].coords)
         for f ∈ mesh.faces]
-    [(b - a) × SVector{3,TF}(0, 0, 1) for (a, b) ∈ ends], [(a + b)/2 for (a, b) ∈ ends]
+    [edge_normal(a, b) for (a, b) ∈ ends], [(a + b)/2 for (a, b) ∈ ends]
 end
 
 function _centre_estimates(mesh::Mesh3, centres)
@@ -162,7 +162,7 @@ function _face_geometry!(mesh::Mesh2)
     for (fID, face) ∈ enumerate(faces)
         a, b = nodes[face_nodes[face.nodes_range[1]]].coords, nodes[face_nodes[face.nodes_range[2]]].coords
         area = norm(b - a)
-        normal = ((b - a)/area) × SVector{3,TF}(0, 0, 1)
+        normal = edge_normal(a, b)/area
         faces[fID] = _face(face, (a + b)/2, normal, face.e, area, face.delta, face.weight)
     end
 end
@@ -226,3 +226,50 @@ end
 # the cells a face bounds, with the sign of its normal out of each
 _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
     ((face.ownerCells[1], 1), (face.ownerCells[2], -1))
+
+# the normal (b - a) × ẑ of the edge from `a` to `b` of a 2D mesh, of the edge's length
+@inline edge_normal(a, b) = (b - a) × SVector{3,eltype(a)}(0, 0, 1)
+# the part of `v` tangential to the plane of unit normal `n`
+@inline tangential(v, n) = v - (v ⋅ n)*n
+# the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis
+@inline radial_direction(r, a) = (ρ = tangential(r, a); iszero(ρ) ? ρ : normalize(ρ))
+
+"""
+    cell_normals!(n, mesh)
+
+The unit normal of each cell of a surface mesh into the vector field `n`, by Newell's method over the cell's nodes in
+order; `(0, 0, 1)` for a cell of fewer than three nodes or of zero area.
+"""
+function cell_normals!(n, mesh)
+    (; cells, cell_nodes, nodes) = mesh
+    foreach_cell(n) do i
+        n[i] = _newell_normal(cells[i].nodes_range, cell_nodes, nodes)
+    end
+end
+
+function _newell_normal(r, cell_nodes, nodes)
+    n = zero(fieldtype(eltype(nodes), :coords))
+    if length(r) >= 3
+        prev = cell_nodes[last(r)]
+        for k ∈ r
+            curr = cell_nodes[k]
+            p, q = nodes[prev].coords, nodes[curr].coords
+            n += SVector((p[2] - q[2])*(p[3] + q[3]), (p[3] - q[3])*(p[1] + q[1]), (p[1] - q[1])*(p[2] + q[2]))
+            prev = curr
+        end
+    end
+    m = sqrt(n ⋅ n)
+    m <= eps(one(m)) && return SVector(zero(m), zero(m), one(m))
+    n/m
+end
+
+# NEW SECTION. Extent
+
+# max(x⋅n) - min(x⋅n) over the nodes, n a unit vector: the distance between the two Empty planes of a one-cell-thick
+# mesh, wherever it sits relative to the origin
+function extent_along(mesh, n::SVector{3,F}) where F
+    (; node_coords) = mesh
+    lo = mapreduce(x -> x ⋅ n, min, node_coords; init=typemax(F))
+    hi = mapreduce(x -> x ⋅ n, max, node_coords; init=typemin(F))
+    hi - lo
+end

@@ -3,6 +3,30 @@
 The format used for this `changelog` is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Notice that until the package reaches version `v1.0.0` minor releases are likely to be `breaking`. Starting from version `v0.3.1` breaking changes will be recorded here. 
 
+## Version [v0.7.1] - 2027-01-02
+
+### Added
+* `NeumannFunction` now applies the face-normal gradient returned by its user function `g(coords, time, index)`, for scalar and vector fields, in every solver. [#264](@ref)
+
+### Changed
+* `CrankNicolson` without arguments is `CrankNicolson(0.9)`, formally first order, as pressure and forces alternated from step to step; `CrankNicolson(1)` gives the previous second-order rule. [#298](@ref)
+* `Physics` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`. [#265](@ref)
+* The Jacobi preconditioner, the Jacobi smoother and boundary-condition assembly read each diagonal position from the equation's stored index instead of searching the matrix row. [#265](@ref)
+* `boundary_average` returns the area-weighted mean over the patch, so results change on patches with unequal faces; on a distributed mesh it averages the whole patch. [#265](@ref)
+* An `XCALibreUserFunctor` no longer needs a `steady` field; the field is ignored if present. [#263](@ref)
+
+### Fixed
+* `CrankNicolson` runs of `piso!` and `cpiso!` with `ncorrectors` above zero could diverge on non-orthogonal meshes: the old pressure in the face flux lacked the non-orthogonal part. [#298](@ref)
+* `KOmegaSST` and `KOmegaLKE` build the omega gradient with the omega gradient scheme, not the pressure scheme; results change only where the two schemes differ. [#265](@ref)
+* Examples and the aerofoil optimisation page call `pressure_force`, `viscous_force` and `stress_tensor` with their current signatures. [#265](@ref)
+* `volume_integral`, `weighted_volume_integral`, `volume_average` and `total_volume` sum owned cells over all ranks of a distributed mesh, so distributed results change to the whole-domain value. [#265](@ref)
+* `NeumannFunction` previously ignored its function and acted as a zero-gradient condition. [#264](@ref)
+* `DirichletFunction` with an `XCALibreUserFunctor` whose `steady` field is `true` now writes its boundary face values, so the boundary mass flux matches the prescribed velocity. [#263](@ref)
+
+### Removed
+* Source files that were never loaded (prototypes, a gmsh reader draft and its grids, an empty file, a superseded LES filter draft). [#265](@ref)
+
+
 ## Version [v0.7.0] - 2026-11-25
 
 ### Added

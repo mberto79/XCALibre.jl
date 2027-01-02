@@ -1,9 +1,8 @@
 export set_preconditioner
 export update_preconditioner!
 
-set_preconditioner(PT::T, eqn) where T<:PreconditionerType = begin
-    Preconditioner{T}(eqn.equation.A, eqn.equation.diag_nz)
-end
+set_preconditioner(PT::T, eqn; work=nothing) where T<:PreconditionerType =
+    Preconditioner{T}(eqn.equation.A, eqn.equation.diag_nz; work)
 
 function update_preconditioner!(P::Preconditioner{NormDiagonal,M,PT,S}, mesh) where {M<:AbstractSparseArray,PT,S}
     A = P.A

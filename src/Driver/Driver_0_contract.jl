@@ -140,13 +140,9 @@ for an algorithm without one. Optional; by default (`missing`) the results are n
 """
 restart_flux(solver::Bound) = missing
 
-# Internal until every framework operation is distributed (stage 10): whether an algorithm runs on a
-# distributed mesh, and the models of the region that do not, as "the <name> <kind> model" strings
-distributed_ready(::Type{<:AbstractAlgorithm}) = false
 contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
-    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, restart_flux, distributed_ready,
+    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, restart_flux,
     courant_criteria, time_step_limits, explicit))
-unready_models(A, models) = ()
 
 # NEW SECTION: ModelLoop
 
@@ -164,8 +160,7 @@ built_on(::Type{ModelLoop}) = nothing
 slots(::Type{ModelLoop}) = _SLOT_ORDER
 setup(::ModelLoop, state) = (;)
 iterate!(solver::Bound{ModelLoop}) = foreach(s -> update_models!(solver, s), _SLOT_ORDER)
-supports(::Type{ModelLoop}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
-distributed_ready(::Type{ModelLoop}) = true
+supports(::Type{ModelLoop}, ::PredictedScheme) = true
 restart_flux(::Bound{ModelLoop}) = nothing
 
 # NEW SECTION: binding models
@@ -182,7 +177,9 @@ function bind_model(model, region)
             "of the region owns: give one of them a scope, Scoped(:name, model)"))
         region.declarations[n] = spec
     end
-    mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], mesh(region)), keys(own)))
+    mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], domain(region)), keys(own)))
+    # a named value or patch field is no field of the region: read by name all the same
+    foreach(n -> haskey(region.fields, n) || share!(region, n, mine[n]), keys(own))
     deps = map(d -> _dependency(d, region, model), reads(model))
     foreach((f, spec) -> _predicted(spec) && predicted!(region, f, spec.range), mine, own)
     mine = local_names(model, mine)

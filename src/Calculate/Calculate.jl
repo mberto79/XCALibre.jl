@@ -7,6 +7,7 @@ using Adapt
 using Atomix
 using KernelAbstractions
 import KernelAbstractions as KA
+import AcceleratedKernels as AK
 using GPUArrays
 
 using LinearAlgebra
@@ -14,18 +15,21 @@ using SparseMatricesCSR
 
 using XCALibre.Multithread
 using XCALibre.Mesh
-using XCALibre.Mesh: orthogonal_coefficient
+using XCALibre.Mesh: orthogonal_coefficient, joined
 using XCALibre.Fields
+using XCALibre.Fields: field_kind
+using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
-using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
-    face_flux, pair_flux, _periodic_pair, boundary_stress, _assembled_sum, boundary_flux, AbstractPeriodic
+using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
+    face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, add_pair_flux!, scaled, diffusive_flux, from_across, connects,
+    own_cell, other_cell, _own_face, joins_cells
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, region_mesh, region_clock, region_boundaries, frame_flux
+using XCALibre.Simulate: mesh, region_mesh, region_clock, region_boundaries, frame_flux, pooled
 
 
 include("Calculate_0_gradient.jl")
@@ -45,5 +49,6 @@ include("Calculate_5_surface_sums.jl")
 include("Calculate_6_integrals.jl")
 include("Calculate_7_connections.jl")
 include("Calculate_8_nodes.jl")
+include("Calculate_9_interface.jl")
 
 end

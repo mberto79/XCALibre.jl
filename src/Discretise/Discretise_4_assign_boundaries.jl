@@ -2,9 +2,21 @@ export specialise, kernel_view
 
 # the conditions of each field bound to the patches of `mesh`; every patch takes one per field
 function bind_patches(boundaries::NamedTuple, mesh)
+    check_face_groups(mesh)
     bound = map(bcs -> Tuple(bind_patches(bcs, mesh)), boundaries)
     foreach((n, bcs) -> validate_boundary_coverage(n, bcs, get_boundaries(mesh.boundaries)), keys(bound), values(bound))
+    foreach((n, bcs) -> validate_connections(n, bcs, mesh), keys(bound), values(bound))
     bound
+end
+
+# the operators take the mesh's face pairs on a connected patch, whatever its condition: every field names them
+function validate_connections(field_name, bcs, mesh)
+    boundaries = get_boundaries(mesh.boundaries)
+    given = Set(boundaries[patch_index(bc)].name for bc ∈ bcs if connects(bc))
+    connected = Set(p for pair ∈ connected_patches(mesh) for p ∈ pair)
+    given == connected || throw(ArgumentError("field '$field_name': the mesh connects the patches " *
+        "$(join(sort!(collect(connected)), ", ")), which every field gives as `Periodic(a, b)`"))
+    nothing
 end
 
 function validate_boundary_coverage(field_name, assigned_bcs, boundaries)
@@ -27,14 +39,16 @@ end
 
 # each BC with its patch name swapped for the patch's index and faces in `mesh`, its value in the mesh precision; in
 # patch order, so the conditions of several fields pair patch by patch
-bind_patches(BCs, mesh) = sort!(Any[bind_patch(bc, mesh) for bc ∈ BCs]; by=patch_index)
+bind_patches(BCs, mesh) = sort!(Any[bind_patch(bc, mesh) for b ∈ BCs for bc ∈ patch_conditions(b, mesh)]; by=patch_index)
+patch_conditions(bc, mesh) = (bc,)
 
 function bind_patch(bc, mesh)
     check_bc(bc)
     boundaries = get_boundaries(mesh.boundaries)
     name = _patch_name(bc.patch, boundaries)
     i = findfirst(b -> b.name == name, boundaries)
-    i === nothing && error(""""$name" is not a recognised boundary name""")
+    i === nothing && error("\"$name\" is not a recognised boundary name", !has_facegroup(mesh, name) ? "" :
+        ": it names interior faces, which the flow crosses. `mesh = add_baffle(mesh, :$name)` makes them a wall")
     bc = @set bc.patch = BoundPatch(_get_int(mesh)(i), boundaries[i].IDs_range)
     hasproperty(bc, :value) || return bc
     _naming_patch(bc, mesh, "") do

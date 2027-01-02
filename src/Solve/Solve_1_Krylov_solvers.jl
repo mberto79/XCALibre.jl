@@ -42,8 +42,8 @@ const GMRES_RESTART = 30
 # Jacobi correction, in the field's units, whatever the preconditioner
 _stop_target(atol, rtol, r0) = atol + rtol*r0
 
-# Jacobi-like preconditioners apply D⁻¹ themselves (a Preconditioner{Jacobi}, or MixedF16's diagonal)
-const _JacobiLike = Union{Preconditioner{Jacobi}, LinearOperator}
+# Jacobi-like preconditioners apply D⁻¹ themselves (a Preconditioner{Jacobi}, MixedF16's diagonal, or the cell blocks)
+const _JacobiLike = Union{Preconditioner{Jacobi}, LinearOperator, BlockJacobi}
 _prec_op(P::Preconditioner) = P.P
 _prec_op(P) = P
 _prec_ldiv(P::Preconditioner) = is_ldiv(P)

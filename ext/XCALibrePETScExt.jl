@@ -3,7 +3,7 @@ module XCALibrePETScExt
 using XCALibre, MPI, PETSc
 using PETSc: LibPETSc
 using XCALibre.Distribute
-import XCALibre.Distribute: PETScSolver, passemble!, psolve!, psolve_transpose!, piterations, pconverged,
+import XCALibre.Distribute: PETScSolver, passemble!, prhs!, psolve!, psolve_transpose!, piterations, pconverged,
     _parallel_partition
 import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, checkpoint_state, restore_state!
 using XCALibre.ModelFramework: BinaryState
@@ -14,7 +14,7 @@ import XCALibre.Multithread: value_type
 # 0.5 (Julia 1.12+) returns outputs instead of filling Refs and takes Strings for C strings;
 # 0.4 serves Julia 1.10. Drop the 0.4 branch once Julia 1.12 is the floor.
 const _V05 = pkgversion(PETSc) >= v"0.5"
-const _destroy! = _V05 ? PETSc.destroy! : PETSc.destroy
+_destroy!(x) = (_V05 ? PETSc.destroy! : PETSc.destroy)(x)
 
 if _V05
     _petsc_has_pkg(petsclib, pkg) = LibPETSc.PetscHasExternalPackage(petsclib, pkg)
@@ -213,39 +213,87 @@ function _gpu_comm!(petsclib, opts, comm)
     nothing
 end
 
-# one live solver per equation label per process: a new wrap of a label ends the previous run's
-# solver, and every rank wraps in the same order, so the collective destroys match
-const _LIVE = Dict{String,Any}()
+# NEW SECTION: lifetime
 
-function PETScSolver(eqn, dmesh::DistributedMesh, setup; label="", kwargs...)
-    isempty(label) || _release!(pop!(_LIVE, label, nothing))
-    s = _with_julia_signals(() -> _petsc_solver(eqn, dmesh, setup; label, kwargs...))
-    isempty(label) || (_LIVE[label] = s)
+# the PETSc objects of a solver, whose destruction is collective: the finalizer of each rank only marks them, and the next
+# solver made on the communicator destroys those that every rank has dropped
+mutable struct _Handles{PL,TK,TM,TV}
+    petsclib::PL
+    name::String
+    ksp::TK
+    A::TM
+    x::TV
+    b::TV
+    vectors::NTuple{5,LibPETSc.CVec}
+    op::Ptr{Cvoid}
+    inner::Ptr{Cvoid}
+    @atomic dropped::Bool
+end
+
+const _HANDLES = Vector{_Handles}[] # one record for each communicator, in the order the solvers were made
+const _RECORD = Ref{Union{Nothing,Cint}}(nothing) # the attribute of a communicator that numbers its record: freed with it, where a handle is reused
+const _LIVE_CASES = 2 # solvers of one equation alive before the garbage collector is run to look for dropped ones
+
+function _track!(s, name, comm)
+    h = _Handles(s.petsclib, name, s.ksp, s.A, s.x, s.b, ntuple(_ -> LibPETSc.CVec(C_NULL), 5), C_NULL, C_NULL, false)
+    push!(_handles(comm), h)
+    finalizer(s.stop) do c # some of its vectors are made during the solves
+        h.vectors, h.op, h.inner = (c.dinv, c.bs, c.w, c.t, c.p), c.op, c.inner
+        @atomic h.dropped = true
+    end
     s
 end
 
-_release!(::Nothing) = nothing
-function _release!(s)
-    isnothing(s.ksp.opts) || _destroy!(s.ksp.opts)
-    foreach(_destroy!, (s.ksp, s.A, s.x, s.b))
-    c = s.stop
-    foreach(v -> _vec_destroy(s.petsclib, getfield(c, v)), (:dinv, :bs, :w, :t, :p))
-    c.inner == C_NULL || _petsc_ok(s, :PCDestroy, Ref(c.inner))
-    c.op == C_NULL || _petsc_ok(s, :MatDestroy, Ref(c.op))
+function _destroy_dropped!(name, comm)
+    handles = _handles(comm)
+    isempty(handles) && return
+    count(h -> h.name == name, handles) ≥ _LIVE_CASES && GC.gc()
+    dropped = MPI.Allreduce([@atomic(h.dropped) for h ∈ handles], &, comm)
+    gone = handles[dropped]
+    deleteat!(handles, dropped)
+    foreach(_destroy!, gone)
 end
 
+function _handles(comm)
+    if isnothing(_RECORD[])
+        key = Ref{Cint}()
+        MPI.API.MPI_Comm_create_keyval(MPI.API.MPI_COMM_NULL_COPY_FN[], MPI.API.MPI_COMM_NULL_DELETE_FN[], key, C_NULL)
+        _RECORD[] = key[]
+    end
+    n = MPI.unsafe_get_attr(comm, _RECORD[])
+    isnothing(n) || return _HANDLES[Int(n)]
+    push!(_HANDLES, _Handles[])
+    MPI.API.MPI_Comm_set_attr(comm, _RECORD[], Ptr{Cvoid}(length(_HANDLES)))
+    _HANDLES[end]
+end
+
+function _destroy!(h::_Handles)
+    isnothing(h.ksp.opts) || _destroy!(h.ksp.opts)
+    foreach(_destroy!, (h.ksp, h.A, h.x, h.b))
+    foreach(v -> _vec_destroy(h.petsclib, v), h.vectors)
+    h.inner == C_NULL || _petsc_ok(h, :PCDestroy, Ref(h.inner))
+    h.op == C_NULL || _petsc_ok(h, :MatDestroy, Ref(h.op))
+end
+
+PETScSolver(eqn, dmesh::DistributedMesh, setup; kwargs...) = PETScSolver(_A(eqn), dmesh, setup; kwargs...)
+function PETScSolver(A::AbstractMatrix, dmesh::DistributedMesh, setup; label="", comm=getfield(dmesh, :comm), kwargs...)
+    name = _in_region(label)
+    _destroy_dropped!(name, comm)
+    _track!(_with_julia_signals(() -> _petsc_solver(A, dmesh, setup; label, comm, kwargs...)), name, comm)
+end
+_in_region(label) = (r = XCALibre.Solve.SOLVER_REGION[]; r === :main ? label : "$r.$label")
+
 # float_type/nzval: a MixedF32 solve selects the Float32 PETSc library and assembles
-# from a Float32 copy of the matrix values; fields stay in the mesh's float type
-function _petsc_solver(eqn, dmesh::DistributedMesh, setup;
-        comm=getfield(dmesh, :comm), petsc_options="", label="", float_type=value_type(dmesh),
+# from a Float32 copy of the matrix values; fields stay in the mesh's float type. The rows of a cell are `block`
+# consecutive ones, its unknowns
+function _petsc_solver(A, dmesh::DistributedMesh, setup; comm, block=1, petsc_options="", label="", float_type=value_type(dmesh),
         nzval=nothing, report=true)
     petsc_options = _options_for(petsc_options, label)
     part = dmesh.partition
     TF = float_type
-    A = _A(eqn)
     nzval = something(nzval, _nzval(A))
     rowptr, colval = _host(_rowptr(A)), _host(_colval(A))
-    n = part.n_owned
+    n = block*part.n_owned
     # owned rows are the contiguous CSR prefix, so the COO values are nzval[1:nnz_owned] in place;
     # ghost rows are garbage and never shipped
     nnz_owned = Int(rowptr[n+1]) - 1
@@ -267,19 +315,22 @@ function _petsc_solver(eqn, dmesh::DistributedMesh, setup;
         "and PETSc's own preferences in this project environment, or run on the CPU backend. " *
         "See the distributed simulations page of the documentation.")
     device_solve && _gpu_comm!(petsclib, petsc_options, comm)
-    l2g = part.local_to_global
+    l2g = block == 1 ? part.local_to_global : [block*(g - 1) + k for g ∈ part.local_to_global for k ∈ 1:block]
     sync = device_solve ? dev.sync : nothing
     Amat, fill = device_solve ?
         _coo_matrix(petsclib, comm, dev.mat, rowptr, colval, l2g, n, N, nnz_owned) :
         _split_matrix(petsclib, comm, _rowptr(A), _colval(A), nzval, l2g, n, N)
+    block == 1 || _set_block_size!(petsclib, Amat, block, n)
     _set_values!(petsclib, Amat, nzval, sync, fill)
     vec = device_solve ? dev.vec : _HOST_VEC
     x, b = (_vec_without_array(petsclib, comm, n, N, vec.create) for _ ∈ 1:2)
     pc = _petsc_pc(setup.preconditioner)
-    curated = merge((; ksp_type=_ksp_type(setup.solver), pc_type=_pc_type(pc)), _pc_options(pc, setup.solver))
+    curated = merge((; ksp_type=_ksp_type(setup.solver), pc_type=block == 1 ? _pc_type(pc) : _block_pc_type(block)), _pc_options(pc, setup.solver))
     raw = isempty(petsc_options) ? (;) : PETSc.parse_options(String.(split(petsc_options)))
     opts = merge(curated, raw)
+    # the diagonal of a block system may be zero: with other options than ours PETSc's own test decides
     stop_opts, mode = _stop_options(opts)
+    block == 1 || mode === :monitored || ((stop_opts, mode) = ((;), :none))
     opts = merge(stop_opts, opts)
     isnothing(opts.ksp_type) && error("no PETSc mapping for solver $(typeof(setup.solver)); " *
         "name one with petsc_options=\"-ksp_type ...\"")
@@ -328,14 +379,14 @@ function _petsc_solver(eqn, dmesh::DistributedMesh, setup;
         pointer_from_objref(stop), C_NULL) == 0 || error("PETSc: KSPSetConvergenceTest failed")
     mode === :shell && _shell_pc!(petsclib, ksp, Amat, b, stop)
     extra = Base.structdiff(opts, (ksp_type=nothing, pc_type=nothing))
-    MPI.Comm_rank(comm) == 0 && @info "PETSc solve [$label]: KSP=$(opts.ksp_type) " *
+    MPI.Comm_rank(comm) == 0 && @info "PETSc solve [$(_in_region(label))]: KSP=$(opts.ksp_type) " *
         "PC=$(opts.pc_type) atol=$(TF(atol)) rtol=$(TF(rtol)) itmax=$(setup.itmax)" *
         (isempty(extra) ? "" : " " * join(("$k=$v" for (k, v) ∈ pairs(extra)), " "))
     setup_every = _pc_refresh(pc)
     XPETScSolver(petsclib, Amat, b, x, ksp, n, sync, fill, _petsc_sym(petsclib, vec.place),
         _petsc_sym(petsclib, vec.reset), Ref(C_NULL), setup_every, Ref(0), Ref(nzval),
         similar(nzval, setup_every > 1 ? length(nzval) : 0),
-        XCALibre.Solve._solve_name(setup, label), (atol=Float64(atol), rtol=Float64(rtol)), report,
+        XCALibre.Solve._solve_name(setup, _in_region(label)), (atol=Float64(atol), rtol=Float64(rtol)), report,
         MPI.Comm_rank(comm) == 0, Ref(0.0), Ref(0), stop)
 end
 
@@ -358,7 +409,7 @@ function _stop_options(opts)
     (ksp_type == "preonly" || get(opts, :ksp_norm_type, "") == "none") && return merge(restart, jacobi), :none
     own = !(haskey(opts, :ksp_pc_side) || haskey(opts, :ksp_norm_type))
     (own && ksp_type ∈ ("cg", "bcgs", "cgs", "gmres")) || return merge(restart, jacobi), :explicit
-    pc_type == "jacobi" &&
+    pc_type ∈ ("jacobi", "vpbjacobi") &&
         return merge(restart, jacobi, (; ksp_pc_side="left", ksp_norm_type="preconditioned")), :monitored
     ksp_type == "cg" && return (; ksp_norm_type="natural"), :explicit
     # cgs unwinds a right preconditioner over the whole iterate, warm start included
@@ -661,6 +712,21 @@ function _split_matrix(petsclib, comm, rowptr, colval, nzval, l2g, n, N)
         Base.Libc.Libdl.dlsym(lib, :MatSeqAIJGetArrayWrite), Base.Libc.Libdl.dlsym(lib, :MatSeqAIJRestoreArrayWrite))
 end
 
+# pbjacobi keeps the inverses of the first matrix for good (nothing resets the ones a SeqAIJ matrix holds); vpbjacobi
+# inverts the blocks at each set-up, up to a size of 7
+_block_pc_type(block) = block ≤ 7 ? "vpbjacobi" : "bjacobi"
+
+# the unknowns of a cell as one block, in the matrix and in its diagonal part
+function _set_block_size!(petsclib, A, block, n)
+    set, Ad = _petsc_sym(petsclib, :MatSetBlockSize), Ref(C_NULL)
+    sizes = fill(petsclib.PetscInt(block), n ÷ block)
+    ok = _ccall_int(set, A.ptr, petsclib.PetscInt(block)) == 0 &&
+        _ccall_int(_petsc_sym(petsclib, :MatSetVariableBlockSizes), A.ptr, sizes) == 0 &&
+        ccall(_petsc_sym(petsclib, :MatGetDiagonalBlock), Cint, (Ptr{Cvoid}, Ptr{Ptr{Cvoid}}), A.ptr, Ad) == 0 &&
+        _ccall_int(set, Ad[], petsclib.PetscInt(block)) == 0
+    ok || error("PETSc: MatSetBlockSize failed")
+end
+
 # PETSc reads the values where they live (host or device) through its COO map; no staging copy
 function _set_values!(petsclib, A, nzval, sync, f::_COOFill)
     _sync(sync)
@@ -690,9 +756,10 @@ passemble!(s::XPETScSolver, eqn, partition; component=nothing) =
 
 function passemble!(s::XPETScSolver, nzval::AbstractVector, b::AbstractVector)
     _set_matrix!(s, nzval)
-    s.bptr[] = _raw_ptr(b)
-    s
+    _maybe_freeze_pc!(s)
+    prhs!(s, b)
 end
+prhs!(s::XPETScSolver, b) = (s.bptr[] = _raw_ptr(b); s)
 
 function _set_matrix!(s::XPETScSolver, nzval)
     _set_values!(s.petsclib, s.A, nzval, s.sync, s.fill)
@@ -733,7 +800,7 @@ end
 # x and b borrow the field and the right-hand side for the solve only; b's owner is the equation,
 # which outlives every solve
 function _with_placed(f, s::XPETScSolver, x)
-    GC.@preserve x begin
+    GC.@preserve x s begin # the KSP holds a bare pointer to s.stop
         _vec_call(s.place, s.x, _raw_ptr(x))
         _vec_call(s.place, s.b, s.bptr[])
         try
@@ -748,7 +815,7 @@ function _with_placed(f, s::XPETScSolver, x)
     x
 end
 
-# rebuild the PC every `setup_every` solves; apply the frozen (cheap-to-apply) hierarchy in between.
+# rebuild the PC every `setup_every` matrices; apply the frozen (cheap-to-apply) hierarchy in between.
 # Krylov still uses the updated matrix, so it converges to the current system's solution.
 function _maybe_freeze_pc!(s::XPETScSolver)
     s.setup_every <= 1 && return
@@ -769,12 +836,11 @@ function restore_state!(s::XPETScSolver, data::NamedTuple)
     _ptr_call(_petsc_sym(s.petsclib, :KSPGetPC), s.ksp.ptr, pc) == 0 || error("PETSc: KSPGetPC failed")
     LibPETSc.KSPSetReusePreconditioner(s.petsclib, s.ksp, LibPETSc.PETSC_FALSE)
     _sync(s.sync)
-    ccall(_petsc_sym(s.petsclib, :PCSetUp), Cint, (Ptr{Cvoid},), pc[]) == 0 || error("PETSc: PCSetUp failed")
+    GC.@preserve(s, ccall(_petsc_sym(s.petsclib, :PCSetUp), Cint, (Ptr{Cvoid},), pc[])) == 0 || error("PETSc: PCSetUp failed")
     nothing
 end
 
 function psolve!(s::XPETScSolver, x::AbstractVector)
-    _maybe_freeze_pc!(s)
     _with_placed(_solve_with_retries, s, x)
     _report_unconverged(s)
     x
@@ -809,6 +875,7 @@ end
 
 # KSPGetResidualNorm is the norm the KSP monitored; this is ‖D⁻¹(b - Ax)‖₂ (b - Aᵀx when transposed)
 function _scaled_residual_norm(s::XPETScSolver, transpose)
+    LibPETSc.MatGetBlockSize(s.petsclib, s.A) == 1 || return Float64(LibPETSc.KSPGetResidualNorm(s.petsclib, s.ksp)) # D the cell blocks
     c = _work_vectors!(s)
     PR = real(s.petsclib.PetscScalar)
     val = Ref{PR}()
@@ -875,6 +942,7 @@ end
 
 for T ∈ (Int32, Int64)
     @eval _ccall_int(f, obj, v::$T) = ccall(f, Cint, (Ptr{Cvoid}, $T), obj, v)
+    @eval _ccall_int(f, obj, v::Vector{$T}) = ccall(f, Cint, (Ptr{Cvoid}, $T, Ptr{$T}), obj, length(v), v)
 end
 
 # PETSc.jl's MatPartitioningApply wrapper discards the output IS, so the partitioner is called direct
@@ -890,7 +958,7 @@ function _parallel_partition(dm::DistributedMesh, method, petsc_options)
         push!(rowptr, length(cols))
     end
     N, nnz = MPI.Allreduce([n, length(cols)], +, comm)
-    petsclib = _petsclib(value_type(dm), nnz)
+    petsclib = _petsclib(float_type(dm), nnz)
     PETSc.initialize(petsclib; options=String.(split(petsc_options)))
     _petsc_has_pkg(petsclib, string(method)) || error("repartition: this PETSc build has no $method; " *
         "use a PETSc configured with it (conda-forge's petsc has parmetis and ptscotch)")

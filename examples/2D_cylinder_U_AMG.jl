@@ -6,7 +6,7 @@ grid = "cylinder_d10mm_5mm.unv"
 mesh_file = joinpath(grids_dir, grid)
 
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
-# backend = CPU(); workgroup = 1024; activate_multithread(backend)
+# backend = CPU(); workgroup = 1024
 backend = CUDABackend(); workgroup = 32
 mesh_dev = adapt(backend, mesh)
 
@@ -73,7 +73,7 @@ schemes = (
 )
 
 runtime = Runtime(iterations=1000, dt=0.0025)
-config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = CrankNicolson())
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = BDF2())
 
 
 sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup))

@@ -32,7 +32,7 @@ velocity = [Umag, 0.0, 0.0]
 model = Physics(
     time = Steady(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
-    energy = SensibleEnthalpy(Tref=Tref),
+    energy = SensibleEnthalpy(Tref=Tref, T_limits=(800.0, 3000.0)),
     # energy = InternalEnergy(Tref=Tref),
     domain = mesh_dev
     )
@@ -83,7 +83,6 @@ solvers = (
         preconditioner = Jacobi(),
         convergence = 1e-10,
         relax = 0.3,
-        limit = (800.0, 3000.0),
         rtol = rtol,
         atol = atol
     )

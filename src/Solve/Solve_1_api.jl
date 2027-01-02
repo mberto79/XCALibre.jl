@@ -1,10 +1,9 @@
 export SolverSetup, Runtime, Schemes, Adaptive
-export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
+export implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
-export wrap_eqn, PETSC_OPTIONS
-export is_distributed_mesh
+export wrap_eqn, PETSC_OPTIONS, SOLVER_REGION
 export is_report_rank
-export global_any, global_sum, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
+export global_any, global_sum, global_sum!, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
 export LocalTimeStepping
 
 # time-stepping modes passed as `Runtime(dt=...)`; a number is a fixed time step.
@@ -113,16 +112,21 @@ end
 
 # the preconditioner of a SolverSetup: built on the equation's matrix in full precision, inert
 # under mixed precision, whose workspace builds its own
-set_preconditioner(setup::SolverSetup, eqn, args...) = _set_preconditioner(setup.precision, setup, eqn, args...)
-_set_preconditioner(::FullPrecision, setup, eqn, args...) = set_preconditioner(setup.preconditioner, eqn, args...)
-_set_preconditioner(::AbstractMixedPrecision, setup, eqn) = _inert_preconditioner()
+set_preconditioner(setup::SolverSetup, eqn, args...; kw...) = _set_preconditioner(setup.precision, setup, eqn, args...; kw...)
+_set_preconditioner(::FullPrecision, setup, eqn, args...; kw...) = set_preconditioner(setup.preconditioner, eqn, args...; kw...)
+_set_preconditioner(::AbstractMixedPrecision, setup, eqn; kw...) = _inert_preconditioner()
 
 """
-    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2)
+    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2, tolerance=Inf)
 
 A time step that follows the Courant number, from `initial`: each step aims at `max_courant` (and
 `max_alpha_courant` across a multiphase interface), changing by a factor between `min_shrink` and `max_grow`.
 `min_shrink` is not applied by an explicit algorithm (Godunov), whose step never exceeds its stability limit.
+
+`tolerance`, with a multi-stage time scheme (`TRBDF2()`, `ESDIRK3()`, `ESDIRK4()`), also holds the estimated error of a step:
+for each unknown with a time derivative its root mean square over that of the unknown, the largest of them. A step above the
+tolerance is taken again with a smaller Δt. `max_courant=Inf` leaves the step to the error alone. The linear solves need
+tolerances well below it.
 """
 struct Adaptive{T,F<:Real} <: AbstractTimeStepping
     initial::T
@@ -130,9 +134,10 @@ struct Adaptive{T,F<:Real} <: AbstractTimeStepping
     max_alpha_courant::F
     min_shrink::F
     max_grow::F
+    tolerance::F
 end
-Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2) =
-    Adaptive(float(initial), promote(max_courant, max_alpha_courant, min_shrink, max_grow)...)
+Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2, tolerance=Inf) =
+    Adaptive(float(initial), promote(max_courant, max_alpha_courant, min_shrink, max_grow, tolerance)...)
 
 # The reduction rule is a singleton type, not a `Symbol`, so that `LocalTimeStepping` is `isbits`
 # and can be passed to GPU kernels.
@@ -141,7 +146,7 @@ struct MeanDt end
 struct MaxDt end
 
 """
-    LocalTimeStepping(; maxCo=1.0, startCo=maxCo, ramp=0, turbulence_dt=:min)
+    LocalTimeStepping(; max_courant=1.0, start_courant=max_courant, ramp=0, turbulence_dt=:min)
 
 Local (per-cell) pseudo-time stepping for the explicit density-based solver
 (`Godunov()`). Pass it to `Runtime` as `dt` to converge
@@ -152,15 +157,15 @@ converged run does not depend on `dt` and the iterations are not a time history.
 
 # Input arguments
 
-- `maxCo::AbstractFloat`: Courant number of the cells (final value of the ramp).
-- `startCo::AbstractFloat`: Courant number of the first iteration.
+- `max_courant::AbstractFloat`: Courant number of the cells (final value of the ramp).
+- `start_courant::AbstractFloat`: Courant number of the first iteration.
 - `ramp::Integer`: number of iterations over which the Courant number grows linearly from
-  `startCo` to `maxCo` (`0` = no ramp). Useful to start from a uniform field.
+  `start_courant` to `max_courant` (`0` = no ramp). Useful to start from a uniform field.
 - `turbulence_dt::Symbol`: the implicit turbulence equations take one time step, the `:min` (default), `:mean` or `:max` of the cell time steps of the iteration.
 """
 struct LocalTimeStepping{F<:Real,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: AbstractTimeStepping
-    maxCo::F
-    startCo::F
+    max_courant::F
+    start_courant::F
     ramp::I
     turbulence_dt::R
 end
@@ -169,8 +174,12 @@ _turbulence_dt_rule(s::Symbol) = s === :min ? MinDt() : s === :mean ? MeanDt() :
     throw(ArgumentError("`turbulence_dt` must be :min, :mean or :max, got :$s"))
 _turbulence_dt_rule(r::Union{MinDt,MeanDt,MaxDt}) = r
 
-function LocalTimeStepping(; maxCo=1.0, startCo=maxCo, ramp=0, turbulence_dt=:min)
-    LocalTimeStepping(float(maxCo), float(startCo), Int(ramp), _turbulence_dt_rule(turbulence_dt))
+function LocalTimeStepping(; max_courant=1.0, start_courant=max_courant, ramp=0, turbulence_dt=:min, kwargs...)
+    for (old, new) in (:maxCo => :max_courant, :startCo => :start_courant)
+        haskey(kwargs, old) && throw(Removed08("LocalTimeStepping($old=...)", "give `$new=...`, named as in `Adaptive`"))
+    end
+    isempty(kwargs) || throw(ArgumentError("LocalTimeStepping has no keyword $(join(keys(kwargs), ", "))"))
+    LocalTimeStepping(float(max_courant), float(start_courant), Int(ramp), _turbulence_dt_rule(turbulence_dt))
 end
 
 # pseudo-time: every iteration sets dt from the cell steps before it is used
@@ -274,42 +283,63 @@ _laplacian_scheme(s) = _scheme(s)
 
 
 # (initial, final residual, iterations, converged); both residuals in the outer normalisation, the
-# initial one of x₀ independent of the solve
-function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component)
+# initial one of x₀ independent of the solve; `fresh=false`: the matrix is that of the last solve
+function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component; fresh=true)
     res = residual(phiEqn, component)
-    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component)
+    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component; fresh)
     res, residual(phiEqn, component), iterations, converged
+end
+
+"""
+    solve_from_zero!(mesh, eqn, setup, φ, component; fresh=true)
+
+Solves the assembled system of `eqn` for `φ` from zero with its right-hand side as it is, and returns the iterations and
+whether it converged; no residual is taken. `fresh=false`: the matrix is that of the last solve, whose preconditioner is kept.
+"""
+function solve_from_zero!(mesh, eqn::ModelEquation, setup, φ, component; fresh=true)
+    fill!(φ.values, 0)
+    copyto!(eqn.equation.R, _b(eqn, component)) # b - A x₀, as `residual` leaves it
+    _solve_system!(_solve_path(setup), mesh, eqn, setup, φ, component; fresh)
 end
 
 # AMG owns the outer iteration in every precision (AMG/9_AMG_update.jl); otherwise the precision picks the path
 _solve_path(setup) = setup.precision
 
-function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component)
+function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component; fresh=true)
 
-    (; itmax, atol, rtol) = setup
     precon = phiEqn.preconditioner
     solver = phiEqn.solver
     (; x) = solver
     (; values) = result
     
     A = _A(phiEqn)
-    opA = A
     b = _b(phiEqn, component)
 
     r0 = _stop_norm!(setup.smoother, solver, phiEqn, values, b, x)
 
+    # R and Fx are scratch once `residual` has summed them
     (; R, Fx, diag_nz) = phiEqn.equation
-    bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
+    scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
+    iterations, converged = _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
+    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations, values)
+    return iterations, converged
+end
+
+# (iterations, converged) of A x = b from x₀ = values, which take the solution; R holds D⁻¹(b - A x₀) of norm r0
+# (`nothing`: the solver takes the target from its own first residual)
+function _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
+    (; itmax) = setup
+    atol, rtol = map(eltype(values), (setup.atol, setup.rtol)) # tolerances may come in another precision
+    (; x) = solver
     # x₀ already meets the target: Krylov.jl's iterate would be stale
     !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return 0, true
-    # R and Fx are scratch once `residual` has summed them
-    scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
+    bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
     kw = (; _stop_kwargs(solver, precon, scale, atol, rtol, r0)..., itmax=itmax, history=false)
-    krylov_solve!(solver, opA, bw, x0; _shadow(solver, phiEqn, x)..., kw...)
+    krylov_solve!(solver, A, bw, x0; _shadow(solver, R, x)..., kw...)
     iterations = Krylov.iteration_count(solver)
     # values still hold x₀: re-solve from there with a dense shadow in R, whose shadow role is over
     if _broke_down(solver, itmax)
-        krylov_solve!(solver, opA, bw, x0; c=_fallback_shadow!(_like_workspace(x, R)), kw...)
+        krylov_solve!(solver, A, bw, x0; c=_fallback_shadow!(_like_workspace(x, R)), kw...)
         iterations += Krylov.iteration_count(solver)
     end
 
@@ -319,18 +349,16 @@ function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component)
         launch!(_copy!, length(values), values, x)
     end
 
-    converged = _krylov_converged(solver)
-    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations)
-    return iterations, converged
+    iterations, _krylov_converged(solver)
 end
 
-function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component)
+function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component; fresh=true)
     (; values) = result
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz)
     iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, mesh)
-    converged || _warn_unconverged(phiEqn, setup, component, reason, iterations)
+    converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, values)
     return iterations, converged
 end
 
@@ -350,13 +378,13 @@ function _warn_unconverged(name, reason, iterations, rnorm, norm_name, setup, id
 end
 
 # serial solves report ‖D⁻¹(b - Ax)‖₂ of the returned iterate, formed in the scratch array R
-function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations)
+function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations, values)
     (; A, R, diag_nz) = eqn.equation
     launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz,
-        get_values(get_phi(eqn), component), _b(eqn, component))
+        values, _b(eqn, component))
     tag = _component_tag(component)
     _warn_unconverged(_solve_name(setup, tag), reason, iterations, norm(R),
-        "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, objectid(eqn.solver), tag))
+        "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, objectid(get_phi(eqn)), tag))
 end
 
 _component_tag(::Nothing) = ""
@@ -389,8 +417,8 @@ end
 # BiCGStab shadow vector D⁻¹(b - Ax₀), Krylov.jl's initial residual under M = D⁻¹ (as PETSc bcgs with
 # Jacobi): its default c = b suits only a zero initial guess, and warm-started iterates degraded as
 # steady runs converged
-_shadow(solver, eqn, x) = (;)
-_shadow(::BicgstabWorkspace, eqn, x) = (; c=_like_workspace(x, eqn.equation.R))
+_shadow(solver, R, x) = (;)
+_shadow(::BicgstabWorkspace, R, x) = (; c=_like_workspace(x, R))
 
 @kernel function _initial_residual!(
         R, @Const(rowptr), @Const(colval), @Const(nzval), @Const(dptr), @Const(x), @Const(b))
@@ -407,24 +435,6 @@ end
 
     @inbounds begin
         a[i] = b[i]  
-    end
-end
-
-"""
-    relax!(mesh, phi, phi0, alpha)
-
-Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)` on `mesh`; ghost cells are exchanged.
-"""
-function relax!(mesh, phi, phi0, alpha)
-    launch!(explicit_relaxation!, length(phi), phi, phi0, alpha)
-    exchange!(mesh, phi)
-end
-
-@kernel function explicit_relaxation!(phi, phi0, alpha)
-    i = @index(Global)
-
-    @inbounds begin
-        phi[i] = phi0[i] + alpha*(phi[i] - phi0[i])
     end
 end
 
@@ -515,6 +525,11 @@ end
     end
 end
 
+# φ shifted so that it takes the value `ref` in cell `cellID`, an original global cell id; nothing without `ref`
+anchor!(mesh, φ, ::Nothing, cellID=1) = nothing
+anchor!(mesh, φ, ref, cellID=1) = (v = φ.values; v .+= convert(eltype(v), ref) - cell_value(mesh, v, cellID); nothing)
+cell_value(mesh, v, cellID) = sum(view(v, cellID:cellID))
+
 function residual(eqn, component)
     (; A, R, Fx) = eqn.equation
     b = _b(eqn, component)
@@ -559,11 +574,9 @@ wrap_eqn(eqn, mesh, setup; kwargs...) = eqn
 
 # the case's petsc_options (a String, or a NamedTuple by equation name), set while a simulation binds its equations
 const PETSC_OPTIONS = ScopedValue{Any}("")
+# the region whose equations are being bound: two regions may solve equations of one name
+const SOLVER_REGION = ScopedValue(:main)
 
-
-# mesh-kind predicate: Distribute overrides for DistributedMesh. mesh is concrete in bodies so
-# calls constant-fold — used to skip Krylov precond/workspace setup and rank-0-only reporting.
-@inline is_distributed_mesh(mesh) = false
 
 # true where solver progress/@info should print: always serial, only rank 0 when distributed
 @inline is_report_rank(mesh) = true
@@ -573,6 +586,9 @@ global_any(flag::Bool, mesh) = flag
 
 # sum over ranks of a number or array (e.g. a patch integral): serial identity, Distribute reduces
 global_sum(v, mesh) = v
+# ‖v‖₂ over all ranks, `v` the owned part of an array
+global_norm(v, mesh) = sqrt(global_sum(dot(v, v), mesh))
+global_sum!(v, mesh) = v # an array of the backend, in place
 
 # minimum and maximum over ranks (e.g. a global time step): serial identity, Distribute reduces
 global_min(v, mesh) = v
@@ -596,5 +612,3 @@ on the other ranks). Collective on a distributed mesh.
 """
 gather(v::AbstractVector, mesh) = Array(owned(mesh, v))
 
-# mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
-global_cell_index(mesh, i) = i

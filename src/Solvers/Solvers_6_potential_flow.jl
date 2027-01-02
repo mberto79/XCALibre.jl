@@ -1,8 +1,6 @@
 
 potential_condition(bc::AbstractDirichlet, value) = Dirichlet(bc.patch, value)
-potential_condition(bc::Periodic, value) = bc
-potential_condition(bc::PeriodicParent, value) = bc
-potential_condition(bc, value) = Zerogradient(bc.patch, value)
+potential_condition(bc, value) = connects(bc) ? bc : Zerogradient(bc.patch, value)
 
 # divergence-free velocity from a potential whose conditions follow those of p (fixed p: zero potential, periodic
 # stays periodic, else zero gradient); `from_rest` corrects the flux of the velocity conditions only, else the
@@ -45,8 +43,6 @@ function potential_flow!(
     residual = solve!(Phi_eqn; reference).initial_residual
     correct_mass_flux!(phif, Phi_eqn, boundaries.U)
     reconstruct!(mesh, U, phif)
-    # a ghost cell has only part of its face list, so its reconstructed value is local-only
-    exchange!(mesh, U)
     interpolate!(mesh, Uf, U)
     correct_boundaries!(mesh, Uf, U, boundaries.U, time_value)
 

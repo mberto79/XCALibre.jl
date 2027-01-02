@@ -23,8 +23,8 @@ last_rank() = is_distributed(TB) ? D.MPI.Comm_size(TB.comm) - 1 : 0
 barrier() = is_distributed(TB) && D.MPI.Barrier(TB.comm)
 same_everywhere(x) = !is_distributed(TB) || allequal(D.MPI.Allgather(x, TB.comm))
 # one directory for every rank: STOP files and decomposed output
-shared_dir() = is_distributed(TB) ? D.MPI.bcast(rank() == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
 temperature(tb, sim) = host_cells(tb, sim.region.domain, sim[:T])
+live_solvers(name) = !is_distributed(TB) ? 0 : count(h -> h.name == name, Base.get_extension(XCALibre, :XCALibrePETScExt)._handles(TB.comm))
 region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
 
 # NEW SECTION: run!, step! and continuation
@@ -37,6 +37,8 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     s = run_summary(sim)
     @test s.status === :max_iterations && s.iterations == 20 && haskey(s.residuals, :T)
     TB.name === :cpu || @test_throws MeshChangeError update_geometry!(sim) # device or distributed mesh
+    # a static backend builds its arrays by first touch: where pages live changes, never values
+    TB.name === :cpu && @test temperature(TB, run!(bound(heat(TB); backend=CPU(static=true)))) == temperature(TB, sim)
 
     # configured with another Δt: step!(sim; dt) sets the step
     sim = start_run!(bound(heat(TB; dt=0.05)))
@@ -53,6 +55,17 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     run!(sim)
     @test sim.clock.step == 20 && sim.status === :max_iterations
 
+    # cases made after one do not end its solvers, on ranks PETSc's; those of dropped ones go
+    first = start_run!(bound(heat(TB)))
+    step!(first)
+    live = map(_ -> (run!(bound(heat(TB; iterations=1))); live_solvers("T")), 1:4)
+    while first.status === :running
+        step!(first)
+    end
+    finish!(first)
+    @test first.clock.step == 20 && temperature(TB, first) == ref
+    @test live[4] ≤ live[2] # not one more for every case
+
     # a new case starts from the fields of a finished one
     model, config, kw = heat(TB)
     (; algorithm, schemes, solvers, boundaries, time) = config
@@ -61,7 +74,7 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
 
     # or from its OpenFOAM output, every field or one; an OpenFOAM case in ASCII reads the same; a 2D run restarts
     # from its output and retraces the straight one
-    cd(shared_dir()) do
+    cd(shared_dir(TB)) do
         output = Output(format=OpenFOAM(), every=Iterations(10))
         run!(Simulation(model, config; kw..., output))
         dir = joinpath("results", "2.00000000")
@@ -83,7 +96,7 @@ end
 
 # NEW SECTION: stops
 @testset "stops end every rank on the same iteration" begin
-    cd(shared_dir()) do
+    cd(shared_dir(TB)) do
         sim = run!(bound(heat(TB; transient=false, iterations=200)))
         @test sim.status === :converged && sim.clock.step < 200 && same_everywhere(sim.clock.step)
         @test sim.log.T.initial_residual[end] <= sim.log.T.tolerance
@@ -148,7 +161,7 @@ XCALibre.Driver.setup(::OnePass, state) = (;)
 struct Recorder
     dirs::Vector{String}
 end
-XCALibre.Driver.write_output!(o::Recorder, sim) = push!(o.dirs, pwd())
+XCALibre.Driver.write_output!(o::Recorder, sim, run) = push!(o.dirs, pwd())
 
 struct PrepareCount{P} <: AbstractBoundary
     patch::P
@@ -207,7 +220,7 @@ if TB.name === :cpu
     end
 
     @testset "diverged on request" begin
-        log = XCALibre.Driver.RunLog{Float64}(())
+        log = XCALibre.Driver.RunLog{Float64}(:main, ())
         append!(XCALibre.Driver._series!(log, :p, 1e-6).initial_residual, [1e-3, 1e-2, 2.0])
         @test XCALibre.Driver.diverged(log, Diverged(growth=1e3, window=2))
         @test !XCALibre.Driver.diverged(log, Diverged(growth=1e4, window=2))
@@ -220,16 +233,20 @@ if TB.name === :cpu
     end
 
     @testset "BC begin_step! and its state through a snapshot" begin
-        model, c, kw = incompressible(TB; iterations=4, transient=true)
-        config = with_boundaries(c; probe=[StepCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)])
-        sim = start_run!(Simulation(model, config; kw...))
-        steps() = unique(reduce(vcat, (Array(patch_data(bc).n) for bc ∈ sim.region.numerics.boundaries.probe)))
+        counted(; case_kw...) = ((model, c, kw) = incompressible(TB; transient=true, case_kw...);
+            start_run!(Simulation(model, with_boundaries(c; probe=[StepCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)]); kw...)))
+        sim = counted(iterations=4)
+        steps(sim) = unique(reduce(vcat, (Array(patch_data(bc).n) for bc ∈ sim.region.numerics.boundaries.probe)))
         step!(step!(sim))
         s = snapshot(sim)
         step!(sim)
-        @test steps() == [3]
+        @test steps(sim) == [3]
         restore!(sim, s)
-        @test steps() == [2]
+        @test steps(sim) == [2]
+        finish!(sim)
+        sim = counted(iterations=20, time_scheme=TRBDF2(), dt=Adaptive(initial=2e-4, max_courant=Inf, max_grow=5.0, tolerance=1e-7))
+        while iszero(sim.algorithm.dt_control.error.rejected) && sim.clock.step < 19; step!(sim); end
+        @test sim.algorithm.dt_control.error.rejected > 0 && steps(sim) == [sim.clock.step] # a step taken again begins once
         finish!(sim)
     end
 
@@ -243,7 +260,7 @@ if TB.name === :cpu
         # time schemes checked at bind: Crank-Nicolson and BDF2 only where the algorithm declares them; a steady run takes
         # SteadyState only
         bind(algorithm; transient=true, time_scheme) = bound(incompressible(TB; iterations=1, transient, time_scheme, algorithm))
-        for s ∈ (CrankNicolson(), BDF2())
+        for s ∈ (CrankNicolson(), BDF2(), TRBDF2())
             @test XCALibre.Driver.supports(PISO, s) && !XCALibre.Driver.supports(SIMPLE, s)
             @test bind(PISO(); time_scheme=s) isa Simulation
             @test_throws ArgumentError bind(SIMPLE(); time_scheme=s)
@@ -497,7 +514,7 @@ if TB.name === :cpu
         end
         a, b = channel(true; strict_units=true), channel(false)
         @test all(n -> host_cells(TB, a.region.domain, a[n]) == host_cells(TB, b.region.domain, b[n]), (:U, :p))
-        @test_throws "strict_units: give the material `nu` with units" channel(false; strict_units=true)
+        @test_throws "strict_units: give `runtime` `dt` with units" channel(false; strict_units=true)
     end
 end
 
@@ -523,6 +540,7 @@ if TB.name === :cpu
         @test_throws XCALibre.Removed08 Schemes(laplacian=Linear())
         @test_throws XCALibre.Removed08 Schemes(limiter=nothing)
         @test_throws XCALibre.Removed08 SIMPLE_MRF()
+        @test_throws "give `max_courant=...`" LocalTimeStepping(maxCo=0.5)
         @test_throws "a rotating zone is a cell group" RotatingZone(:fan; omega=1, axis=(0, 0, 1), radius_outer=0.1)
     end
 end

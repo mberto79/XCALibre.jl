@@ -60,7 +60,7 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence = Linear()),
-    # U = Schemes(divergence = Upwind),
+    # U = Schemes(divergence = Upwind()),
     p = Schemes()
 )
 

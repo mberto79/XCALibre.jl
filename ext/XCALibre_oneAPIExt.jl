@@ -20,7 +20,7 @@ function XCALibre.Mesh._convert_array!(arr, backend::BACKEND)
 end
 
 import XCALibre.ModelFramework: _nzval, _rowptr, _colval, get_sparse_fields, 
-                                _build_A, _build_opA
+                                _build_A, _build_opA, with_values
 
 _build_A(backend::BACKEND, i, j, v, n) = begin
 
@@ -29,6 +29,7 @@ _build_A(backend::BACKEND, i, j, v, n) = begin
 end
 
 _build_opA(A::SPARSEGPU) = A # opA field is never read; skip the unused KrylovOperator
+with_values(A::SPARSEGPU, nzval) = SPARSEGPU(A.rowPtr, A.colVal, nzval, A.dims)
 @inline _nzval(A::SPARSEGPU) = A.nzVal
 @inline _rowptr(A::SPARSEGPU) = A.rowPtr
 @inline _colval(A::SPARSEGPU) = A.colVal

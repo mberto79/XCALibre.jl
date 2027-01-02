@@ -2,6 +2,8 @@ export Forces, forces, SurfaceAverage, surface_average, PatchField
 
 # NEW SECTION. Forces on patches
 
+const PatchNames = Union{Symbol,Tuple,AbstractVector} # one patch or several
+
 """
     Forces(patch; rho=nothing, p_ref=0, point=[0, 0, 0], every=Iterations(1), start=nothing, stop=nothing,
         name=nothing, format=CSV())
@@ -26,7 +28,7 @@ struct Forces{P,R,T,X,E,S,B,N,O,W} <: AbstractMonitor
     format::O
     state::W # the bound inputs (gradient, densities, conditions), set by setup
 end
-function Forces(patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
+function Forces(patch::PatchNames; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
         stop=nothing, name=nothing, format=CSV())
     Forces(_patches(patch), rho, p_ref, Tuple(point), every, start, stop, name, format, nothing)
 end
@@ -48,13 +50,13 @@ row_units(::Forces, region) = (Fpx=SI.force, Fpy=SI.force, Fpz=SI.force, Fvx=SI.
 """
     forces(sim, patch; rho=nothing, p_ref=0, point=[0, 0, 0], units=false)
 
-The force on `patch` (or a tuple of patches) now, as [`Forces`](@ref) computes it: a `NamedTuple` with
+The force on `patch` (or a tuple of patches; `:fluid => :wall` with several regions) now, as [`Forces`](@ref) computes it: a `NamedTuple` with
 `pressure`, `viscous`, `moment` (about `point`), `patch` and `time`, in SI; the forces and moment as quantities
 with `units=true` (`using Unitful`). Collective on a distributed mesh.
 """
 function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), units::Bool=false)
-    region = _region(sim)
-    p = _patches(patch)
+    region, p = of_region(has_patch, sim, patch)
+    p = _patches(p)
     rho, p_ref, point = to_si(rho, SI.density, "`rho`"), to_si(p_ref, field_units(region, :p), "`p_ref`"),
         to_si(point, SI.distance, "`point`")
     F = _forces(_force_inputs(region, rho), region, p, p_ref, point)
@@ -155,8 +157,10 @@ _named(x::SVector{3}) = (x=x[1], y=x[2], z=x[3])
 The mean of `field` (a name) on `patch` now, as [`SurfaceAverage`](@ref) computes it: a number, or an
 `SVector` for a vector field. Collective on a distributed mesh.
 """
-surface_average(sim, field::Symbol, patch::Symbol; weight=Area()) =
-    _surface_average(_boundary_values(_region(sim), field), _region(sim), patch, weight)
+function surface_average(sim, field::Symbol, patch; weight=Area())
+    region, p = of_region((r, x) -> has_patch(r, x) && has_field(r, field), sim, patch)
+    _surface_average(_boundary_values(region, field), region, p, weight)
+end
 
 # the cell field, its face field and conditions: the boundary values are set at each evaluation
 function _boundary_values(region, name::Symbol)
@@ -182,10 +186,8 @@ end
 
 The volume-weighted mean of the cell field `field` (a name) over the mesh, as `volume_average(region, φ)`.
 """
-Calculate.volume_average(sim, field::Symbol) = (r = _region(sim); Calculate.volume_average(r, _region_field(r, field)))
-
-_region(r::Region) = r
-_region(sim) = sim.region
+Calculate.volume_average(sim, field::Union{Symbol,Pair{Symbol,Symbol}}) =
+    ((r, n) = of_region(has_field, sim, field); Calculate.volume_average(r, _region_field(r, n)))
 
 function _region_field(region, name)
     haskey(region.fields, name) || throw(ArgumentError(

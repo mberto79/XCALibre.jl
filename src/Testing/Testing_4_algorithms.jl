@@ -95,8 +95,7 @@ function _simulation(case, algorithm, outer_loops)
     bound((model, @set(config.algorithm = algorithm), @set(kw.runtime.control.outer_loops = outer_loops)))
 end
 
-_arrays(f::AbstractScalarField) = _host(f.values)
-_arrays(f::AbstractVectorField) = (_host(f.x.values), _host(f.y.values), _host(f.z.values))
+_arrays(f::Union{AbstractScalarField,AbstractVectorField}) = map(_host, Fields.arrays(f))
 _arrays(f) = f
 _host(v::AbstractArray) = Array(v)
 _host(v) = v # a constant

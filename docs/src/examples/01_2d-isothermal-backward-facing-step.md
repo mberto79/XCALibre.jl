@@ -8,7 +8,7 @@ The correct implementation of the laminar solver in XCALibre.jl has been verifie
 # Simulation setup
 ---
 
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case1
 
 using XCALibre
 # using CUDA # Uncomment to run on NVIDIA GPUs
@@ -89,10 +89,7 @@ config = Configuration(
 output = Output(every = Iterations(2000))
 output = nothing # hide
 sim = run!(Simulation(model, config; runtime, output));
-
-
-# output
-
+HTML("") # hide
 ```
 
 # Results

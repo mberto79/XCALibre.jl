@@ -7,14 +7,14 @@ _node3(nx, ny, i, j, k) = ((k - 1)*(ny + 1) + (j - 1))*(nx + 1) + i
 _jitter(i, j, k=1) = (sin(12.9898i + 78.233j + 37.719k), sin(39.346i + 11.135j + 83.155k), sin(73.156i + 52.235j + 9.151k))
 
 """
-    test_mesh_2d(nx=8, ny=8; lengths=(1.0, 1.0), skew=0.0, jitter=0.0, cells=:quad, float_type=Float64, integer_type=Int32)
+    test_mesh_2d(nx=8, ny=8; lengths=(1.0, 1.0), origin=(0.0, 0.0), skew=0.0, jitter=0.0, cells=:quad, float_type=Float64, integer_type=Int32)
 
-A 2D mesh of `nx`×`ny` quadrilaterals on [0, Lx]×[0, Ly], built in memory; `cells=:tri` splits
+A 2D mesh of `nx`×`ny` quadrilaterals on [0, Lx]×[0, Ly] from `origin`, built in memory; `cells=:tri` splits
 each into two triangles. `skew` shears the rows (x += skew*y: non-orthogonal faces); `jitter` moves
 interior nodes by up to that fraction of the cell size (skewed, non-uniform cells). Patches
 `:left`, `:right`, `:bottom`, `:top`.
 """
-function test_mesh_2d(nx=8, ny=8; lengths=(1.0, 1.0), skew=0.0, jitter=0.0, cells=:quad,
+function test_mesh_2d(nx=8, ny=8; lengths=(1.0, 1.0), origin=(0.0, 0.0), skew=0.0, jitter=0.0, cells=:quad,
         float_type=Float64, integer_type=Int32)
     cells ∈ (:quad, :tri) || throw(ArgumentError("cells must be :quad or :tri, got :$cells"))
     TI = integer_type
@@ -22,7 +22,7 @@ function test_mesh_2d(nx=8, ny=8; lengths=(1.0, 1.0), skew=0.0, jitter=0.0, cell
     dx, dy = Lx/nx, Ly/ny
     points = UNV2.Point{Float64}[]
     for j ∈ 1:ny+1, i ∈ 1:nx+1
-        x, y = (i - 1)*dx, (j - 1)*dy
+        x, y = origin[1] + (i - 1)*dx, origin[2] + (j - 1)*dy
         if 1 < i < nx + 1 && 1 < j < ny + 1
             jx, jy, _ = _jitter(i, j)
             x += jitter*dx*jx; y += jitter*dy*jy
@@ -54,13 +54,13 @@ function test_mesh_2d(nx=8, ny=8; lengths=(1.0, 1.0), skew=0.0, jitter=0.0, cell
 end
 
 """
-    test_mesh_3d(nx=6, ny=6, nz=6; lengths=(1.0, 1.0, 1.0), skew=0.0, jitter=0.0, cells=:hex, float_type=Float64, integer_type=Int32)
+    test_mesh_3d(nx=6, ny=6, nz=6; lengths=(1.0, 1.0, 1.0), origin=(0.0, 0.0, 0.0), skew=0.0, jitter=0.0, cells=:hex, float_type=Float64, integer_type=Int32)
 
-A 3D mesh of `nx`×`ny`×`nz` hexahedra on [0, Lx]×[0, Ly]×[0, Lz], built in memory; `cells=:tet`
+A 3D mesh of `nx`×`ny`×`nz` hexahedra on [0, Lx]×[0, Ly]×[0, Lz] from `origin`, built in memory; `cells=:tet`
 splits each into six tetrahedra. `skew` and `jitter` as in [`test_mesh_2d`](@ref). Patches
 `:left`, `:right` (x), `:bottom`, `:top` (y), `:back`, `:front` (z).
 """
-function test_mesh_3d(nx=6, ny=6, nz=6; lengths=(1.0, 1.0, 1.0), skew=0.0, jitter=0.0, cells=:hex,
+function test_mesh_3d(nx=6, ny=6, nz=6; lengths=(1.0, 1.0, 1.0), origin=(0.0, 0.0, 0.0), skew=0.0, jitter=0.0, cells=:hex,
         float_type=Float64, integer_type=Int32)
     cells ∈ (:hex, :tet) || throw(ArgumentError("cells must be :hex or :tet, got :$cells"))
     TI = integer_type
@@ -68,7 +68,7 @@ function test_mesh_3d(nx=6, ny=6, nz=6; lengths=(1.0, 1.0, 1.0), skew=0.0, jitte
     dx, dy, dz = Lx/nx, Ly/ny, Lz/nz
     points = UNV3.Point{Float64,SVector{3,Float64}}[]
     for k ∈ 1:nz+1, j ∈ 1:ny+1, i ∈ 1:nx+1
-        x, y, z = (i - 1)*dx, (j - 1)*dy, (k - 1)*dz
+        x, y, z = origin[1] + (i - 1)*dx, origin[2] + (j - 1)*dy, origin[3] + (k - 1)*dz
         if 1 < i < nx + 1 && 1 < j < ny + 1 && 1 < k < nz + 1
             jx, jy, jz = _jitter(i, j, k)
             x += jitter*dx*jx; y += jitter*dy*jy; z += jitter*dz*jz

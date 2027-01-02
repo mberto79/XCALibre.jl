@@ -10,7 +10,7 @@ mesh = FOAM3D_mesh(mesh_file, scale=1, integer_type=Int64, float_type=Float64)
 
 # mesh_dev = adapt(CUDABackend(), mesh)
 # mesh_dev = adapt(CPUBackend(), mesh)
-# backend = CPU(); workgroup = 1024; activate_multithread(backend)
+# backend = CPU(); workgroup = 1024
 backend = CUDABackend(); workgroup = 32
 
 mesh_dev = adapt(backend, mesh)
@@ -103,7 +103,7 @@ BCs = (
 schemes = (
     U = Schemes(divergence=Upwind()),
     p = Schemes(divergence=Upwind()),
-    y = Schemes(),#gradient=Midpoint),
+    y = Schemes(),
     k = Schemes(divergence=Upwind()),
     omega = Schemes(divergence=Upwind())
 )

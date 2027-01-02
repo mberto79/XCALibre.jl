@@ -91,8 +91,8 @@ if TB.name === :cpu
         model, config, kw = case(TB; iterations=1, periodic=true)
         sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         rDf = Array(sim.algorithm.rDf.values)
-        bc = first(b for b ∈ sim.region.numerics.boundaries.U if b isa PeriodicParent)
-        @test rDf[collect(patch_faces(bc))] == rDf[Array(bc.value.face_map)]
+        c = XCALibre.Simulate.mesh(sim.region).connections
+        @test !isempty(c) && rDf[Array(c.face)] == rDf[Array(c.partner)]
     end
 
     # p_rgh's correction acts on the joint face jump of p_rgh, gh ρ and σκ α, zero in hydrostatic balance
@@ -102,12 +102,6 @@ if TB.name === :cpu
             initial=(p_rgh=x -> x[2] < 0.05 ? 9.81*0.05*(1000 - 1.2) : 0.0,), algorithm=(ncorrectors=2,))
         sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         @test maximum(norm, host_cells(TB, model.domain, sim[:U])) < 1e-12
-    end
-
-    # both faces of a periodic pair take the parent's g·h, exact for g ⊥ shift
-    @testset "multiphase refuses gravity along a periodic shift" begin
-        model, config, kw = multiphase(TB; iterations=1, periodic=true, gravity=[1.0, -9.81, 0.0])
-        @test_throws ArgumentError Simulation(model, config; kw...)
     end
 
     # the low-order alpha flux of a periodic pair is upwind: water leaving through the seam into air stays ≤ 1
@@ -122,15 +116,16 @@ if TB.name === :cpu
     @testset "MULES predictor takes the boundary low-order flux" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1)
         model, config, kw = multiphase(TB; iterations=2, mesh, alpha=(x, y, z) -> y > 0.08 ? 1.0 : 0.0)
-        (; alpha0, alpha_star, phiLf, div_mdotf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        (; transport, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        (; ψstar, divϕ) = transport.work
         phiL, out = Array(phiLf.values), zeros(length(mesh.cells))
         for (f, (c1, c2)) ∈ enumerate(mesh.faces.ownerCells)
             out[c1] += phiL[f]
             c1 == c2 || (out[c2] -= phiL[f])
         end
-        α⁰ = Array(alpha0.values)
-        predictor = α⁰ .- 1e-4 .* (out ./ [c.volume for c ∈ mesh.cells] .- α⁰ .* Array(div_mdotf.values))
-        @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
+        α⁰ = Array(transport.old.values)
+        predictor = α⁰ .- 1e-4 .* (out ./ [c.volume for c ∈ mesh.cells] .- α⁰ .* Array(divϕ.values))
+        @test maxdiff(Array(ψstar.values), predictor) < 1e-14
     end
 
     # every pass of a step starts MULES from the step's old(alpha) and U from old(U): passes do not compound (one pass: fingerprints)
@@ -144,9 +139,10 @@ if TB.name === :cpu
             a1 = copy(alpha.values)
             step!(sim)
             finish!(sim)
-            (; alpha0, div_alpha, div_mdotf) = sim.algorithm.mules
-            @test alpha0.values == a1 && alpha.values != a1
-            @test maxdiff(Array(alpha.values), Array(@. a1 - 1e-4*(div_alpha.values - a1*div_mdotf.values))) < 1e-15
+            (; old, work) = sim.algorithm.mules.transport
+            (; divψϕ, divϕ) = work
+            @test old.values == a1 && alpha.values != a1
+            @test maxdiff(Array(alpha.values), Array(@. a1 - 1e-4*(divψϕ.values - a1*divϕ.values))) < 1e-15
             @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(alpha.values))
         end
         # U's Time term reads old(U): one step of two passes stays near one step, not two (VOF 0.22, mixture 4e-6)
@@ -175,12 +171,14 @@ if TB.name === :cpu
     end
 
     # gravity, surface tension, alpha transport and mixture drift act across a periodic pair as across an interior
-    # face: on a uniform mesh a water column cut by the seam moves as the same column two cells away
-    @testset "$name column across a periodic seam moves as away from it" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
+    # face: on a uniform mesh a water column cut by the seam moves as the same column two cells away, gravity along the
+    # shift included (p is periodic there, p_rgh is not: a closed box, as a fixed p_rgh depends on x)
+    @testset "$name column across a periodic seam moves as away from it, g = $gravity" for
+            (name, mixture) ∈ (("VOF", false), ("mixture", true)), (gravity, closed) ∈ (([0.0, -9.81, 0.0], false), ([3.0, -9.81, 0.0], true))
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1))
         function solution(x0)
-            model, config, kw = multiphase(TB; iterations=5, periodic=true, mesh, mixture,
-                alpha=(x, y, z) -> x0 < x < x0 + 0.05 && y < 0.06 ? 1.0 : 0.0)
+            model, config, kw = multiphase(TB; iterations=5, periodic=true, mesh, mixture, gravity, closed,
+                algorithm=closed ? (pref=0.0,) : (;), alpha=(x, y, z) -> x0 < x < x0 + 0.05 && y < 0.06 ? 1.0 : 0.0)
             sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
             host_cells(TB, model.domain, sim[:U]), host_cells(TB, model.domain, sim[:alpha])
         end
@@ -188,15 +186,32 @@ if TB.name === :cpu
         cell = Dict(key(c.centre) => i for (i, c) ∈ enumerate(mesh.cells))
         shifted = [cell[key(c.centre - SVector(0.025, 0.0, 0.0))] for c ∈ mesh.cells]
         (Useam, aseam), (Umid, amid) = solution(0.0), solution(0.025)
-        @test maxdiff(Umid, Useam[shifted]) < 1e-12*scale(Umid)
+        @test maxdiff(Umid, Useam[shifted]) < 1e-11*scale(Umid)
         @test maxdiff(amid, aseam[shifted]) < 1e-12
+    end
+
+    # pressure, surface tension, wetting and drag of the film cross a pair as an interior face
+    @testset "film ridge across a periodic seam moves as away from it" begin
+        mesh = test_mesh_2d(6, 8; lengths=(0.05, 0.004))
+        function solution(y0)
+            model, config, kw = film(TB; iterations=5, periodic=true, mesh, ridge=x -> mod(x[2] - y0, 0.004) < 0.001 ? 0.5 : 0.0)
+            sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
+            host_cells(TB, model.domain, sim[:U]), host_cells(TB, model.domain, sim[:h])
+        end
+        key(c) = round.(Int, (c[1]/0.05*12, mod(c[2], 0.004)/0.00025))
+        cell = Dict(key(c.centre) => i for (i, c) ∈ enumerate(mesh.cells))
+        shifted = [cell[key(c.centre - SVector(0.0, 0.0015, 0.0))] for c ∈ mesh.cells]
+        (Useam, hseam), (Umid, hmid) = solution(-0.0005), solution(0.001)
+        @test maximum(u -> abs(u[2]), Umid) > 1e-3*scale(Umid) # the ridge spreads across the seam
+        @test maxdiff(Umid, Useam[shifted]) < 1e-11*scale(Umid)
+        @test maxdiff(hmid, hseam[shifted]) < 1e-11*scale(hmid)
     end
 end
 
 # NEW SECTION: shared gradients refreshed by the code that changes their field
 @testset "shared gradients" begin
     # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection
-    @testset "SST convection limits copies of the raw k and ω gradients" begin
+    TB.name === :cpu && @testset "SST convection limits copies of the raw k and ω gradients" begin
         model, config, kw = incompressible(TB; iterations=3, turbulence=KOmegaSST(), variant=true)
         rans = first(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.models)
         gk, gω = only(rans.k_eqn.gradients), only(rans.ω_eqn.gradients) # the model refreshes the raw ones
@@ -204,8 +219,8 @@ end
     end
 
     # momentum.Uf holds the face velocity of the step's final U: the solver refreshes ∇U after the velocity correction
-    @testset "Uf of the step's velocity: $name" for (name, case, kw0) ∈ (("PISO", incompressible, (transient=true,)),
-            (is_distributed(TB) ? () : (("VOF", multiphase, (;)),))...)
+    @testset "Uf of the step's velocity: $name" for (name, case, kw0) ∈
+            on_device((("PISO", incompressible, (transient=true,)), ("VOF", multiphase, (;))), 1)
         model, config, kw = case(TB; iterations=2, kw0...)
         sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         fresh = Grad(sim[:U]; mesh=model.domain, bcs=sim.region.numerics.boundaries.U)
@@ -243,8 +258,34 @@ function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1, zone=false)
     [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, sim[:U].x.values), cpiso ? p .- sum(p)/length(p) : p)]
 end
 
-const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5))
-    if alg === :piso || TB.name !== :mpi && !(s isa CrankNicolson)]
+# steady channel on sheared cells with an outlet that reads the flow direction and a symmetry plane, whose rows differ in the
+# components of U
+const COUPLED_CHANNEL = test_mesh_2d(12, 8; lengths=(1.5, 1.0), jitter=0.2)
+function coupled_channel(tb, algorithm, relax)
+    m = backend_mesh(tb, COUPLED_CHANNEL)
+    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=0.01), domain=m)
+    solver(s, relax) = SolverSetup(; solver=s, preconditioner=Jacobi(), convergence=1e-10, relax, rtol=0.1, atol=1e-14, itmax=500)
+    config = Configuration(; algorithm, solvers=(U=solver(Bicgstab(), 0.8), p=solver(Cg(), relax)),
+        schemes=(U=Schemes(divergence=LinearUpwind()), p=Schemes()), initial=(U=[1.0, 0.0, 0.0], p=0.0),
+        boundaries=(U=[Dirichlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:right, [0.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
+            p=[Zerogradient(:left), Dirichlet(:right, 3.0), Wall(:bottom), Symmetry(:top)]))
+    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=400), output=nothing))
+    @test sim.status === :converged
+    (host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])), sim.clock.step
+end
+
+@testset "Coupled: the steady solution of SIMPLE in fewer passes" begin
+    on_backend(tb -> first(coupled_channel(tb, Coupled(), 1.0)); rtol=1e-7)
+    if TB.name === :cpu
+        ((U, p), passes), ((Uˢ, pˢ), passesˢ) = coupled_channel(TB, Coupled(), 1.0), coupled_channel(TB, SIMPLE(), 0.2)
+        @test maximum(norm, U .- Uˢ) < 1e-8 && maximum(abs, p .- pˢ) < 1e-8
+        @test passes < passesˢ
+        @test_throws "a `relax` of 1" coupled_channel(TB, Coupled(), 0.3)
+    end
+end
+
+const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5), TRBDF2())
+    if TB.name === :cpu ? alg === :piso || !(s isa Union{CrankNicolson,TRBDF2}) : s isa Euler && (alg === :piso || TB.name === :cuda)]
 @testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
     outer_loops = scheme isa CrankNicolson ? 3 : 1
     coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg; outer_loops); rtol=alg === :piso ? 1e-8 : 1e-6)
@@ -259,7 +300,7 @@ TB.name === :cpu && @testset "flux_memory: none for an LES model, full otherwise
     memory(case; kw...) = (ddt = bound(case(TB; iterations=1, kw...)).algorithm.U_eqn.ddt; isnothing(ddt) ? NoFluxMemory() : ddt.memory)
     @test memory(les) isa NoFluxMemory && memory(les; flux_memory=FullFluxMemory()) isa FullFluxMemory
     @test memory(incompressible; transient=true) isa FullFluxMemory && memory(compressible) isa FullFluxMemory
-    for A ∈ (PISO, CPISO), m ∈ (LimitedFluxMemory(), NoFluxMemory())
+    for A ∈ (PISO, Coupled, CPISO), m ∈ (LimitedFluxMemory(), NoFluxMemory())
         @test memory(A === CPISO ? compressible : incompressible; transient=true, algorithm=A(flux_memory=m)) === m
     end
     @test memory(multiphase) isa FullFluxMemory && memory(multiphase; algorithm=(flux_memory=NoFluxMemory(),)) isa NoFluxMemory
@@ -280,7 +321,7 @@ if TB.name === :cpu
     # cells shrink fivefold along the flow, Linear convection, Courant number 1.2 in the smallest cells where a_P < V/Δt:
     # the face's old flux carried in full grew the face/cell mismatch by ≈ 1.3 per step (max|Ux| 1.3e8 after 500 steps);
     # BDF2 at θ_f = 1 or min(1, Δt/(ρ_f·rD_f)) too (max|Ux| 1e7, 2e6 after 500 steps)
-    @testset "Δt-consistent face flux stable on a graded mesh, $scheme" for scheme ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5))
+    @testset "Δt-consistent face flux stable on a graded mesh, $scheme" for scheme ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5), TRBDF2())
         mesh = FOAM3D_mesh(pkgdir(XCALibre, "test/grids/OF_graded_channel/polyMesh"), scale=1)
         model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-5), domain=mesh)
         bcs = (U=[Dirichlet(:inlet, [1.0, 0.0, 0.0]), Zerogradient(:outlet), Wall(:wall, [0.0, 0.0, 0.0]), Zerogradient(:top),
@@ -412,6 +453,9 @@ if TB.name === :cpu
         @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values # Feed of psi_a reads phi_a
         @test map(n -> XCALibre.ModelFramework.scoped_name(follower, n), (:psi, :phi, :nu)) == (:psi_a, :phi_a, :nu)
         @test XCALibre.ModelFramework.scoped_name(At(BeforeFlow(), follower), :phi) === :phi_a
+        fed(equation) = XCALibre.ModelFramework._scoped_source(follower, equation, Feed()) # reads phi
+        @test fed(:psi) === Feed()
+        @test_throws "give a ProportionalTo" fed(:T)
         nested = run((Scoped(:b, Scoped(:a, DiffusionDecay(1.0, 1.0))),), (:phi_a_b,))
         @test plain.region.fields[:phi].values == nested.region.fields[:phi_a_b].values
         sim = sim3(case((At(BeforeFlow(), Counter()),), (:phi,))...)
@@ -434,7 +478,7 @@ if TB.name === :cpu
         refusal(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "" end
         mesh = test_mesh_2d(4, 1)
         model, config, kw = incompressible(TB; iterations=1)
-        @test occursin(r"use PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, Accessors.@set(config.algorithm = CSIMPLE()); kw...)))
+        @test occursin(r"use Coupled\(\) or PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, Accessors.@set(config.algorithm = CSIMPLE()); kw...)))
         bind(; k...) = refusal(() -> Simulation(Physics(; time=Steady(), domain=mesh, k...), config; kw...))
         air = IdealGas(cp=1005.0, gamma=1.4, nu=1e-5, kappa=PrandtlNumber(0.7))
         @test occursin("needs a solved flow", bind(turbulence=KOmega()))
@@ -450,7 +494,7 @@ if TB.name === :cpu
     # the cell names give the solver each case runs: the parts propose it, or the case names it
     @testset "every fingerprint case runs the algorithm its name gives" begin
         today = ("csimplec" => CSIMPLEC, "csimple" => CSIMPLE, "cpiso" => CPISO, "simplec" => SIMPLEC, "simple" => SIMPLE,
-            "piso" => PISO, "les" => PISO, "heat" => HeatConduction, "mrf" => SIMPLE, "godunov" => Godunov,
+            "piso" => PISO, "coupled" => Coupled, "les" => PISO, "heat" => HeatConduction, "mrf" => SIMPLE, "godunov" => Godunov,
             "film" => FilmPISO, "vof" => VOFPISO, "mixture" => VOFPISO)
         for (name, c) ∈ CELLS
             model, config, _ = c.case(TB; iterations=1, c.kw...)

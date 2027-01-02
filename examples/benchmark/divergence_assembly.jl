@@ -14,8 +14,6 @@ mesh = UNV2D_mesh(mesh_file, scale=0.001)
 backend = USE_CUDA ? Base.invokelatest(() -> CUDA.CUDABackend()) : CPU()
 mesh = adapt(backend, mesh)
 ncells = length(mesh.cells)
-config = Configuration(
-    solvers=nothing, schemes=nothing, boundaries=nothing)
 
 mdotf = FaceScalarField(mesh)
 copyto!(mdotf.values, 1e-3 .* (1 .+ 0.1 .* rand(length(mdotf.values))))
@@ -30,14 +28,14 @@ div_term(S, flux, phi, grad) = Divergence(S, flux, phi, grad.result)
 function bench(S, kind)
     if kind == :vector
         eqn = (Time{SteadyState}(U) + div_term(S, mdotf, U, gradU) - Laplacian{Linear}(nueff, U) ==
-            Source(VectorField(mesh))) → VectorEquation(mesh, ())
+            Source(VectorField(mesh))) → VectorEquation(mesh)
         phi = U
     else
         eqn = (Time{SteadyState}(k) + div_term(S, mdotf, k, gradk) - Laplacian{Linear}(nueff, k) ==
-            Source(ScalarField(mesh))) → ScalarEquation(mesh, ())
+            Source(ScalarField(mesh))) → ScalarEquation(mesh)
         phi = k
     end
-    run() = (discretise!(mesh, eqn, (phi,), config); KA.synchronize(backend))
+    run() = (discretise!(mesh, eqn, (phi,)); KA.synchronize(backend))
     t_first = @elapsed run() # includes compilation
     run()
     alloc = @allocated run()

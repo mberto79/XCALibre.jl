@@ -20,7 +20,8 @@ about `axis` by the right-hand rule) and axial, written with the results as the 
 and tangential components are zero. The polar view of a rotating zone ([`RotatingZone`](@ref XCALibre.ReferenceFrames.RotatingZone)). Given to
 `Simulation(model, config; monitors=...)`.
 """
-CylindricalVelocity(field=:U; axis, origin=(0, 0, 0), name="Up", start=nothing, stop=nothing, every=nothing) =
+CylindricalVelocity(field::Union{Symbol,AbstractField}=:U; axis, origin=(0, 0, 0), name="Up", start=nothing, stop=nothing,
+        every=nothing) =
     CylindricalVelocity(_by_name(:CylindricalVelocity, field), String(name), axis, origin, start, stop, every, nothing, nothing)
 units(::Type{<:CylindricalVelocity}) = (axis=SI.dimensionless, origin=SI.distance)
 

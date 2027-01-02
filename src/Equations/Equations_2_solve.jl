@@ -20,7 +20,7 @@ Returns the `SolveStats` of the solve: a tuple with one per solved component for
 and y on a 2D mesh, whose z component is not solved), those of the last pass for a pressure equation
 with correctors (every pass is kept in the log).
 """
-solve!(e::Equation; reference=nothing) = _solve!(e, (), reference)
+solve!(e::Equation; reference=nothing) = (_need_matrix(e); _solve!(e, (), reference))
 solve!(e::Equation{<:AbstractVectorField}, source::AbstractSourceTerm; reference=nothing) =
     _solve!(e, (source,), reference)
 
@@ -40,22 +40,21 @@ end
 function _pass!(e, extra, reference)
     t0 = device_time(e.unknown)
     _corrector_pass!(e)
-    _assemble!(e, extra)
-    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, e.clock.time)
-    setReference!(e.seam, reference, 1)
-    _relax_matrix!(e, e.unknown, nothing)
-    cell_constraints!(e.eqn, e.bcs, e.mesh)
-    _update_preconditioner!(e)
-    stats = _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing), e, t0)
+    assemble_system!(e, extra; reference)
+    stats = _stats(_linear_solve!(e, e.unknown, nothing), e, t0)
     _keep!(e.state, (stats,))
     stats
 end
+
+# the system that a scalar equation solves, with its conditions, reference value and relaxation
+assemble_system!(e::Equation{<:AbstractScalarField}, extra=(); kw...) =
+    (_assemble!(e, extra); _component_system!(e, e.unknown, nothing, true; kw...))
 
 function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     t0 = device_time(e.unknown)
     U = e.unknown
     _assemble!(e, extra)
-    results = _finish_components(e.seam, e, _components!(e, U, Val(_mesh_dim(e.mesh))))
+    results = _finish_components(e.seam, e, _components!(e, U, Val(length(e.stats))))
     foreach(s -> _remove_source!(e, s), extra)
     seconds = device_time(U) - t0
     stats = map(r -> SolveStats(r..., seconds), results)
@@ -63,12 +62,17 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     stats
 end
 
-function _component!(e, φ, dir, first)
-    update_equation!(e.eqn)
-    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, dir, e.clock.time)
-    _relax_matrix!(e, φ, dir)
+_component!(e, φ, dir, first) = (_component_system!(e, φ, dir, first); _component_solve!(e.seam, e, φ, dir))
+
+# the assembled matrix and right-hand side with what each component adds: conditions, reference value and relaxation
+function _component_system!(e, φ, dir, first; reference=nothing, relaxation=e.relaxation)
+    m = e.mesh
+    first || unstash!(e.eqn.equation.assembled, _nzval(_A(e.eqn)))
+    apply_boundary_conditions!(m, e.eqn, e.bcs, dir, e.clock.time)
+    setReference!(e.seam, reference, 1)
+    _relax_matrix!(relaxation, e, φ, dir)
+    cell_constraints!(e.eqn, e.bcs, m)
     first && _update_preconditioner!(e)
-    _component_solve!(e.seam, e, φ, dir)
 end
 
 # the z component of a 2D mesh is not solved and has no statistics
@@ -77,7 +81,8 @@ _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.
 
 # (initial, final residual, iterations, converged) of each component; distributed seams (extended in
 # Distribute) return local residual sums, reduced with one all-reduce for all components
-_component_solve!(seam, e, φ, dir) = solve_system!(e.mesh, seam, e.setup, φ, dir)
+_component_solve!(seam, e, φ, dir) = _linear_solve!(e, φ, dir)
+_linear_solve!(e, φ, dir, solve! = solve_system!; kwargs...) = solve!(e.mesh, e.seam, e.setup, φ, dir; kwargs...)
 _finish_components(seam, e, results) = results
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)
@@ -91,11 +96,20 @@ Assembles the terms and sources of the bound equation `eqn` into its matrix and 
 (boundary conditions not included), after computing the gradients the equation bound for its terms.
 """
 assemble!(e::Equation) = _assemble!(e, ())
-function _assemble!(e, extra)
+_need_matrix(e) = _has_matrix(e) || throw(ArgumentError("equation $(e.name) is bound with an explicit integrator and has no " *
+    "matrix: advance it with `advance!`"))
+function _assemble!(e, extra, solved=())
+    _need_matrix(e)
+    m = e.mesh
+    _refresh!(e, m)
+    discretise!(m, e.eqn, e.old; rho_prev=e.rho_old, e.clock, extra)
+    foreach(c -> _is_block(c, solved) || _lag!(e, c, m), e.couplings)
+end
+# what its terms and sources read, made from the current fields
+function _refresh!(e, mesh)
     foreach(grad!, e.gradients)
-    cell_sources!(e.eqn.model.sources, e.bcs, e.mesh)
+    cell_sources!(e.eqn.model.sources, e.bcs, mesh)
     update_sources!(e.eqn.model.sources, e.clock)
-    discretise!(e.mesh, e.eqn, e.old; rho_prev=e.rho_old, e.clock, extra)
 end
 
 """
@@ -118,9 +132,10 @@ _relax_matrix!(::Union{Explicit,Nothing}, e, φ, dir) = nothing
 Solves the assembled scalar equation `eqn` with its solver settings and returns its `SolveStats`.
 """
 function linsolve!(e::Equation{<:AbstractScalarField})
+    _need_matrix(e)
     t0 = device_time(e.unknown)
     _update_preconditioner!(e)
-    _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing), e, t0)
+    _stats(_linear_solve!(e, e.unknown, nothing), e, t0)
 end
 
 """
@@ -128,17 +143,19 @@ end
 
 Explicit relaxation of the unknown of an `Explicit()` equation towards its copy before the last
 `solve!`, `φ ← φ₀ + α(φ - φ₀)`, `α` being `relax` of its solver settings, or the equation's
-`final_relax` (default 1) for the final corrector of a step (`final=true`); ghost cells are
-exchanged. With `α = 1` the solution is kept as it is.
+`final_relax` (default 1) for the final corrector of a step (`final=true`). Pointwise on owned and ghost cells,
+so a distributed unknown keeps current ghosts without an exchange. With `α = 1` the solution is kept as it is.
 """
 function relax!(e::Equation; final=false)
+    _need_matrix(e)
     e.relaxation isa Explicit || throw(ArgumentError(
         "relax!($(e.name)): only an equation bound with relaxation=Explicit() is relaxed explicitly; " *
         "$(nameof(typeof(e.relaxation)))() relaxes its matrix inside solve!"))
     e.state.relaxable || throw(ArgumentError(
         "relax!($(e.name)): no solve! since the last relax! (or none yet); the pre-solve copy is stale"))
     α = final ? oftype(e.setup.relax, e.final_relax) : e.setup.relax
-    isone(α) || relax!(e.mesh, e.unknown, e.presolve, α)
+    φ, φ⁰ = e.unknown.values, e.presolve
+    isone(α) || (@. φ = φ⁰ + α*(φ - φ⁰))
     e.state.relaxable = false
     nothing
 end
@@ -157,7 +174,7 @@ function _corrector_pass!(e::Equation)
 end
 
 _apply_bounds!(::Nothing, e) = nothing
-_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, e.eqn.equation.Fx)
+_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, _has_matrix(e) ? e.eqn.equation.Fx : e.stepper.residual.values)
 
 _limit!(::Nothing, phi) = nothing
 _limit!((lo, hi), phi) = clamp!(phi.values, lo, hi)

@@ -46,6 +46,7 @@ function source_data(s, region, b, owner)
 end
 
 scoped_name(owner, d::GradDescription{Symbol}) = GradDescription(scoped_name(owner, d.field), d.limited, d.buffer)
+_scoped(s::Scoped, d::GradDescription{Symbol}) = GradDescription(_scoped(s, d.field), d.limited, d.buffer)
 
 # a dependency resolved on the region: (value, whether the reader refreshes it)
 function dependency(n::Union{Symbol,Lagged}, region, b, reader)

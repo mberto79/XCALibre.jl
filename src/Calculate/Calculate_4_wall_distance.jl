@@ -51,7 +51,8 @@ function wall_distance_BCs(mesh, walls, config)
     isempty(missing_walls) || error("Wall distance patches not found in mesh: $(Tuple(missing_walls)). Available patches: $(Tuple(names))")
     isempty(walls) && error("Wall distance needs at least one wall patch")
     empties = Set(names[patch_index(bc)] for bcs ∈ config.boundaries for bc ∈ bcs if bc isa Empty)
-    Any[n ∈ walls ? Dirichlet(n, 0.0) : n ∈ empties ? Empty(n) : Extrapolated(n) for n ∈ names]
+    connected = Set(Iterators.flatten(connected_patches(mesh)))
+    Any[n ∈ walls ? Dirichlet(n, 0.0) : n ∈ empties ? Empty(n) : n ∈ connected ? Periodic(n) : Extrapolated(n) for n ∈ names]
 end
 
 @kernel function _normal_distance!(y, phi, phiGrad)
@@ -167,28 +168,41 @@ end
 # Serial meshes have none; Distribute extends this for DistributedMesh.
 remote_wall_faces(mesh, wall_faces) = Tuple{eltype(mesh.node_coords),Vector{eltype(mesh.node_coords)}}[]
 
-# One Jacobi sweep: each cell keeps the closest of its own and its face neighbours' wall points.
-# Reads only the previous state, so the result does not depend on cell order or partitioning.
+# One Jacobi sweep: each cell keeps the closest of its own and its face neighbours' wall points, those across a
+# connection moved to its side. Reads only the previous state, so the result does not depend on cell order or partitioning.
 function wall_point_sweep!(mesh, y_new, origin_new, y, origin)
     (; cell_centre, cell_faces_range, cell_neighbours) = mesh
     foreach_cell(y_new) do i
-        c = cell_centre[i]
-        d = y[i]
-        p = origin[i]
+        best = (y[i], origin[i])
         for j ∈ cell_faces_range[i]
-            nID = cell_neighbours[j]
-            dn = y[nID]
-            dn == typemax(dn) && continue
-            pn = origin[nID]
-            dc = norm(c - pn)
-            if closer(dc, pn, d, p)
-                d = dc
-                p = pn
-            end
+            n = cell_neighbours[j]
+            best = nearest(best, cell_centre[i], y[n], origin[n])
         end
-        y_new[i] = d
-        origin_new[i] = p
+        y_new[i], origin_new[i] = best
     end
+    isempty(mesh.connections) && return nothing
+    (; connections, faces, cells, boundary_cellsID, boundary_cells, boundary_cell_faces, boundary_cell_faces_range) = mesh
+    foreach_face(boundary_cells) do b
+        @inbounds begin
+            i = boundary_cells[b]
+            best = (y_new[i], origin_new[i])
+            for k ∈ boundary_cell_faces_range[b]
+                f = boundary_cell_faces[k]
+                is_paired(connections.pair, f) || continue
+                side = pair_side(connections, faces, cells, boundary_cellsID, f)
+                n = other_cell(side)
+                best = nearest(best, cell_centre[i], y[n], from_across(side, origin[n]))
+            end
+            y_new[i], origin_new[i] = best
+        end
+    end
+end
+
+# the closer to x of the best (distance, wall point) so far and the wall point p of a cell at distance d (typemax: unset)
+@inline function nearest(best, x, d, p)
+    d == typemax(d) && return best
+    dp = norm(x - p)
+    closer(dp, p, best...) ? (dp, p) : best
 end
 
 # strict order on (distance, point): equal distances are resolved by the point coordinates, so

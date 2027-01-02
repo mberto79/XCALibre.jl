@@ -1,4 +1,4 @@
-export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si
+export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si, sources, ProportionalTo
 export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
@@ -28,6 +28,7 @@ const specific_energy = Dimension(0, 2, -2)
 const kinematic_pressure = specific_energy
 const kinematic_viscosity = Dimension(0, 2, -1)
 const dynamic_viscosity = Dimension(1, -1, -1)
+const molar_mass = Dimension((1, 0, 0, 0, -1, 0, 0))
 const specific_heat = Dimension(0, 2, -2, -1)
 const conductivity = Dimension(1, 1, -3, -1)
 const volume_flux = Dimension(0, 3, -1)
@@ -36,12 +37,15 @@ const surface_tension = Dimension(1, 0, -2)
 const heat_flux = Dimension(1, 0, -3)
 const acceleration = Dimension(0, 1, -2)
 const force = Dimension(1, 1, -2)
+const power = Dimension(1, 2, -3)
+const heat_capacity = Dimension(1, 2, -2, -1)
+const heat_transfer_coefficient = Dimension(1, 0, -3, -1)
 
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
 Base.:/(a::Dimension, b::Dimension) = Dimension(a.exponents .- b.exponents)
 const symbols = ("kg", "m", "s", "K", "mol", "A", "cd")
-const names = (force => "N", force*distance => "N*m", pressure => "Pa", Dimension(1, 2, -3) => "W")
+const names = (force => "N", force*distance => "N*m", pressure => "Pa", power => "W")
 # named (N, Pa), else base units as a fraction: `m^2/s`, `kg/(m*s)`
 function Base.show(io::IO, d::Dimension)
     d == dimensionless && return print(io, "-")
@@ -77,10 +81,12 @@ end
 # given, name => with units, for the warning when some have units and others not
 struct UnitBind
     strict::Bool
-    fields::Dict{Symbol,SI.Dimension}
+    fields::Dict{Symbol,Union{Nothing,SI.Dimension}}
     temperatures::Vector{Pair{String,Bool}}
 end
-UnitBind(strict=false) = UnitBind(strict, Dict{Symbol,SI.Dimension}(), Pair{String,Bool}[])
+UnitBind(strict=false) = UnitBind(strict, Dict{Symbol,Union{Nothing,SI.Dimension}}(), Pair{String,Bool}[])
+# the bind of one region of a simulation: field dimensions of its own
+UnitBind(b::UnitBind) = UnitBind(b.strict, Dict{Symbol,Union{Nothing,SI.Dimension}}(), b.temperatures)
 const UNIT_BIND = ScopedValue(UnitBind())
 # outside a bind nothing is logged
 log_temperature(name, with_units) = (b = UNIT_BIND[]; b === UNIT_BIND.default || push!(b.temperatures, name => with_units); nothing)
@@ -219,14 +225,16 @@ ScalarSpec(T::Type=Float64) = ScalarSpec{T}()
 
 """
     PatchFieldSpec(patch, T=Float64)
+    PatchFieldSpec(patches, T=Float64)
 
 Declares face data a model owns on the faces of one boundary patch (a radiative heat flux on a wall):
-a vector with one value per face of `patch`, held by name in the registry.
+a vector with one value per face of `patch`, held by name in the registry. A component gives the patches it faces,
+`(:gas => :liner, :disc => :rim)`, and has a vector for each.
 """
-struct PatchFieldSpec{T}
-    patch::Symbol
+struct PatchFieldSpec{T,P}
+    patch::P
 end
-PatchFieldSpec(patch::Symbol, T::Type=Float64) = PatchFieldSpec{T}(patch)
+PatchFieldSpec(patch, T::Type=Float64) = PatchFieldSpec{T,typeof(patch)}(patch)
 
 # a named value: one number for every rank, read in kernels as the number
 mutable struct NamedValue{T}
@@ -251,10 +259,7 @@ registry kind (`FieldSpec`, `ScalarSpec`, `PatchFieldSpec`).
 """
 allocate(::FieldSpec{F}, mesh) where F = F(mesh)
 allocate(::ScalarSpec{T}, mesh) where T = NamedValue(zero(_value_type(T, mesh)))
-function allocate(s::PatchFieldSpec{T}, mesh) where T
-    b = mesh.boundaries[boundary_index(mesh.boundaries, s.patch)]
-    KernelAbstractions.zeros(_active_backend(mesh), _value_type(T, mesh), length(b.IDs_range))
-end
+allocate(s::PatchFieldSpec{T}, mesh) where T = KernelAbstractions.zeros(_get_backend(mesh), _value_type(T, mesh), length(patch_ids(mesh, s.patch)))
 # Float64 and an SVector without its element type take the value type of the simulation
 _value_type(::Type{Float64}, mesh) = value_type(mesh)
 _value_type(::Type{SVector{N}}, mesh) where N = SVector{N,value_type(mesh)}
@@ -275,6 +280,7 @@ and implements:
 - `update!(model)`: once per outer iteration, at its slot; `model` is a `Bound`.
 - `derived!(model)` (optional): its derived fields from the solved ones; also at start-up. `advanced!(model)` (optional):
   the same after a midpoint step advanced the solved fields.
+- `sources(model, physics)` (optional): the sources it gives to the equations of other components.
 - `units(::Type)`, `slot(model)`, `max_dt(model)`, `checkpoint_state`/`restore_state!`, `begin_step!(model)` and
   `residuals(model)` (optional).
 
@@ -349,6 +355,27 @@ Normalised residuals, as a `NamedTuple`, of an algorithm or model that solves no
 are logged and tested by `Converged()` with the solved equations. Default `(;)`.
 """
 residuals(component) = (;)
+
+"""
+    sources(model, physics)
+
+The sources a model gives to the equations of other components, as `Physics(sources=...)` takes them:
+`sources(::MyHeater, physics) = (T=ProportionalTo(:q),)`. The user then lists the model alone. Default `(;)`.
+"""
+sources(model, physics) = (;)
+
+"""
+    ProportionalTo(field, c=1.0)
+
+The explicit source `c φ` of a cell scalar field `φ` of the region, by name: what a model computes, fed to an equation.
+"""
+struct ProportionalTo{name,T} <: AbstractSource
+    field::Val{name}
+    c::T
+end
+ProportionalTo(field::Symbol, c=1.0) = ProportionalTo(Val(field), c)
+dependencies(::Type{<:ProportionalTo{name}}) where name = (field=name,)
+@inline source(s::ProportionalTo, cell, data, step) = (q = data.field[cell]; (oftype(q, s.c)*q, zero(q)))
 
 """
     max_dt(model)
@@ -508,6 +535,7 @@ begin_step!(b::Bound{<:AbstractModifier}) = begin_step!(_inner(b))
 start!(b::Bound{<:AbstractModifier}) = start!(_inner(b))
 residuals(b::Bound{<:AbstractModifier}) = residuals(_inner(b))
 step_limits(b::Bound{<:AbstractModifier}) = step_limits(_inner(b))
+sources(w::AbstractModifier, physics) = sources(w.model, physics)
 
 # whether a bound model updates at this pass (an `Every` model only on its steps)
 due(b::Bound) = true
@@ -516,6 +544,7 @@ due(b::Bound{<:AbstractModifier}) = due(_inner(b))
 # the name of a model in messages and in describe(sim): a modifier shows the model it wraps
 model_name(m) = string(nameof(typeof(m)))
 model_name(w::AbstractModifier) = model_name(w.model)
+_nested(w::AbstractModifier, field, name) = to_si(w, field, name) # a modifier in a modifier
 
 # the bound models that limit the time step: those with a `max_dt` method
 step_limits(m::Bound) = hasmethod(max_dt, Tuple{typeof(m)}) ? (m,) : ()
@@ -574,6 +603,20 @@ scoped_name(owner, n) = n
 scoped_name(owner, l::Lagged) = Lagged(scoped_name(owner, l.name))
 scoped_name(w::AbstractModifier, n::Symbol) = scoped_name(w.model, n)
 scoped_name(s::Scoped, n::Symbol) = (m = scoped_name(s.model, n); m ∈ keys(fields(s.model)) || m ∈ s.reads ? _scoped(s, m) : m)
+
+# what a scoped model feeds to other equations: its own fields, and the equations of the fields it reads, by their scoped names
+function sources(s::Scoped, physics)
+    given = sources(s.model, physics)
+    NamedTuple{map(n -> scoped_name(s, n), keys(given))}(map(n -> _scoped_source(s, n, given[n]), keys(given)))
+end
+_scoped_source(s, equation, given::Tuple) = map(g -> _scoped_source(s, equation, g), given)
+_scoped_source(s, equation, p::ProportionalTo{name}) where name = ProportionalTo(scoped_name(s, name), p.c)
+# the reads of a source are scoped by the owner of its equation: in another's it cannot follow the scope
+function _scoped_source(s, equation, given)
+    haskey(fields(s.model), equation) || all(d -> scoped_name(s, d) === d, values(reads(given))) || throw(ArgumentError(
+        "Scoped(:$(s.scope), $(model_name(s))): its source $(nameof(typeof(given))) of `$equation` reads a field the scope renames; give a ProportionalTo"))
+    given
+end
 
 """
     model_parts(models)

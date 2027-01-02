@@ -45,7 +45,11 @@ function Physics(; time, domain, flow=nothing, material=nothing, turbulence=noth
 end
 _tuple(s::Tuple) = s
 _tuple(s) = (s,)
-Simulate.case_sources(m::Physics) = m.sources
+# of the user, then of the models in their order
+Simulate.case_sources(m::Physics) = foldl(m.models; init=m.sources) do all, model
+    given = map(_tuple, ModelFramework.sources(ModelFramework.params(model), m))
+    merge(all, NamedTuple(k => (get(all, k, ())..., given[k]...) for k ∈ keys(given)))
+end
 Simulate.source_keys(m::Physics, name) =
     !isnothing(m.flow) && name === continuity_variable(ModelFramework.params(m.flow)) ? (name, :continuity) : (name,)
 function Simulate.ddt_correction_of(m::Physics, name, memory)
@@ -88,7 +92,7 @@ region holds.
 function declare(physics::Physics)
     m = in_si(physics)
     Physics(m.time, _declare(m.flow, m.domain), _declare(m.material, m.domain),
-        _declare(_turbulence(m.turbulence, m.flow), m.domain), _declare(m.energy, m.domain), m.sources,
+        _declare(_turbulence(m.turbulence, m.flow), m.domain), _declare(_energy(m.energy, m.flow, m.material), m.domain), m.sources,
         map(x -> _declare(x, m.domain), m.models), m.domain)
 end
 

@@ -12,7 +12,8 @@ parameters; each field with its type, location (`"cell"`, `"node"`, `"face"` or 
 solves it (`solved`, `nothing` for a derived field), the bounds that equation keeps, whether it is
 written, and its smallest and largest value now; the bound equations, the monitors and the run
 settings (runtime, stops, output, checkpoints, restart, the case directory relative to the working
-directory). Works before `run!`. A run with output on writes it at its start as `case.json` in the
+directory). With several regions the mesh, models, numerics, fields, equations and monitors are those of each, in `regions`
+under its name. Works before `run!`. A run with output on writes it at its start as `case.json` in the
 case directory. Collective on a distributed mesh: call it on every rank.
 
     describe(T::Type)
@@ -22,24 +23,33 @@ with their types and defaults, constructor keywords and the contract functions, 
 optional, with those the kind defines itself. `XCALibre.components()` lists the kinds.
 """
 function describe(sim::Simulation)
-    r = sim.region
     m = _mesh(sim)
-    n = r.numerics
-    written = Set(first.(r.output))
+    parts = map(r -> _describe_region(sim, r), sim.runs)
     Description((; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
         backend=string(nameof(typeof(_get_backend(_mesh(sim))))),
-        threads=Threads.nthreads(), ranks=n_ranks(m),
-        mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),
-        models=_data(r.models), algorithm=_data(sim.algorithm.params), update_order=_update_order(sim.algorithm),
-        transient=sim.transient,
-        outer_loops=sim.outer_loops,
-        (k => _data(getproperty(n, k)) for k ∈ (:schemes, :solvers, :boundaries) if hasproperty(n, k))...,
-        fields=[(; _describe_field(name, f, name ∈ written, m, r.equations)..., units=_unit_name(field_units(r, name)))
-            for (name, f) ∈ pairs(r.fields)],
-        equations=[e.name for e ∈ r.equations], monitors=[(; _data(s.monitor)..., row_units=map(_unit_name, row_units(s.monitor, r))) for s ∈ sim.monitors],
+        threads=Threads.nthreads(), ranks=n_ranks(m), transient=sim.transient, outer_loops=sim.outer_loops,
+        (length(parts) == 1 && isempty(sim.components) ? only(parts) : (; regions=NamedTuple(r.region.name => p for (r, p) ∈ zip(sim.runs, parts)),
+            interfaces=[_describe_interface(i) for i ∈ sim.interfaces], components=NamedTuple(c.name => _describe_component(c) for c ∈ sim.components),
+            monitors=[_data(s.monitor) for s ∈ sim.monitors if s.owner === sim]))...,
         run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
             checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
             step=sim.clock.step, time=sim.clock.time)))
+end
+
+_describe_interface(i) = (; i.name, sides=[NamedTuple{(:region, :patch)}(place(s)) for s ∈ i.sides], law=_data(i.law), i.log.rtol)
+_describe_component(c) = (; model=_data(c.model.params), ports=[repr(p) for p ∈ _ports(c.model.params)],
+    values=NamedTuple(n => _data(v[]) for (n, v) ∈ pairs(_values(c))))
+function _describe_region(sim, run)
+    r = run.region
+    m, n = mesh(r), r.numerics
+    written = Set(first.(r.output))
+    (; mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),
+        models=_data(r.models), algorithm=_data(run.algorithm.params), update_order=_update_order(run.algorithm),
+        (k => _data(getproperty(n, k)) for k ∈ (:schemes, :solvers, :boundaries) if hasproperty(n, k))...,
+        fields=[(; _describe_field(name, f, name ∈ written, m, r.equations)..., units=_unit_name(field_units(r, name)))
+            for (name, f) ∈ pairs(r.fields)],
+        equations=[e.name for e ∈ r.equations],
+        monitors=[(; _data(s.monitor)..., row_units=map(_unit_name, row_units(s.monitor, r))) for s ∈ sim.monitors if s.owner === run])
 end
 
 # the models in update order, with their slot and each read marked "this pass" or "previous pass"
@@ -49,10 +59,10 @@ _update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(
 _in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
 
 function _describe_field(name, f, written, m, equations)
-    cs = f isa Union{ScalarField,VectorField} ? _components(f) : ()
+    cs = f isa Union{ScalarField,VectorField} ? arrays(f) : ()
     own = n_owned_cells(m)
-    lo = [global_min(Float64(minimum(view(c, 1:own))), m) for c ∈ cs]
-    hi = [-global_min(-Float64(maximum(view(c, 1:own))), m) for c ∈ cs]
+    lo = [global_min(Float64(minimum(view(c, 1:own); init=typemax(eltype(c)))), m) for c ∈ cs]
+    hi = [-global_min(-Float64(maximum(view(c, 1:own); init=typemin(eltype(c)))), m) for c ∈ cs]
     single(x) = isempty(x) ? nothing : length(x) == 1 ? only(x) : x
     (; _field_role(name, f, written, equations)..., min=single(lo), max=single(hi))
 end
@@ -123,12 +133,26 @@ function Base.show(io::IO, ::MIME"text/plain", d::Description)
     row(k, v) = println(io, rpad(k, 11), v)
     row("XCALibre", "$(x.xcalibre.version)$(x.xcalibre.commit === nothing ? "" : " ($(first(x.xcalibre.commit, 8)))") · " *
         "Julia $(x.julia) · $(x.backend), $(x.threads) threads · $(x.ranks) rank(s)")
+    if haskey(d, :regions)
+        for (name, r) ∈ pairs(x.regions)
+            row("region", name)
+            _show_region(io, row, r, x.transient)
+        end
+        foreach(i -> row("interface", "$(i.name) $(join(("$(s.region).$(s.patch)" for s ∈ i.sides), " - ")), $(something(_kind(i.law), "no law"))"), x.interfaces)
+        foreach(((name, c),) -> row("component", "$name $(_kind(c.model)), ports $(join(c.ports, ", "))"), pairs(x.components))
+        row("monitors", _monitor_kinds(x))
+    else
+        _show_region(io, row, x, x.transient)
+    end
+    print(io, rpad("run", 11), "step $(x.run.step), time $(x.run.time), directory $(x.run.directory)")
+end
+function _show_region(io, row, x, transient)
     (; dimensions, cells, patches) = x[:mesh]
     row("mesh", "$(dimensions)D, $cells cells, patches $(join(patches, ", "))")
     models = x.models isa NamedTuple ? join(("$k $(_kind(v))" for (k, v) ∈ pairs(x.models) if k ∉ (:type, :domain, :boundary_info) &&
         _kind(v) !== nothing), " · ") : string(x.models)
     row("models", models)
-    row("algorithm", "$(_kind(x.algorithm))$(x.transient ? ", transient" : ", steady")")
+    row("algorithm", "$(_kind(x.algorithm))$(transient ? ", transient" : ", steady")")
     row("equations", join(x.equations, ", "))
     println(io, "fields")
     cols = [("name", f -> string(f.name)), ("units", f -> something(f.units, "-")), ("location", f -> f.location), ("solved", f -> something(f.solved, "-")),
@@ -139,10 +163,11 @@ function Base.show(io::IO, ::MIME"text/plain", d::Description)
     line(r) = println(io, rstrip("  " * join(rpad.(r, widths), "  ")))
     line(first.(cols))
     foreach(line, cells)
-    row("monitors", isempty(x.monitors) ? "-" : join((_kind(m) for m ∈ x.monitors), ", "))
-    print(io, rpad("run", 11), "step $(x.run.step), time $(x.run.time), directory $(x.run.directory)")
+    row("monitors", _monitor_kinds(x))
 end
-Base.show(io::IO, d::Description) = print(io, "Description of a simulation (", length(NamedTuple(d).fields), " fields)")
+_monitor_kinds(x) = isempty(x.monitors) ? "-" : join((_kind(m) for m ∈ x.monitors), ", ")
+Base.show(io::IO, d::Description) = print(io, "Description of a simulation (",
+    haskey(d, :regions) ? "$(length(d.regions)) regions" : "$(length(d.fields)) fields", ")")
 _kind(v::NamedTuple) = haskey(v, :type) ? v.type : nothing
 _kind(v) = v === nothing ? nothing : string(v)
 _range(v::Number) = @sprintf("%.4g", v)

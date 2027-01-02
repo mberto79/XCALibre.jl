@@ -8,32 +8,40 @@ using Printf
 using StaticArrays
 
 using XCALibre.Multithread
+using XCALibre.Multithread: Stash, stash!, unstash!, zeros_like, plain
 using XCALibre.Mesh
 using XCALibre.Mesh: owner_cells
 using XCALibre.Fields
-using XCALibre.Fields: face_normals
+using XCALibre.Fields: face_normals, parts, field_kind, arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind
+using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix, with_values, transpose_values!
 using XCALibre.Discretise
 using XCALibre.Solve
-import XCALibre.Solve: relax!
-import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!
+using XCALibre.Solve: solve_from_zero!, residual
+import XCALibre.Discretise: patch_flux
+import XCALibre.ModelFramework: find_term, convergence, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
-using XCALibre.Calculate: wall_distance_config, normal_distance!
+using XCALibre.Calculate: _each, _face_buffer, wall_distance_config, normal_distance!
 using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, keep_rate!,
-    restart_data!, lookup, registry_names, field_units, region_boundaries, user_sources, ddt_correction_of, frame_flux
+    restart_data!, lookup, registry_names, field_units, region_boundaries, user_sources, ddt_correction_of, frame_flux, pooled
 using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner
-import XCALibre.ModelFramework: scoped_name
+import XCALibre.ModelFramework: scoped_name, _scoped
 import XCALibre.Fields: feature_rows, FeatureBuffer
-using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
-    PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!
+using XCALibre.Discretise: check_bound, joins_cells, other_cell, previous_levels, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
+    PointSource, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
+    face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, ddt_diagonal, is_paired, pair_side, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
+    ddt_scheme, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt
 using XCALibre.Calculate
+using XCALibre.Calculate: face_term!, zero_boundary_faces!, on_patch, face_work, cell_work
+import XCALibre.Calculate: limit!
 
 include("Equations_0_types.jl")
 include("Equations_1_bind.jl")
 include("Equations_2_solve.jl")
+include("Equations_11_advance.jl")
+include("Equations_15_adjoint.jl")
 include("Equations_3_viscous_stress.jl")
 include("Equations_4_wall_distance.jl")
 include("Equations_5_bindings.jl")
@@ -41,5 +49,9 @@ include("Equations_6_ddt_correction.jl")
 include("Equations_7_rates.jl")
 include("Equations_8_sources.jl")
 include("Equations_9_features.jl")
+include("Equations_10_mules.jl")
+include("Equations_12_system.jl")
+include("Equations_13_state.jl")
+include("Equations_14_coupling.jl")
 
 end

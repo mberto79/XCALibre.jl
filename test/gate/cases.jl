@@ -162,7 +162,8 @@ function mrf(tb; iterations, kw...)
 end
 
 # supersonic channel, density based; `turbulence` a RANS model with wall functions on the bottom wall
-function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e-6, plimiter=NoLimiter(), kw...)
+function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e-6, plimiter=NoLimiter(),
+        time_scheme=nothing, kw...) # `time_scheme`: that of the implicit solver
     gamma, cp, T0, p0 = 1.4, 1005.0, 300.0, 101325.0
     Uinf = 1.2*sqrt(gamma*cp*(1 - 1/gamma)*T0)
     dmesh = backend_mesh(tb, channel_mesh())
@@ -180,14 +181,18 @@ function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e
     initial = (U=[Uinf, 0.0, 0.0], p=p0, T=T0)
     rans && (solvers = (; solvers..., k=tight(Bicgstab(), 1.0), omega=tight(Bicgstab(), 1.0));
         schemes = (; schemes..., k=Schemes(), omega=Schemes()); initial = (; initial..., k=k_in, omega=w_in, nut=k_in/w_in))
-    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL{VanLeer}(), time_stepping=rans ? FEuler() : RK2())
-    config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial)
+    implicit = !isnothing(time_scheme)
+    implicit && (solvers = (; solvers..., W=tight(Bicgstab(), 1.0)))
+    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL(VanLeer()), time_stepping=implicit ? Implicit() : rans ? FEuler() : RK2())
+    config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial, time=time_scheme)
     model, config, simulation(; iterations, dt, kw...)
 end
 
 # liquid film on an inclined plate: inlet left, outlet right
-function film(tb; iterations, periodic=false, energy=Isothermal(), kw...)
-    dmesh = backend_mesh(tb, test_mesh_2d(12, 4; lengths=(0.05, 0.004), jitter=0.1))
+function film(tb; iterations, periodic=false, energy=Isothermal(), mesh=test_mesh_2d(12, 4; lengths=(0.05, 0.004), jitter=0.1),
+        ridge=x -> 0.0, kw...)
+    dmesh = backend_mesh(tb, mesh;
+        periodic_patches=periodic ? [(:bottom, :top)] : ())
     nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
     hN = (3*nu*(25.53e-5/0.51)/(g*sind(ϕ)))^(1/3)
     UN = 25.53e-5/0.51/hN
@@ -198,24 +203,24 @@ function film(tb; iterations, periodic=false, energy=Isothermal(), kw...)
         h=[Dirichlet(:left, 1.5hN), Extrapolated(:right), sides...])
     config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), h=tight(Bicgstab(), 1.0)),
         schemes=(U=Schemes(divergence=Upwind()), h=Schemes(divergence=LUST())), boundaries=bcs,
-        initial=(U=[UN, 0.0, 0.0], h=hN))
+        initial=(U=[UN, 0.0, 0.0], h=x -> hN*(1 + ridge(x))))
     model, config, simulation(; iterations, dt=1e-4, kw...)
 end
 
 # water column collapsing in a closed box open at the top; a VOF or, with `mixture`, a drift-flux flow
 # `periodic`: left and right periodic; `variant`: second-order momentum convection
-function multiphase(tb; iterations, mixture=false, periodic=false, variant=false, gravity=[0.0, -9.81, 0.0], sigma=0.072,
+function multiphase(tb; iterations, mixture=false, periodic=false, closed=false, variant=false, gravity=[0.0, -9.81, 0.0], sigma=0.072,
         laplacian=Corrected(), mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1),
         alpha=(x, y, z) -> x < 0.05 && y < 0.06 ? 1.0 : 0.0, initial=(;), algorithm=(;), kw...)
-    dmesh = backend_mesh(tb, mesh)
+    dmesh = backend_mesh(tb, mesh; periodic_patches=periodic ? [(:left, :right)] : ())
     material = TwoPhaseMixture(sigma=mixture ? 0.0 : sigma, phase1=Newtonian(mu=1.0e-3, rho=1000.0),
         phase2=mixture ? Newtonian(mu=1.8e-5, rho=2500.0) : Newtonian(mu=1.8e-5, rho=1.2))
     flow = mixture ? DriftFlux(diameter=2.0e-4, gravity=gravity) : VOF(gravity=gravity)
     model = Physics(time=Transient(), flow=flow, material=material, domain=dmesh)
     w = [0.0, 0.0, 0.0]
     lr = periodic ? (Periodic(:left, :right),) : nothing
-    bcs = (U=[(periodic ? lr : (Wall(:left, w), Wall(:right, w)))..., Wall(:bottom, w), Zerogradient(:top)],
-        p_rgh=[(periodic ? lr : zg(:left, :right))..., Zerogradient(:bottom), Dirichlet(:top, 0.0)],
+    bcs = (U=[(periodic ? lr : (Wall(:left, w), Wall(:right, w)))..., Wall(:bottom, w), closed ? Wall(:top, w) : Zerogradient(:top)],
+        p_rgh=[(periodic ? lr : zg(:left, :right))..., Zerogradient(:bottom), closed ? Zerogradient(:top) : Dirichlet(:top, 0.0)],
         alpha=[(periodic ? lr : zg(:left, :right))..., zg(:bottom, :top)...])
     Usch = variant ? Schemes(divergence=LinearUpwind(), limiter=MFaceBased(), laplacian=laplacian) :
         Schemes(divergence=Upwind(), laplacian=laplacian)
@@ -226,11 +231,35 @@ function multiphase(tb; iterations, mixture=false, periodic=false, variant=false
     model, config, simulation(; iterations, dt=1e-4, kw...)
 end
 
+# metal and gas in a box, at rest or falling, with their energy; `walls`: conditions of T by patch, else insulated; `open`:
+# patches at p_rgh = 0; `flip`: the gas is the first phase
+const METAL = (rho=7000.0, mu=5e-3, cp=700.0, kappa=30.0)
+const LAWS = (; METAL..., cp=Polynomial(:T, (500.0, 0.2)), kappa=Tabulated(:T, [300.0, 1700.0], [15.0, 35.0]),
+    mu=Tabulated(:T, [1700.0, 2500.0], [6e-3, 2e-3]))
+const GAS = (rho=1.0, mu=2e-5, cp=1500.0, kappa=0.03)
+const STEEL = Melting(T_solidus=1650.0, T_liquidus=1700.0, L=2.7e5)
+function metal_box(tb; iterations, mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1), metal=METAL, gas=GAS, melting=nothing,
+        Tref=300.0, alpha=x -> x[1] < 0.05 && x[2] < 0.06, T=350.0, walls=(;), gravity=(0.0, -9.81, 0.0), flow=VOF(; gravity),
+        sources=(;), models=(), open=(), flip=false, dt=1e-3, kw...)
+    phases = (metal=Newtonian(; metal..., melting), gas=Newtonian(; gas...))
+    closed(bc) = [bc(b.name) for b ∈ mesh.boundaries]
+    model = Physics(; time=Transient(), flow, energy=SensibleEnthalpy(; Tref), domain=backend_mesh(tb, mesh), sources, models,
+        material=TwoPhaseMixture(; (flip ? reverse(phases) : phases)...))
+    linear(solver) = SolverSetup(; solver, preconditioner=Jacobi(), rtol=0.0, atol=1e-12, itmax=1000, convergence=1e-12, relax=1.0)
+    upwind = Schemes(divergence=Upwind())
+    config = Configuration(; algorithm=VOFPISO(pref=isempty(open) ? 0.0 : nothing), schemes=(U=upwind, p=Schemes(), p_rgh=Schemes(), alpha=upwind, T=upwind),
+        solvers=(U=linear(Bicgstab()), p_rgh=linear(Cg()), alpha=linear(Bicgstab()), T=linear(Bicgstab())),
+        boundaries=(U=closed(p -> p ∈ open ? Zerogradient(p) : Wall(p, [0.0, 0.0, 0.0])),
+            p_rgh=closed(p -> p ∈ open ? Dirichlet(p, 0.0) : Zerogradient(p)), alpha=closed(Zerogradient),
+            T=closed(p -> haskey(walls, p) ? Dirichlet(p, walls[p]) : Zerogradient(p))),
+        initial=(p=0.0, U=[0.0, 0.0, 0.0], alpha=x -> flip ? 1.0 - alpha(x) : Float64(alpha(x)), T=T isa Real ? T : x -> T(x)))
+    model, config, simulation(; iterations, dt, kw...)
+end
+
 # NEW SECTION: the fingerprint cells
 
-# name => (case, iterations, keywords, distributed); a cell without a distributed path must refuse a
-# distributed mesh with an error
-cell(case, n, kw=(;); distributed=true) = (; case, n, kw, distributed)
+# name => (case, iterations, keywords)
+cell(case, n, kw=(;)) = (; case, n, kw)
 const CELLS = [
     "heat_steady" => cell(conduction, 6),
     "heat_transient_tri" => cell(conduction, 6, (transient=true, mesh=channel_mesh(cells=:tri))),
@@ -241,6 +270,7 @@ const CELLS = [
     "simple_orthogonal" => cell(incompressible, 8, (laplacian=Orthogonal(),)),
         "simple_komega_variant" => cell(incompressible, 8, (turbulence=KOmega(), variant=true)),
     "simplec_sst_wallfn" => cell(incompressible, 8, (turbulence=KOmegaSST(), wallfn=true, algorithm=SIMPLEC())),
+    "coupled_sst_wallfn" => cell(incompressible, 8, (turbulence=KOmegaSST(), wallfn=true, algorithm=Coupled(), relax=(0.95, 1.0, 0.6))),
     "simple_lke_variant" => cell(incompressible, 8, (turbulence=KOmegaLKE(Tu=0.01), variant=true)),
     "simple_periodic" => cell(periodic_channel, 8),
     "simple_hex" => cell(channel_3d, 6),
@@ -249,9 +279,9 @@ const CELLS = [
     "piso_komega" => cell(incompressible, 6, (turbulence=KOmega(), transient=true)),
     "piso_outer2_relax" => cell(incompressible, 6, (transient=true, outer_loops=2, relax=(0.7, 0.9, 0.8))),
     "piso_cn" => cell(incompressible, 6, (transient=true, time_scheme=CrankNicolson())),
-    "les_smagorinsky_nc0" => cell(les, 4; distributed=false),
+    "les_smagorinsky_nc0" => cell(les, 4),
     "les_wale" => cell(les, 4, (turbulence=WALE(),)),
-    "les_kequation_variant" => cell(les, 4, (turbulence=KEquation(), variant=true); distributed=false),
+    "les_kequation_variant" => cell(les, 4, (turbulence=KEquation(), variant=true)),
     "csimple_he_variant" => cell(compressible, 8, (flow=Compressible(), transient=false, variant=true)),
     "csimple_internal_nc0_pref" => cell(compressible, 8, (flow=Compressible(), transient=false, energy=InternalEnergy,
         algorithm=CSIMPLE(pref=100000.0))),
@@ -262,11 +292,12 @@ const CELLS = [
     "mrf" => cell(mrf, 8),
     "godunov_laminar" => cell(godunov, 10),
     "godunov_sst" => cell(godunov, 10, (turbulence=KOmegaSST(),)),
-    "film" => cell(film, 6; distributed=false),
-    "film_periodic" => cell(film, 6, (periodic=true,); distributed=false),
-    "vof" => cell(multiphase, 6; distributed=false),
-    "vof_periodic_variant" => cell(multiphase, 6, (periodic=true, variant=true); distributed=false),
-    "mixture" => cell(multiphase, 6, (mixture=true,); distributed=false),
+    "film" => cell(film, 6),
+    "film_periodic" => cell(film, 6, (periodic=true,)),
+    "vof" => cell(multiphase, 6),
+    "vof_periodic_variant" => cell(multiphase, 6, (periodic=true, variant=true)),
+    "mixture" => cell(multiphase, 6, (mixture=true,)),
+    "vof_melting" => cell(metal_box, 6, (metal=LAWS, melting=STEEL, T=x -> x[2] < 0.03 ? 1900.0 : 1640.0, outer_loops=2)),
 ]
 
 # run-time post-processing of the fingerprint cells

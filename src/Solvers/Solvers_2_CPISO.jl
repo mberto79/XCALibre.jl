@@ -14,7 +14,7 @@ function setup(algorithm::CPISO, state)
     (; Uf, pf) = model.flow
     S = StrainRate(gradU, transpose(gradU), U)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
+    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U, buffer=face_work(state.region, base.Hv))
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     rDf = FaceScalarField(mesh)
@@ -39,7 +39,7 @@ function face_density!(solver)
     @. solver.model.material.rhof.values = _density(solver.Psif.values*solver.pf.values)
 end
 
-supports(::Type{<:CPISO}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
+supports(::Type{<:CPISO}, ::PredictedScheme) = true
 
 start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
 
@@ -98,7 +98,7 @@ function iterate!(solver::Bound{<:CPISO})
         face_density!(solver)
     end
     ddt!(drho_dt) # of continuity's density: the rate a midpoint scheme keeps
-    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
+    corrected_gradients!(solver)
     # energy after pressure, with continuity's density and mass flux
     update_models!(solver, AfterMomentum())
 

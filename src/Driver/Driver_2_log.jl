@@ -23,25 +23,27 @@ LogSeries{F}(tolerance) where F =
 """
     RunLog
 
-The log of a run, `sim.log`: one `LogSeries` per solved quantity, read as `sim.log.p`,
-`sim.log.Ux`; `names`, in the order first logged.
+The log of a region, `sim.log` (of several, `sim.log.fluid`): one `LogSeries` per solved quantity, read as
+`sim.log.p`, `sim.log.Ux`; `names`, in the order first logged. The region's own name, `sim.log.main`, is the log itself.
 """
 mutable struct RunLog{F<:Real,E}
+    const region::Symbol
     equations::E
     series::Dict{Symbol,LogSeries{F}}
     names::Vector{Symbol}
     non_finite::Union{Nothing,NamedTuple}
     seconds::Float64 # host time in solve! of all equations
 end
-RunLog{F}(equations) where F =
-    RunLog{F,typeof(equations)}(equations, Dict{Symbol,LogSeries{F}}(), Symbol[], nothing, 0.0)
+RunLog{F}(region, equations) where F =
+    RunLog{F,typeof(equations)}(region, equations, Dict{Symbol,LogSeries{F}}(), Symbol[], nothing, 0.0)
 # the record of `log` kept for the rebuilt `equations`
 RunLog(log::RunLog{F}, equations) where F =
-    RunLog{F,typeof(equations)}(equations, getfield(log, :series), getfield(log, :names), log.non_finite, log.seconds)
+    RunLog{F,typeof(equations)}(getfield(log, :region), equations, getfield(log, :series), getfield(log, :names), log.non_finite, log.seconds)
 
 function Base.getproperty(l::RunLog, s::Symbol)
     s ∈ fieldnames(RunLog) && return getfield(l, s)
     series = getfield(l, :series)
+    haskey(series, s) || s === getfield(l, :region) && return l
     haskey(series, s) || throw(ArgumentError("the log has no entry $s; it has $(join(getfield(l, :names), ", "))"))
     series[s]
 end
@@ -55,14 +57,13 @@ function _series!(log::RunLog{F}, name::Symbol, tolerance) where F
     end
 end
 
-_component_names(name, ::NTuple{1}) = (name,)
-_component_names(name, ::NTuple{2}) = (Symbol(name, :x), Symbol(name, :y))
-_component_names(name, ::NTuple{3}) = (Symbol(name, :x), Symbol(name, :y), Symbol(name, :z))
+_component_names(name, φ, stats) = length(stats) == 1 ? (name,) : map(c -> Symbol(name, c), (:x, :y, :z))[1:length(stats)]
+_component_names(name, W::StateField, stats) = keys(W.fields)
 
 # moves the solves of this iteration from the equations into the log; returns false on a non-finite residual
 function record!(log::RunLog, solver, step::Int)
     finite = _record_equations!(log, step, log.equations...)
-    _record_residuals!(log, merge(residuals(solver), map(residuals, solver.models)...), step) && finite
+    mapfoldl(part -> _record_residuals!(log, part, step), &, (solver, solver.models...)) && finite
 end
 
 _record_equations!(log, step) = true
@@ -74,11 +75,11 @@ end
 function _record_equation!(log::RunLog{F}, step, e) where F
     history = e.state.history
     isempty(history) && return true
-    names = _component_names(e.name, first(history))
+    names = _component_names(e.name, e.unknown, first(history))
     log.seconds += sum(stats -> first(stats).seconds, history)
     ok = true
     for (k, name) ∈ enumerate(names)
-        s = _series!(log, name, e.setup.convergence)
+        s = _series!(log, name, convergence(e, name))
         its = 0
         for stats ∈ history
             st = stats[k]
@@ -97,10 +98,10 @@ function _record_equation!(log::RunLog{F}, step, e) where F
     ok
 end
 
-function _record_residuals!(log::RunLog{F}, r::NamedTuple, step) where F
+function _record_residuals!(log::RunLog{F}, part, step) where F
     ok = true
-    for (name, v) ∈ pairs(r)
-        s = _series!(log, name, zero(F))
+    for (name, v) ∈ pairs(residuals(part))
+        s = _series!(log, name, convergence(part, name))
         push!(s.step, step); push!(s.initial_residual, F(v)); push!(s.final_residual, F(NaN)); push!(s.iterations, 0)
         if ok && !isfinite(v)
             ok = false
@@ -116,8 +117,9 @@ function _non_finite!(log::RunLog, step, name, field)
     log.non_finite = (; step, name, min=lo, max=hi)
 end
 _extrema(::Nothing) = (NaN, NaN)
-_extrema(f) = (vals = _values(f); (minimum(vals), maximum(vals)))
+_extrema(f) = (vals = _values(f); isempty(vals) ? (NaN, NaN) : (minimum(vals), maximum(vals)))
 _values(f::AbstractScalarField) = f.values
+_values(W::StateField) = mapreduce(Array, vcat, arrays(W))
 _values(f::AbstractVectorField) = vcat(Array(f.x.values), Array(f.y.values), Array(f.z.values))
 
 # the latest reported residual of each quantity

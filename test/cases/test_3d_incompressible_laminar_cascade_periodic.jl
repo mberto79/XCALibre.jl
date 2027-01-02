@@ -95,11 +95,8 @@ bottom = surface_average(sim, :p, :bottom)
 
 
 
-# periodic connectivity keeps an Int32 mesh's equation matrix at Int32
-mesh32 = UNV3D_mesh(mesh_file, scale=0.001, integer_type=Int32)
-periodic32 = XCALibre.Discretise.periodic_pair(Periodic(:top, :bottom), mesh32)
-BCs32 = XCALibre.Discretise.bind_patches((p = [Extrapolated(:inlet), Dirichlet(:outlet, 0.0), Extrapolated(:plate),
-    Extrapolated(:side1), Extrapolated(:side2), periodic32...],), mesh32)
-eq32 = XCALibre.ModelFramework.ScalarEquation(mesh32, BCs32.p)
+# connections keep an Int32 mesh's equation matrix at Int32
+mesh32 = connect(UNV3D_mesh(mesh_file, scale=0.001, integer_type=Int32), [(:top, :bottom)])
+eq32 = XCALibre.ModelFramework.ScalarEquation(mesh32)
 @test eltype(XCALibre.Solve._colval(eq32.A)) == Int32
-@test eltype(periodic32[1].value.face_map) == Int32
+@test eltype(mesh32.connections.partner) == Int32

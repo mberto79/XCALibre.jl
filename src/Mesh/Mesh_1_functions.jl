@@ -1,5 +1,5 @@
 export get_boundaries
-export value_type, n_owned_cells, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, float_type, with_value_type, carries_derivatives, n_owned_cells, global_cell_index, _get_int, _get_backend, _convert_array!, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -12,9 +12,25 @@ export validate_single_precision_mesh
 # export xf, yf, zf # access face centres
 
 _get_int(mesh) = eltype(mesh.cell_nodes)
-value_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
+value_type(mesh::AbstractMesh) = _type(mesh.values)
+_type(::Val{T}) where T = T
+# number type of the geometry, the clock and the reports: that of the fields unless they carry derivatives
+float_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
+carries_derivatives(mesh) = value_type(mesh) !== float_type(mesh)
+refuse_derivatives(mesh, what) = carries_derivatives(mesh) &&
+    throw(ArgumentError("$what cannot carry derivatives (`value_type`): its fields are solved together, in plain numbers only"))
+
+"""
+    with_value_type(mesh, T)
+
+`mesh` with fields, coefficients and boundary values of number type `T` (a dual number, for derivatives); its geometry
+keeps its float type and every array is shared.
+"""
+with_value_type(mesh::AbstractMesh, ::Type{T}) where T<:Real = value_type(mesh) === T ? mesh : _with_values(mesh, T)
 # cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
 n_owned_cells(mesh) = length(mesh.cells)
+# mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
+global_cell_index(mesh, i) = i
 # the cell of each boundary face of `faces`
 owner_cells(mesh, faces) = view(mesh.boundary_cellsID, faces)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
@@ -42,8 +58,7 @@ is_boundary(ownerCells::SVector{2,<:Integer}) = ownerCells[1] == ownerCells[2]
 is_boundary(face::Union{Face2D,Face3D}) = is_boundary(face.ownerCells)
 
 # Laplacian face coefficient: norm(((Sf.Sf)/(Sf.e))*e)/delta reduces to area/(|normal.e|*delta).
-# Boundary faces keep area/delta (delta is already the wall distance of the cell centre there),
-# as every @define_boundary Laplacian block does.
+# Boundary faces keep area/delta (delta is already the wall distance of the cell centre there).
 _gDiff(ownerCells, normal, e, area, delta) =
     is_boundary(ownerCells) ? (delta > zero(delta) ? area/delta : zero(delta)) : orthogonal_coefficient(normal, e, area, delta)
 
@@ -90,6 +105,27 @@ function boundary_cell_faces!(cells, ranges, faces, owners)
     end
     j == length(cells) || throw(ArgumentError("boundary cell count changed"))
     cells, ranges, faces
+end
+
+# the cells around each node, ascending: (cells, range of each node in it)
+function cells_of_nodes(cell_nodes::Vector{TI}, cell_nodes_range, nnodes) where TI
+    count = zeros(TI, nnodes)
+    foreach(r -> foreach(n -> count[n] += one(TI), view(cell_nodes, r)), cell_nodes_range)
+    stops = cumsum(count)
+    ranges = UnitRange{TI}.(stops .- count .+ one(TI), stops)
+    cells, cursor = Vector{TI}(undef, isempty(stops) ? 0 : last(stops)), stops .- count
+    for (c, r) ∈ enumerate(cell_nodes_range), n ∈ view(cell_nodes, r)
+        cells[cursor[n] += one(TI)] = c
+    end
+    cells, ranges
+end
+
+# per item of 1:n, one item standing for all those `pairs` join
+function joined(n, pairs)
+    root = collect(1:n)
+    find(a) = root[a] == a ? a : (root[a] = find(root[a]))
+    foreach(((a, b),) -> root[find(a)] = find(b), pairs)
+    find.(1:n)
 end
 
 _like(::Array, x::Array) = x
@@ -256,18 +292,20 @@ function _outward_face_signs(face_nodes, area_vectors, centres)
     return signs, true
 end
 
-function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
-    area_vector = SVector{3, TF}(0, 0, 0)
-    n_nodes = length(nIDs)
-    @inbounds for i in 1:n_nodes
-        inext = i == n_nodes ? 1 : i + 1
-        point = nodes[nIDs[i]].coords
-        next_point = nodes[nIDs[inext]].coords
-        area_vector += ((point - apex) × (next_point - apex))/TF(2)
+# of the polygon through the n points `point(i)`, by the triangles they form with `apex`
+@inline function area_vector(point::F, n, apex::SVector{3, TF}) where {F,TF<:Real}
+    vector = zero(apex)
+    for i in 1:n
+        vector += ((point(i) - apex) × (point(i == n ? 1 : i + 1) - apex))/TF(2)
     end
+    vector
+end
 
-    area = norm(area_vector)
-    normal = area > zero(TF) ? area_vector/area : SVector{3, TF}(0, 0, 0)
+function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
+    n_nodes = length(nIDs)
+    vector = area_vector(i -> (@inbounds nodes[nIDs[i]].coords), n_nodes, apex)
+    area = norm(vector)
+    normal = area > zero(TF) ? vector/area : SVector{3, TF}(0, 0, 0)
     centre_sum = SVector{3, TF}(0, 0, 0)
     projected_area = zero(TF)
     @inbounds for i in 1:n_nodes
@@ -308,7 +346,7 @@ mesh float type. On a distributed mesh the box encloses the nodes of all ranks.
 """
 function bounding_box(mesh::AbstractMesh)
     (; node_coords) = mesh
-    F = value_type(mesh)
+    F = float_type(mesh)
     inf = SVector{3,F}(typemax(F), typemax(F), typemax(F))
     pmin = reduce((a, b) -> min.(a, b), node_coords; init=inf)
     pmax = reduce((a, b) -> max.(a, b), node_coords; init=-inf)
@@ -368,9 +406,9 @@ end
 # Convert mesh to float type TF, but only after a cheap representability check.
 # Falls back to the original mesh (with a warning) if narrowing would be unsafe.
 function convert_mesh_float(mesh::AbstractMesh, ::Type{TF}) where {TF<:Real}
-    value_type(mesh) === TF && return mesh
+    float_type(mesh) === TF && return mesh
     if TF === Float32 && !float32_representable(mesh)
-        @warn "Mesh geometry is not reliably representable in Float32; keeping $(value_type(mesh)) mesh."
+        @warn "Mesh geometry is not reliably representable in Float32; keeping $(float_type(mesh)) mesh."
         return mesh
     end
     return _rebuild_mesh_float(mesh, TF)
@@ -383,7 +421,7 @@ function _rebuild_mesh_float(mesh::Mesh3, ::Type{TF}) where {TF<:Real}
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
     Mesh3(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups))
+          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups), deepcopy(mesh.face_groups))
 end
 
 function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
@@ -393,7 +431,7 @@ function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
     Mesh2(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups))
+          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups), deepcopy(mesh.face_groups))
 end
 
 # Cheap check: volumes/areas/deltas/weights finite & positive and length scales above Float32 spacing.
@@ -419,7 +457,7 @@ end
 
 # Used by the loaders/tests to reject a Float32 mesh that is not safely representable.
 function validate_single_precision_mesh(mesh::AbstractMesh; source="mesh conversion")
-    value_type(mesh) === Float32 || return mesh
+    float_type(mesh) === Float32 || return mesh
     float32_representable(mesh) && return mesh
     throw(ArgumentError("Single-precision mesh validation failed during $source: " *
         "the Float32 mesh geometry is not reliable (non-positive volumes/areas/deltas, " *

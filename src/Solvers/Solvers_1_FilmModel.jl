@@ -87,7 +87,7 @@ function setup(::FilmPISO, state)
 
     mesh_boundaries = get_boundaries(mesh.boundaries)
     wetting_BCs = [
-        hBC isa AbstractDirichlet ? Dirichlet(boundary.name, 1) : Zerogradient(boundary.name)
+        hBC isa AbstractDirichlet ? Dirichlet(boundary.name, 1) : connects(hBC) ? hBC : Zerogradient(boundary.name)
         for (hBC, boundary) in zip(boundaries.h, mesh_boundaries)
     ]
     internal_BCs = (w = Tuple(bind_patches(wetting_BCs, mesh)),)
@@ -105,8 +105,9 @@ function setup(::FilmPISO, state)
     update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
         boundaries.U, boundaries.h, time, phif_U, profile_factor)
     # the end of a step computes them for the next (start! only for the first)
+    foreach(((n, f),) -> restart_data!(state.region, n, f; oriented=true), (:mdotf => mdotf, :phif_U => phif_U))
     foreach(((n, f),) -> restart_data!(state.region, n, f),
-        (:phif_U => phif_U, :nu_h => nu_h, :Ph => Ph, :h∇PL => h∇PL, :P_surf => P_surf, :P_surff => P_surff))
+        (:nu_h => nu_h, :Ph => Ph, :h∇PL => h∇PL, :P_surf => P_surf, :P_surff => P_surff))
 
     (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
         filmVelocityFlux, Df, surfaceFluxDiv, phif, profile_factor, mdotf, filmSurfaceFlux,
@@ -222,14 +223,14 @@ function film_geometry!(mesh, surfaceNormal, gravityTangent, gNormalf, G)
         surfaceNormal[i] = n
         gravityTangent[i] = sqrt(t ⋅ t) <= eps(one(t[1])) ? zero(G) : t
     end
-    face_term!(mesh, gNormalf, gravity_normal, (), surfaceNormal, G)
+    face_term!(mesh, gNormalf, gravity_normal, surfaceNormal, G; partner=identity)
 end
 
 # G·n_f, n_f the mean normal of the face's cells (the owner's on a boundary face)
-@inline function gravity_normal(f, c1, c2, δ, faces, n, G)
-    nf = n[c1]
-    if c1 != c2
-        n2 = n[c2]
+@inline function gravity_normal(face, n, G)
+    nf = n[face.P]
+    if joins_cells(face)
+        n2 = n[face.N]
         nf += ifelse(nf ⋅ n2 < zero(nf[1]), -n2, n2)
         m = sqrt(nf ⋅ nf)
         m > eps(m) && (nf /= m)
@@ -240,9 +241,8 @@ end
 function update_film_pressure_fields!(mesh, Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h, hBCs, rho, σ, gNormalf, time)
     surface_gradient!(mesh, Δh.flux, hf, h, hBCs, time)
     div!(Δh)
-    Δh_cells = Δh.result
-    interpolate!(mesh, Δhf, Δh_cells)
-    @. P_surf = σ*Δh_cells
+    interpolate!(mesh, Δhf, Δh) # gives Δh its ghosts, which ∇P_surf then reads through P_surf
+    @. P_surf = σ*Δh
     foreach_face(hf) do f
         P_hydrf[f] = rho*hf[f]*gNormalf[f]
         P_surff[f] = σ*Δhf[f]
@@ -289,13 +289,14 @@ end
 
 # the wetting that carries capillary waves across a face: both cells wetted (the face value on a boundary face)
 capillary_wetting!(mesh, wcf, w, wf) =
-    face_term!(mesh, wcf, (f, c1, c2, δ, faces, w, wf) -> c1 == c2 ? wf[f] : min(w[c1], w[c2]), (), w, wf)
+    face_term!(mesh, wcf, (face, w, wf) -> joins_cells(face) ? min(w[face.P], w[face.N]) : wf[face.id], w, wf; partner=identity)
 
 # the face flux F times the wetting of its donor cell (the face wetting on a boundary face)
-wetted_flux!(mesh, dest, F, w, wf) = face_term!(mesh, dest, wetted, (), F, w, wf)
-@inline function wetted(f, c1, c2, δ, faces, F, w, wf)
+wetted_flux!(mesh, dest, F, w, wf) = face_term!(mesh, dest, wetted, F, w, wf)
+@inline function wetted(face, F, w, wf)
+    f = face.id
     Ff = F[f]
-    wetting = c1 == c2 ? wf[f] : w[ifelse(Ff >= zero(Ff), c1, c2)]
+    wetting = joins_cells(face) ? w[ifelse(Ff >= zero(Ff), face.P, face.N)] : wf[f]
     Ff*clamp(wetting, zero(wetting), one(wetting))
 end
 
@@ -328,29 +329,30 @@ end
 
 # the surface-tension flux rD_f h_f² w_f A ∂P_surf/∂n / ρ, wetted by donor and limited where h is fixed
 function update_film_surface_flux!(mesh, filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, hBCs, P_surf, P_surff, rho)
-    face_term!(mesh, filmSurfaceFlux, surface_tension_flux, (), rDf, hf, wf, P_surf, P_surff, rho)
+    face_term!(mesh, filmSurfaceFlux, surface_tension_flux, rDf, hf, wf, P_surf, P_surff, rho)
     wetted_flux!(mesh, filmSurfaceFlux, filmSurfaceFlux, w, wf)
     map_patches!((bc, F, f) -> limit_correction(bc, F, filmVelocityFlux[f]), filmSurfaceFlux, hBCs, mesh)
 end
-@inline surface_tension_flux(f, c1, c2, δ, faces, rDf, hf, wf, P, Pf, rho) =
-    rDf[f]*hf[f]*hf[f]*wf[f]*faces.area[f]*two_point_gradient(P, Pf, f, c1, c2, δ)/rho
+@inline surface_tension_flux(face, rDf, hf, wf, P, Pf, rho) =
+    (f = face.id; rDf[f]*hf[f]*hf[f]*wf[f]*face.area*two_point_gradient(P, Pf, face)/rho)
 
 # the conservative film flux: convection by the h scheme, surface tension and the gravity diffusion of h (on a boundary
 # face the convective flux already in phif, with the gravity diffusion only where h is fixed)
 function film_flux!(mesh, phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs)
     convection = find_term(Divergence, h_eqn)
-    face_term!(mesh, phif, film_face_flux, (), phif, convection, filmSurfaceFlux, Df, h_eqn.unknown, hf, hBCs, mesh.cells)
+    face_term!(mesh, phif, film_face_flux, phif, convection, filmSurfaceFlux, Df, h_eqn.unknown, hf, hBCs)
     wetted_flux!(mesh, phif, phif, w, wf)
     map_patches!((bc, F, f) -> admitted_flux(bc, limit_total(bc, F, convection.flux[f])), phif, hBCs, mesh)
 end
 
-@inline function film_face_flux(f, c1, c2, δ, faces, phif, convection, S, Df, h, hf, hBCs, cells)
-    diffusion = Df[f]*faces.area[f]*two_point_gradient(h, hf, f, c1, c2, δ)
-    if c1 == c2
+@inline function film_face_flux(face, phif, convection, S, Df, h, hf, hBCs)
+    f = face.id
+    diffusion = Df[f]*face.area*two_point_gradient(h, hf, face)
+    if !joins_cells(face)
         fixed = on_patch((bc, i) -> bc isa AbstractDirichlet ? diffusion : zero(diffusion), hBCs, f)
         return phif[f] + S[f] - something(fixed, zero(diffusion))
     end
-    convection.flux[f]*convected_value(convection, cells, faces, f, c1, c2) + (S[f] - diffusion)
+    convection.flux[f]*convected_value(convection, face) + (S[f] - diffusion)
 end
 
 # NEW SECTION: film time-step constraints
@@ -378,16 +380,16 @@ function max_time_step(l::CapillaryLimit, model)
     (; h_crit, capillary_dt) = l.coeffs; σ = l.coeffs.sigma
     TF = eltype(l.dt_faces.values)
     σ > 0 || return TF(Inf)
-    face_term!(model.domain, l.dt_faces, capillary_time_step, (), l.hf, l.wf, l.rho, σ, h_crit)
+    face_term!(model.domain, l.dt_faces, capillary_time_step, l.hf, l.wf, l.rho, σ, h_crit; partner=identity)
     dt_wave = minimum(l.dt_faces.values)
     dt_max = isfinite(dt_wave) && dt_wave > 0 ? TF(dt_wave) : TF(Inf)
     return capillary_dt > 0 ? min(dt_max, TF(capillary_dt)) : dt_max
 end
 
 # shallow-film capillary CFL from ω² = (σ h / ρ) k⁴, with k = 2π / Δx, on wetted interior faces thicker than h_crit
-@inline capillary_time_step(f, c1, c2, δ, faces, hf, wf, rho, σ, h_crit) =
-    c1 != c2 && wf[f] > zero(wf[f]) && hf[f] > h_crit ? sqrt(rho * δ^4 / ((2 * oftype(δ, π))^2 * σ * max(hf[f], h_crit))) :
-    oftype(hf[f], Inf)
+@inline capillary_time_step(face, hf, wf, rho, σ, h_crit) = (f = face.id; δ = face.delta;
+    joins_cells(face) && wf[f] > zero(wf[f]) && hf[f] > h_crit ? sqrt(rho * δ^4 / ((2 * oftype(δ, π))^2 * σ * max(hf[f], h_crit))) :
+    oftype(hf[f], Inf))
 
 # U = H/a_P + h rD ∇_s P / ρ on the surface, with the hydrostatic and surface-tension pressures
 function correct_film_velocity!(U, Hv, h, ∇P_hydr, ∇P_surf, rD, rho, surfaceNormal)

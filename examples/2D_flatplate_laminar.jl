@@ -40,7 +40,7 @@ BCs = (
         ]
     )
 
-div = Upwind # Linear, Upwind
+div = Upwind() # or Linear()
 schemes = (
     U = Schemes(divergence=div),
     p = Schemes()

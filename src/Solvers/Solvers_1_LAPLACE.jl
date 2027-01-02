@@ -12,8 +12,7 @@ struct HeatConduction <: AbstractAlgorithm end
 built_on(::Type{<:HeatConduction}) = :energy
 accepts(::Type{<:HeatConduction}, energy) = energy isa Conduction
 default_algorithm(::Conduction, time) = HeatConduction()
-supports(::Type{HeatConduction}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
-distributed_ready(::Type{HeatConduction}) = true
+supports(::Type{HeatConduction}, ::PredictedScheme) = true
 
 function setup(::HeatConduction, state)
     (; model, config) = state
@@ -43,7 +42,6 @@ convect!(c) = (@. c.F = c.rhocpf*c.ϕ; div!(c.div))
 
 slots(::Type{HeatConduction}) = (AfterFlow(),)
 restart_flux(::Bound{<:HeatConduction}) = nothing
-start!(solver::Bound{<:HeatConduction}) = exchange!(solver.region, solver.model.energy.T)
 
 function iterate!(solver::Bound{<:HeatConduction})
     convect!(solver.convection)

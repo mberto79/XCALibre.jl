@@ -19,13 +19,12 @@ built_on(::Type{<:PISO}) = :flow
 accepts(::Type{<:PISO}, fluid) = fluid isa Incompressible
 slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
-supports(::Type{<:PISO}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
-distributed_ready(::Type{<:PISO}) = true
+supports(::Type{<:PISO}, ::PredictedScheme) = true
 restart_flux(solver::Bound{<:PISO}) = solver.mdotf
 
 function setup(algorithm::PISO, state)
     (; model, config) = state
-    base = incompressible_setup(algorithm, state)
+    base = incompressible_setup(state; algorithm.ncorrectors)
     mesh = model.domain
     (; U, p, ∇p, mdotf, nueff, divHv, gradU, U_eqn) = base
     config = base.config
@@ -35,16 +34,16 @@ function setup(algorithm::PISO, state)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Uface = FaceView(U; region, bcs=boundaries.U, buffer=model.flow.Uf)
-    Hvface = FaceView(Hv; region, bcs=boundaries.U)
+    Hvface = FaceView(Hv; region, bcs=boundaries.U, buffer=face_work(region, Hv))
     div_Hv = Div(mdotf; mesh, result=divHv)
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end
 
-constraints(solver::Bound{<:PISO}) = (solver.p,)
-predicted(solver::Bound{<:PISO}) = (solver.mdotf => (-Inf, Inf), solver.nueff => (0, Inf), solver.gradU.result => nothing)
-derived!(solver::Bound{<:Union{SIMPLEFamily,PISO}}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
+constraints(solver::Bound{<:Union{PISO,Coupled}}) = (solver.p,)
+predicted(solver::Bound{<:Union{PISO,Coupled}}) = (solver.mdotf => (-Inf, Inf), solver.nueff => (0, Inf), solver.gradU.result => nothing)
+derived!(solver::Bound{<:Union{SIMPLEFamily,Coupled,PISO}}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
 
-start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)
+start!(solver::Bound{<:Union{PISO,Coupled}}) = incompressible_start!(solver, solver.Uface)
 
 function iterate!(solver::Bound{<:PISO})
     (; config, model, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, Hvface) = solver
@@ -67,7 +66,7 @@ function iterate!(solver::Bound{<:PISO})
         solve!(p_eqn; reference=pref)
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, boundaries.U; final=i == inner_loops)
     end
-    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
+    corrected_gradients!(solver)
 
     if last_pass(solver)
         update_models!(solver, AfterFlow())

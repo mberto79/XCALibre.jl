@@ -1,9 +1,7 @@
 using XCALibre
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
-# grid = "flatplate_2D_laminar.unv"
-
-grid = "T3A_SST/constant/polyMesh"
+grid = "OF_T3A/polyMesh"
 mesh_file = joinpath(grids_dir, grid)
 mesh = FOAM3D_mesh(mesh_file, scale=1)
 
@@ -131,13 +129,12 @@ config = Configuration(
 
 GC.gc()
 
-# initialise!(model.energy.T, 300.0)
 
 sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 9.39k allocs
 
 using Plots
-plot(; xlims=(0,1000))
-plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")
-plot!(1:length(Ry), Ry, yscale=:log10, label="Uy")
-plot!(1:length(Rp), Rp, yscale=:log10, label="p")
-plot!(1:length(Re), Re, yscale=:log10, label="h")
+plot(; yscale=:log10, xlabel="iteration", ylabel="residual")
+for (name, r) ∈ (("Ux", sim.log.Ux), ("Uy", sim.log.Uy), ("p", sim.log.p), ("k", sim.log.k), ("omega", sim.log.omega))
+    plot!(r.initial_residual, label=name)
+end
+plot!()

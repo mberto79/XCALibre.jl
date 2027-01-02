@@ -8,7 +8,7 @@ The correct implementation of the ``k-\omega`` SST solver in XCALibre.jl has bee
 # Simulation setup
 ---
 
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case1
 
 using XCALibre
 # using CUDA # Uncomment to run on NVIDIA GPUs
@@ -145,19 +145,17 @@ solvers = (
 )
 
 runtime = Runtime(iterations=5000)
-runtime = Runtime(iterations=1) #hide
+runtime = Runtime(iterations=1) # hide
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
 GC.gc()
 
-
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1), format = OpenFOAM())))
-
-
-# output
-
+output = Output(every = Iterations(1000), format = OpenFOAM())
+output = nothing # hide
+sim = run!(Simulation(model, config; runtime, output))
+HTML("") # hide
 ```
 
 # Results

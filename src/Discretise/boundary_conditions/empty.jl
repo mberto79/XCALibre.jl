@@ -15,64 +15,20 @@ Empty boundary condition model *(currently only configured for zero gradient)*
 - 'ID' -- Boundary ID
 - `value` -- Scalar or Vector value for Empty boundary condition.
 """
-struct Empty{I,V,R<:UnitRange} <: AbstractPhysicalConstraint
-    ID::I 
+struct Empty{P,V} <: AbstractPhysicalConstraint
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure Empty
 
 Empty(patch::Symbol) = Empty(patch, 0)
 
-function fixedValue(BC::Empty, ID::I, value::V) where {I<:Integer,V}
-    # Exception 1: value is scalar
-    if V <: Number
-        return Empty{I,eltype(value)}(ID, value)
-    # Exception 2: value is vector
-    elseif V <: Vector
-        if length(value) == 3 
-            nvalue = SVector{3, eltype(value)}(value)
-            return Empty{I,typeof(nvalue)}(ID, nvalue)
-        # Error statement if vector is invalid        
-        else
-            throw("Only vectors with three components can be used")
-        end
-    # Error if value is not scalar or vector
-    else
-        throw("The value provided should be a scalar or a vector")
-    end
-end
+# zero gradient that adds nothing to any matrix; the face value is zero
+@inline boundary_law(bc::Empty, face, data, step) = Gradient(0)
+@inline lower(::Divergence, scheme, ::Empty, r, face, ϕ, φ, i) = (zero(ϕ), zero(ϕ))
+@inline lower_bounded(::Empty, ::Gradient, face, ϕ, φ, i) = (zero(ϕ), zero(ϕ))
+@inline face_value(::Empty, r, φP, face) = zero(φP)
+@inline normal_gradient(::Empty, r, φP, face) = nothing
+@inline explicit_flux(::TransposeStress, t, ::Empty, r, face) = nothing
+carries_shear(::Empty) = false
 
-@define_boundary Empty Laplacian{Linear} begin
-    # For now this is hard-coded as zero-gradient. To-do extension to any input gradient
-
-    0.0, 0.0 # try this
-    # 0.0, -flux*delta*bc.value # draft implementation to test!
-end
-
-@define_boundary Empty Divergence{Linear} begin
-
-    0.0, 0.0 # try this
-end
-
-@define_boundary Empty Divergence{Upwind} begin
-
-    0.0, 0.0 # try this
-end
-
-@define_boundary Empty Divergence{LUST} begin
-
-    0.0, 0.0 # try this
-end
-
-@define_boundary Empty Divergence{BoundedUpwind} begin
-    # flux = term.flux[fID]
-    # ap = term.sign*(flux)
-    # ap-flux, 0.0
-
-    0.0, 0.0 # try this
-end
-
-@define_boundary Empty Si begin
-    0.0, 0.0
-end
+foam_patch_type(::Empty) = :empty

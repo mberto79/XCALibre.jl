@@ -1,5 +1,5 @@
 export Div
-export div! 
+export div!
 
 """
     Div(flux; mesh, result=ScalarField(mesh))
@@ -27,7 +27,7 @@ div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
 
 # Divergence function definition
 
-function _div!(phi::ScalarField, psif::FaceVectorField, mesh=phi.mesh)
+function _div!(phi::ScalarField, psif::FaceVectorField, mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(div_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
@@ -88,7 +88,7 @@ end
 
 # Divergence function definition - FaceScalarField
 
-function _div!(phi::ScalarField, psif::FaceScalarField, mesh=phi.mesh)
+function _div!(phi::ScalarField, psif::FaceScalarField, mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(div_noS_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
@@ -142,10 +142,10 @@ end
 # Divergence of a cell tensor field scaled by a face coefficient
 
 """
-    div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
+    div!(mesh, phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
 
-Cell values of ∇·(Γ tensor): `phi[i] = (1/V_i) Σ_f Γf[f] (tensor_f ⋅ S_f)`, where `tensor` is any
-cell tensor field indexed as `tensor[i]` (including lazy forms such as `Dev2(T(gradU))`) and
+Cell values on `mesh` of ∇·(Γ tensor): `phi[i] = (1/V_i) Σ_f Γf[f] (tensor_f ⋅ S_f)`, where `tensor` is any
+cell tensor field indexed as `tensor[i]` (including lazy forms such as `Dev2(transpose(gradU))`) and
 `S_f` is the outward face area vector. At internal faces `tensor_f` is the linear interpolation
 of the two cell values with the mesh weights; at boundary faces it is the owner-cell value.
 With a cell coefficient `Γc` (any cell-indexable value, e.g. ν + ν_t) internal faces take the
@@ -159,8 +159,7 @@ Faces of `Slip`, `Symmetry` and `Empty` boundaries carry no flux. `BCs` are the 
 conditions of the field `tensor` derives from (e.g. `boundaries.U`). Ghost cells of a
 distributed mesh must hold current values of `tensor`.
 """
-function div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
-    mesh = phi.mesh
+function div!(mesh::AbstractMesh, phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
     (; cells, cell_faces, cell_nsign, faces) = mesh
 
     launch!(_div_tensor_cells!, length(cells), phi, Γf, Γc, tensor, cells, cell_faces, cell_nsign, faces)
@@ -214,7 +213,7 @@ _div_tensor_boundary!(phi, Γf, Γc, tensor, BC::Union{Periodic,PeriodicParent},
 # boundary faces add their flux to the owner cell (normals point out of the domain); one work item
 # per boundary cell adds its faces of this patch in face order, so the sum is deterministic
 function _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh)
-    (; IDs_range) = BC
+    IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_div_tensor_boundary_kernel!, length(boundary_cells), phi, Γf, tensor, IDs_range, cells, faces,
@@ -238,7 +237,7 @@ end
 # Periodic face: Γ (parent face) times the tensor interpolated between the owner cells of the pair
 # with face-distance weights; both faces get the same face tensor, so their fluxes cancel as at an internal face.
 function div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh)
-    (; IDs_range) = BC
+    IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_div_tensor_periodic_kernel!, length(boundary_cells),
@@ -267,31 +266,123 @@ end
     end
 end
 
-# Boundary-face velocity gradient shared by the momentum transpose stress and the enthalpy viscous
-# work: face-normal gradient of U at face fID and `time`, or nothing to keep the owner-cell one.
-# Fixed-value conditions: (U_b - U_c)/delta with the boundary value U_b of the face
-@inline _boundary_sngrad(BC::Union{Wall,Dirichlet}, Uc, delta, normal, faces, fID, time) =
-    (SVector{3}(BC.value[1], BC.value[2], BC.value[3]) - Uc)/delta
-# user function f(coords, time, index), evaluated as by the boundary assembly and interpolation
-@inline function _boundary_sngrad(BC::DirichletFunction, Uc, delta, normal, faces, fID, time)
-    i = fID - BC.IDs_range.start + 1
-    (convert(typeof(Uc), BC.value(faces.centre[fID], time, i)) - Uc)/delta
-end
-@inline _boundary_sngrad(BC::RotatingWall, Uc, delta, normal, faces, fID, time) =
-    (convert(typeof(Uc), BC.value(faces[fID])) - Uc)/delta
-# prescribed normal gradient: the user function g(coords, time, index) of the face
-@inline function _boundary_sngrad(BC::NeumannFunction, Uc, delta, normal, faces, fID, time)
-    i = fID - BC.IDs_range.start + 1
-    convert(typeof(Uc), BC.value(faces.centre[fID], time, i))
-end
-# zero-gradient conditions (Outlet is zero gradient for velocity)
-@inline _boundary_sngrad(::Union{Zerogradient,Extrapolated,Outlet}, Uc, delta, normal, faces, fID, time) =
-    zero(Uc)
-# mirror condition: face value U_c - (U_c·n)n, normal gradient -(U_c·n)n/delta
-@inline _boundary_sngrad(::Union{Slip,Symmetry}, Uc, delta, normal, faces, fID, time) = -(Uc⋅normal)*normal/delta
-# conditions that do not apply to velocity (scalar-only ones, vector Neumann is not implemented);
-# periodic faces are handled as internal faces by the callers
-@inline _boundary_sngrad(BC, Uc, delta, normal, faces, fID, time) = nothing
+# NEW SECTION: viscous work
 
-@inline _patch_gradient(Mc, ::Nothing, normal) = Mc
-@inline _patch_gradient(Mc, sngrad, normal) = Mc + (sngrad - Mc*normal)*normal'
+"""
+    viscous_work!(mesh, Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time)
+
+Viscous work ∇·(τ·U) per cell as Σ_f U_f⋅F_f/V, `F_f` the momentum viscous face force (Laplacian plus transpose
+stress) and `U_f` upwinded by `mdotf`. Boundary faces use the velocity condition's `boundary_gradient` at `time`,
+periodic faces the internal-face force of the pair; slip, symmetry and empty faces do no work.
+"""
+function viscous_work!(mesh, Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time)
+    (; cells, cell_faces, cell_nsign, faces, face_gDiff) = mesh
+    G = gradU.result
+    launch!(_viscous_work_cells!, length(cells), Phi.values, mueff.values, mueff_cell.values, G, U, mdotf.values,
+        face_gDiff, cells, cell_faces, cell_nsign, faces)
+    for BC ∈ U_BCs
+        _viscous_work_boundary!(
+            Phi.values, mueff.values, mueff_cell.values, G, U, Uf, mdotf.values, BC, time, mesh)
+    end
+    nothing
+end
+
+# stress per unit viscosity, τ/μ_eff, from G[i,j] = ∂U_i/∂x_j
+@inline _stress(G, ::Type{TF}) where TF = G + G' - (TF(2)/3)*tr(G)*I
+
+@kernel inbounds=true function _viscous_work_cells!(
+    Phi, mueff, mueffc, gradU, U, mdotf, gDiff, cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces
+    ) where {TF,SV,UR}
+    i = @index(Global)
+    volume, faces_range = cells.volume[i], cells.faces_range[i]
+    Ti = dev2(gradU[i]')
+    μi = _cell_coefficient(mueffc, i, TF)
+    Ui = U[i]
+    work = zero(TF)
+    for fi ∈ faces_range
+        fID = cell_faces[fi]
+        nsign = cell_nsign[fi]
+        ownerCells, area, normal, weight = faces.ownerCells[fID], faces.area[fID], faces.normal[fID], faces.weight[fID]
+        owner = ownerCells[1] == i
+        wi = owner ? weight : one(TF) - weight
+        nID = owner ? ownerCells[2] : ownerCells[1]
+        Un = U[nID]
+        Tt = _face_flux_tensor(nothing, mueffc, fID, wi, μi, Ti, nID, dev2(gradU[nID]'))
+        force = mueff[fID]*gDiff[fID]*(Un - Ui) + (Tt*normal)*(area*nsign)
+        Uup = mdotf[fID] >= zero(TF) ? U[ownerCells[1]] : U[ownerCells[2]]
+        work += Uup⋅force
+    end
+    Phi[i] = work/volume
+end
+
+_viscous_work_boundary!(
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh) =
+    nothing
+
+function _viscous_work_boundary!(
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh)
+    IDs_range = patch_faces(BC)
+    isempty(IDs_range) && return nothing
+    (; face_map, transform) = BC.value
+    (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+    # the partner cell centre is shifted by -distance seen from the parent patch, +distance from the other
+    shift = BC isa PeriodicParent ? -transform.distance : transform.distance
+    launch!(_viscous_work_periodic_kernel!, length(boundary_cells),
+        Phi, mueff, mueffc, gradU, U, mdotf, IDs_range, face_map, shift, BC isa PeriodicParent, cells, faces,
+        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+end
+
+# Periodic face: internal-face work with the matched face's owner as neighbour (Laplacian coefficient
+# and viscosity of the parent face, interpolated transpose part); the upwind cell follows the parent
+# face's mass flux, so both faces of a pair use the same velocity and opposite forces.
+@kernel inbounds=true function _viscous_work_periodic_kernel!(
+    Phi, mueff, mueffc, gradU, U, mdotf, IDs_range, face_map, shift, isparent,
+    cells::AbstractArray{Cell{TF,SV,UR}}, faces,
+    boundary_cells, boundary_cell_faces_range, boundary_cell_faces) where {TF,SV,UR}
+    j = @index(Global)
+    cID = boundary_cells[j]
+    for k ∈ boundary_cell_faces_range[j]
+        fID = boundary_cell_faces[k]
+        fID ∈ IDs_range || continue
+        pfID = face_map[fID - first(IDs_range) + 1]
+        pcID = faces.ownerCells[pfID][1]
+        area, normal = faces.area[fID], faces.normal[fID]
+        delta, pdelta = faces.delta[fID], faces.delta[pfID]
+        w = pdelta/(delta + pdelta) # share of the owner cell
+        Ui, Un = U[cID], U[pcID]
+        fP = isparent ? fID : pfID
+        gD = faces.area[fP]/(abs(faces.normal[fP]⋅faces.e[fP])*norm(cells.centre[pcID] + shift - cells.centre[cID]))
+        Tt = _face_flux_tensor(nothing, mueffc, fID, w, _cell_coefficient(mueffc, cID, TF),
+            dev2(gradU[cID]'), pcID, dev2(gradU[pcID]'))
+        force = mueff[fP]*gD*(Un - Ui) + (Tt*normal)*area
+        # parent mass flux, positive out of the parent cell; at zero flux both faces take the parent cell
+        out = isparent ? mdotf[fID] >= zero(TF) : -mdotf[pfID] > zero(TF)
+        Uup = out ? Ui : Un
+        Phi[cID] += (Uup⋅force)/cells.volume[cID]
+    end
+end
+
+# one work item per boundary cell adds its faces of this patch in face order (deterministic)
+function _viscous_work_boundary!(
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC, time, mesh)
+    IDs_range = patch_faces(BC)
+    isempty(IDs_range) && return nothing
+    (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+    launch!(_viscous_work_boundary_kernel!, length(boundary_cells),
+        Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,
+        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+end
+
+@kernel inbounds=true function _viscous_work_boundary_kernel!(Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,
+    boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+    j = @index(Global)
+    cID = boundary_cells[j]
+    for k ∈ boundary_cell_faces_range[j]
+        fID = boundary_cell_faces[k]
+        fID ∈ IDs_range || continue
+        normal, area = faces.normal[fID], faces.area[fID]
+        Mb = boundary_gradient(BC, U[cID], gradU[cID], faces, fID, time)
+        τb = mueff[fID]*_stress(Mb, typeof(area))
+        Phi[cID] += (Uf[fID]⋅(τb*normal))*(area/cells.volume[cID])
+    end
+end

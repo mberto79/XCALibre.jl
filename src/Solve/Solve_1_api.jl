@@ -1,7 +1,6 @@
 export SolverSetup, Runtime, Schemes
 export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
-export exchange!
 export wrap_eqn
 export is_distributed_mesh
 export is_report_rank
@@ -117,8 +116,6 @@ end
 set_preconditioner(setup::SolverSetup, eqn, args...) = _set_preconditioner(setup.precision, setup, eqn, args...)
 _set_preconditioner(::FullPrecision, setup, eqn, args...) = set_preconditioner(setup.preconditioner, eqn, args...)
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn) = _inert_preconditioner()
-_set_preconditioner(::AbstractMixedPrecision, setup, eqn, BCs, config) =
-    set_preconditioner(setup.preconditioner, eqn, BCs, config)
 
 struct AdaptiveTimeStepping{F<:Real} <: AbstractTimeStepping
     dt::F
@@ -127,7 +124,6 @@ struct AdaptiveTimeStepping{F<:Real} <: AbstractTimeStepping
     minShrink::F
     maxGrow::F
 end
-Adapt.@adapt_structure AdaptiveTimeStepping
 
 """
     AdaptiveTimeStepping(; 
@@ -198,7 +194,6 @@ struct LocalTimeStepping{F<:Real,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: Abs
     ramp::I
     turbulence_dt::R
 end
-Adapt.@adapt_structure LocalTimeStepping
 
 _turbulence_dt_rule(s::Symbol) = s === :min ? MinDt() : s === :mean ? MeanDt() : s === :max ? MaxDt() :
     throw(ArgumentError("`turbulence_dt` must be :min, :mean or :max, got :$s"))
@@ -218,10 +213,6 @@ struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, Abstr
     mode::A
     control::C
 end
-Adapt.@adapt_structure Runtime
-# run control (stops, reports) is read on the host only
-Adapt.adapt_structure(to::KernelView, r::Runtime) =
-    Runtime(r.iterations, adapt(to, r.dt), r.write_interval, adapt(to, r.mode), nothing)
 
 """
     Runtime(; iterations::Integer, write_interval::Integer, time_step)
@@ -240,8 +231,10 @@ This is a convenience function to set the top-level runtime information. The inp
 - `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged (default `1`).
 - `end_time`: transient runs stop at this time, or after `iterations` steps if that comes first.
 - `stop_at`: `WallTime(hours=...)` ends the run cleanly before a job limit.
-- `stop_when`: `Converged()` (the default of steady runs), `Diverged(growth=1e3, window=50)` (opt-in),
-  a tuple of both, or `nothing`. Transient runs do not stop on residuals unless asked.
+- `stop_when`: `Converged()` (the default of steady runs), `Converged(monitor, column; window, rtol)` and
+  `Below(monitor, column; tol)` on the series of a monitor, `Diverged(growth=1e3, window=50)` (opt-in), a
+  tuple of them (stops when every `Converged` and `Below` is met, or any `Diverged`), or `nothing`.
+  Transient runs do not stop on residuals unless asked.
 - `report`: how often a progress line is written to `log.txt` (and printed without a progress bar), `Iterations(n)` or `TimeInterval(t)`.
 
 A file named `STOP` in the working directory ends a run cleanly; a file named `WRITE` writes the fields
@@ -265,9 +258,10 @@ function Runtime(; iterations::I, write_interval::I, time_step, adaptive=nothing
     Runtime(iterations, [_first_dt(time_step)], write_interval, _mode(time_step), control)
 end
 
-_stop_when(s::Union{Symbol,Nothing,Converged,Diverged}) = s
+_stop_when(s::Union{Symbol,Nothing,Converged,Below,Diverged}) = s
 _stop_when(s::Tuple) = (foreach(_stop_when, s); s)
-_stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Diverged(...) or a tuple of them, got $s"))
+_stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Converged(monitor, column; ...), Below(...), " *
+    "Diverged(...) or a tuple of them, got $s"))
 
 _first_dt(dt::Real) = float(dt)
 _first_dt(mode::AbstractTimeStepping) = float(initial_time_step(mode))
@@ -281,7 +275,7 @@ The discretisation schemes of one field, given per field name in `Configuration(
 
 # Inputs
 
-- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson(ψ)`)
+- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson(ψ)`, `BDF2()`)
 - `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
@@ -310,30 +304,37 @@ _laplacian_scheme(::Type{Linear}) = Corrected()
 _laplacian_scheme(s) = _scheme(s)
 
 
-solve_system!(phiEqn::ModelEquation, setup, result, component, config) =
-    _solve_system!(setup.precision, phiEqn, setup, result, component, config)
+# (initial, final residual, iterations, converged); both residuals in the outer normalisation, the
+# initial one of x₀ independent of the solve
+function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component, config)
+    res = residual(phiEqn, component, config)
+    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component, config)
+    res, residual(phiEqn, component, config), iterations, converged
+end
 
-function _solve_system!(::FullPrecision, phiEqn, setup, result, component, config)
+# AMG owns the outer iteration in every precision (AMG/9_AMG_update.jl); otherwise the precision picks the path
+_solve_path(setup) = setup.precision
+
+function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component, config)
 
     (; itmax, atol, rtol) = setup
     precon = phiEqn.preconditioner
     solver = phiEqn.solver
     (; x) = solver
     
-    (; hardware, runtime) = config
-    (; values, mesh) = result
+    (; hardware) = config
+    (; values) = result
     
     A = _A(phiEqn)
     opA = A
     b = _b(phiEqn, component)
 
-    res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
     r0 = _stop_norm!(setup.smoother, solver, phiEqn, values, b, x, hardware)
 
     (; R, Fx, diag_nz) = phiEqn.equation
     bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
     # x₀ already meets the target: Krylov.jl's iterate would be stale
-    !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return res, 0, true
+    !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return 0, true
     # R and Fx are scratch once `residual` has summed them
     scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
     kw = (; _stop_kwargs(solver, precon, scale, atol, rtol, r0)..., itmax=itmax, history=false)
@@ -353,18 +354,17 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
 
     converged = _krylov_converged(solver)
     converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations, config)
-    return res, iterations, converged
+    return iterations, converged
 end
 
-function _solve_system!(::AbstractMixedPrecision, phiEqn, setup, result, component, config)
+function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component, config)
     (; values) = result
     A = _A(phiEqn)
     b = _b(phiEqn, component)
-    res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
-    iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, result.mesh)
+    iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, mesh)
     converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, config)
-    return res, iterations, converged
+    return iterations, converged
 end
 
 # NEW SECTION: reporting linear solves that stop without meeting atol/rtol
@@ -444,13 +444,13 @@ end
 end
 
 """
-    relax!(phi, phi0, alpha)
+    relax!(mesh, phi, phi0, alpha)
 
-Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)`; ghost cells are exchanged.
+Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)` on `mesh`; ghost cells are exchanged.
 """
-function relax!(phi, phi0, alpha)
+function relax!(mesh, phi, phi0, alpha)
     launch!(explicit_relaxation_kernel!, length(phi), phi, phi0, alpha)
-    exchange!(phi)
+    exchange!(mesh, phi)
 end
 
 @kernel function explicit_relaxation_kernel!(phi, phi0, alpha)
@@ -584,19 +584,6 @@ _scaled_residual(num, den) = num / ifelse(den > eps(den), den, one(den))
     end
 end
 
-"""
-    exchange!(φ)
-
-Fills the ghost cells of `φ` with their owners' values on a distributed mesh; does nothing on a
-serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one message. Framework
-operations exchange their results themselves; call it only after a hand-written kernel that
-fills a field on owned cells and is followed by a read of neighbour values.
-"""
-@inline exchange!(x) = (exchange!(x, exchange_mesh(x)); nothing)
-@inline exchange!(x, ::Union{Mesh2,Mesh3}) = nothing
-
-exchange_mesh(x::AbstractField) = _mesh(x)
-exchange_mesh(x::Tuple) = exchange_mesh(first(x))
 
 # linear-solve seam: an Equation solves through solve_system! on its wrapped eqn. Serial = identity;
 # Distribute overrides for DistributedMesh (DistributedEqn + PETScSolver). Extra kwargs (petsc_options)

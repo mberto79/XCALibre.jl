@@ -17,43 +17,14 @@ For **pressure-based solvers** (SIMPLE/PISO), this behaves identically to
 # Example
     Outlet(:outlet)
 """
-struct Outlet{I,V,R<:UnitRange} <: AbstractNeumann
-    ID::I
+struct Outlet{P,V} <: AbstractNeumann
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure Outlet
 
 Outlet(name::Symbol) = Outlet(name, 0)
 
-@define_boundary Outlet Laplacian{Linear} begin
-    0.0, 0.0
-end
-
-@define_boundary Outlet Divergence{Linear} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux)
-    ap, 0.0
-end
-
-@define_boundary Outlet Divergence{Upwind} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux)
-    max(ap, 0.0), 0.0  # clip reversed flow — see Zerogradient comment
-end
-
-@define_boundary Outlet Divergence{LUST} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux)
-    max(ap, 0.0), 0.0
-end
-
-# Bounded: upwind max(ap,0) minus ap on diagonal -> -min(ap,0)
-@define_boundary Outlet Divergence{BoundedUpwind} begin
-    ap = term.sign*(term.flux[fID])
-    -min(ap, zero(ap)), 0.0
-end
-
-@define_boundary Outlet Si begin
-    0.0, 0.0
-end
+@inline boundary_law(bc::Outlet, face, data, step) = Gradient(0)
+# reversed flow is clipped for upwind-biased schemes only
+@inline lower(::Divergence, scheme, ::Outlet, r, face, ϕ, φ, i) =
+    upwind_biased(scheme) ? (max(ϕ, zero(ϕ)), zero(ϕ)) : (ϕ, zero(ϕ))

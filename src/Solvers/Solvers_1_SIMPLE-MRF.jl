@@ -34,9 +34,9 @@ simple_MRF!(model, config; ncorrectors=0, pref=nothing, inner_loops=0, kwargs...
 end
 
 built_on(::Type{<:SIMPLE_MRF}) = :flow
+accepts(::Type{<:SIMPLE_MRF}, fluid) = fluid isa Incompressible_MRF
 slots(::Type{<:SIMPLE_MRF}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible_MRF, ::Steady) = SIMPLE_MRF()
-update_models!(solver::Bound{<:SIMPLE_MRF}, ::AfterFlow) = _update_turbulence!(solver)
 
 function setup(algorithm::SIMPLE_MRF, state)
     (; model, config) = state
@@ -48,7 +48,7 @@ function setup(algorithm::SIMPLE_MRF, state)
     (; U, gradU) = base
     (; boundaries) = base.config
     (; Uf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
@@ -64,13 +64,13 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
     (; refFrames) = model.fluid
 
     update_models!(solver, BeforeFlow())
-    update_mrf_sources!(omegaU, U, refFrames, config)
+    update_mrf_sources!(omegaU, U, refFrames)
     solve!(U_eqn, -∇p)
 
     face_coefficient!(rDf, rD, U_eqn, config.boundaries.U)
     H!(Hv, U_eqn)
     interpolate!(Hvface)
-    flux_mrf!(mdotf, Hvface.result, config, refFrames)
+    flux_mrf!(Hvface.mesh, mdotf, Hvface.result, refFrames)
     div!(div_Hv)
 
     solve!(p_eqn; reference=solver.params.pref)
@@ -82,22 +82,33 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
     update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
 end
 
-# fields in the rotating frame when the case asks for polar output
-function save_fields(solver::Bound{<:SIMPLE_MRF}, writer, step, time)
-    (; model, config) = solver
-    (; refFrames) = model.fluid
-    refFrames.polar || return save_output(model, writer, step, time, config)
-    save_output_polar(model, writer, step, time, config, refFrames.zones[1].x0,
-        refFrames.zones[1].rotaxis, mask=refFrames.global_mask)
+# polar output replaces the fields: U, the velocity in the cylindrical frame of the first zone, p and the zone mask
+function output_fields(solver::Bound{<:SIMPLE_MRF}, fields)
+    (; refFrames) = solver.model.fluid
+    refFrames.polar || return fields
+    (; x0, rotaxis) = refFrames.zones[1]
+    (; U, p) = solver.model.momentum
+    mesh = solver.model.domain
+    Up = VectorField(mesh)
+    launch!(_polar_velocity!, length(mesh.cells), Up, U, mesh.cells, x0, rotaxis)
+    mask = refFrames.global_mask
+    Pair{Symbol,Any}[:U => U, :Up => Up, :p => p, (isnothing(mask) ? () : (:mask => mask,))...]
+end
+
+@kernel function _polar_velocity!(Up, U, cells, x0, rotaxis)
+    i = @index(Global)
+    r = cells[i].centre - x0
+    r_norm = r ./ norm(r)
+    tang = r_norm × rotaxis
+    Up.x[i] = U[i] ⋅ r_norm
+    Up.y[i] = -(U[i] ⋅ tang)
+    Up.z[i] = U.z[i]
 end
 
 # MRF functions
 
-function update_mrf_sources!(omegaU, U, reference_frames, config)
-    mesh = U.mesh
-    cells = mesh.cells 
-
-    launch!(_update_mrf_sources!, length(cells), omegaU, U, reference_frames)
+function update_mrf_sources!(omegaU, U, reference_frames)
+    launch!(_update_mrf_sources!, length(U), omegaU, U, reference_frames)
 end
 
 @kernel function _update_mrf_sources!(omegaU, U, reference_frames)
@@ -113,8 +124,8 @@ end
     end
 end
 
-function flux_mrf!(phif::FS, psif::FV, config, reference_frames) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    launch!(_flux_mrf!, length(phif), phif, psif, reference_frames, phif.mesh.faces)
+function flux_mrf!(mesh, phif::FS, psif::FV, reference_frames) where {FS<:FaceScalarField,FV<:FaceVectorField}
+    launch!(_flux_mrf!, length(phif), phif, psif, reference_frames, mesh.faces)
 end
 
 @kernel function _flux_mrf!(phif, psif, reference_frames, faces)

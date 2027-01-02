@@ -153,19 +153,17 @@ _tag(width::Integer) = 10width
 _mpi_send_buf(H, k) = H.cuda_aware ? H.send_bufs[k] : H.host_send[k]
 _mpi_recv_buf(H, k) = H.cuda_aware ? H.recv_bufs[k] : H.host_recv[k]
 
-# device work is finished before MPI reads a device buffer; launch!'s own synchronisation is not relied on
-_sync_device(phi::Tuple) = _sync_device(first(phi))
-_sync_device(phi) = KernelAbstractions.synchronize(kernel_backend(phi))
-
 # fills ghosts of phi with the owners' values; receives are started before packing
 function halo_exchange!(phi, H::HaloExchange)
     HALO_COUNT[] += 1
+    # MPI uses device buffers outside stream order: kernels still reading recv_bufs end first
+    H.cuda_aware && wait_device(phi)
     MPI.Startall(H.recv_reqs)
     for k ∈ eachindex(H.neighbours)
         idx = H.send_idx[k]
         launch!(_pack!, length(idx), H.send_bufs[k], phi, idx)
     end
-    _sync_device(phi)
+    H.cuda_aware && wait_device(phi) # a staged copy to the host waits for the packs itself
     H.cuda_aware || foreach(copyto!, H.host_send, H.send_bufs)
     MPI.Startall(H.send_reqs)
     MPI.Waitall(H.recv_reqs)
@@ -183,6 +181,7 @@ function halo_exchange_adjoint!(phi, H::HaloExchange)
     # message direction reverses, so buffer roles swap (recv_bufs sized for ghosts); the persistent
     # requests are bound to the forward direction, so this path takes its own
     rreqs, sreqs = MPI.MultiRequest(length(H.neighbours)), MPI.MultiRequest(length(H.neighbours))
+    H.cuda_aware && wait_device(phi)
     for k ∈ eachindex(H.neighbours)
         MPI.Irecv!(_mpi_send_buf(H, k), H.comm, rreqs[k]; source=H.neighbours[k], tag=_tag(H.width) + 1)
     end
@@ -191,7 +190,7 @@ function halo_exchange_adjoint!(phi, H::HaloExchange)
         launch!(_pack!, length(idx), H.recv_bufs[k], phi, idx)
         launch!(_zero!, length(idx), phi, idx)
     end
-    _sync_device(phi)
+    H.cuda_aware && wait_device(phi)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.host_recv[k], H.recv_bufs[k])
         MPI.Isend(_mpi_recv_buf(H, k), H.comm, sreqs[k]; dest=H.neighbours[k], tag=_tag(H.width) + 1)

@@ -1,159 +1,34 @@
 export Smagorinsky
 
-# Model type definition
 """
-    Smagorinsky <: AbstractTurbulenceModel
+    Smagorinsky(; C=0.15)
 
-Smagorinsky LES model containing all Smagorinksy field parameters.
-
-### Fields
-- `nut` -- Eddy viscosity ScalarField.
-- `nutf` -- Eddy viscosity FaceScalarField.
-- `coeffs` -- Model coefficients.
-
+Smagorinsky LES model: `nut = (CΔ)²|S|√2`. Owns `nut` and `nutf` (derived). Until 0.8.0 a case gives it as
+`LES{Smagorinsky}(C=0.15)`.
 """
-struct Smagorinsky{S1,S2,C} <: AbstractLESModel
-    nut::S1
-    nutf::S2
-    coeffs::C
-end
-Adapt.@adapt_structure Smagorinsky
-
-struct SmagorinskyModel{T,D,S1,WS}
-    turbulence::T
-    Δ::D 
-    state::S1
-    wall_scratch::WS
-end
-Adapt.@adapt_structure SmagorinskyModel
-
-# Model API constructor (pass user input as keyword arguments and process as needed)
-LES{Smagorinsky}(; C=0.15) = begin 
-    coeffs = (C=C,)
-    ARG = typeof(coeffs)
-    LES{Smagorinsky,ARG}(coeffs)
+@kwdef struct Smagorinsky{T} <: AbstractLESModel
+    C::T = 0.15
 end
 
-# Functor as constructor (internally called by Physics API): Returns fields and user data
-(les::LES{Smagorinsky, ARG})(mesh) where ARG = begin
-    nut = ScalarField(mesh)
-    nutf = FaceScalarField(mesh)
-    coeffs = map(ScalarFloat(mesh), les.args)
-    Smagorinsky(nut, nutf, coeffs)
+LES{Smagorinsky}(; C=0.15) = LES{Smagorinsky}(Smagorinsky(C))
+
+fields(::Smagorinsky) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false))
+
+dependencies(::Type{<:Smagorinsky}) = (:U,)
+
+function setup(model::Smagorinsky, state)
+    (; U, nut, nutf, region) = state
+    Δ = _filter_width2(region, model.C)
+    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
-# Model initialisation
-"""
-    initialise(turbulence::Smagorinsky, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
-    ) where {T,F,SO,M,Tu,E,D,BI}
+update!(model::Bound{<:Smagorinsky}) = derived!(model)
 
-Initialisation of turbulent transport equations.
-
-### Input
-- `turbulence`: turbulence model.
-- `model`: Physics model defined by user.
-- `mdtof`: Face mass flow.
-- `peqn`: Pressure equation.
-- `config`: Configuration structure defined by user with solvers, schemes, runtime and hardware structures set.
-
-### Output
-Returns a structure holding the fields and data needed for this model
-
-    SmagorinskyModel(
-        turbulence, 
-        Δ, 
-        ModelState((), false)
-    )
-
-"""
-function initialise(
-    turbulence::Smagorinsky, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
-    ) where {T,F,SO,M,Tu,E,D,BI}
-
-    (; solvers, schemes, runtime, boundaries) = config
-    mesh = model.domain
-    
-    Δ = ScalarField(mesh)
-
-    (; coeffs) = model.turbulence
-    scaled_delta!() = (delta!(Δ, mesh, config); @. Δ.values = (Δ.values*coeffs.C)^2; nothing)
-    scaled_delta!()
-    on_geometry!(region, scaled_delta!)
-    
-    return SmagorinskyModel(
-        turbulence, 
-        Δ, 
-        ModelState((), false),
-        wall_scratch(mesh, boundaries, config)
-    ), config
-end
-
-# Model solver call (implementation)
-"""
-    turbulence!(les::SmagorinskyModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, S2, time, config
-    ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-
-Run turbulence model transport equations.
-
-### Input
-- `les::SmagorinskyModel`: `Smagorinsky` LES turbulence model.
-- `model`: Physics model defined by user.
-- `S`: Strain rate tensor.
-- `S2`: Square of the strain rate magnitude.
-- `time`: current simulation time 
-- `config`: Configuration structure defined by user with solvers, schemes, runtime and hardware structures set.
-
-"""
-function turbulence!(
-    les::SmagorinskyModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
-    ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-
-    mesh = model.domain
-
-    (; boundaries) = config
-    (; nut, nutf, coeffs) = les.turbulence
-    (; U, gradU) = S
-    (; Δ) = les
-
-    gradUr = gradU.result
+function derived!(model::Bound{<:Smagorinsky})
+    (; nut, nutf, Δ, ∇U, region) = model
+    ∇Ur = ∇U.result
     foreach_cell(nut) do i
-        gradUi = gradUr[i]
-        Si = (gradUi + gradUi')/2
-        magS = sqrt(2*Si⋅Si)
-        nut[i] = Δ[i]*magS # Δ is (Cs*Δ)^2
+        nut[i] = Δ[i]*sqrt(_S2(∇Ur[i])) # Δ is (CΔ)²
     end
-
-    interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)
-end
-
-# Specialise VTK writer
-function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu<:Smagorinsky,E,D,BI}
-    if F <: Incompressible
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p),
-            ("nut", model.turbulence.nut)
-        )
-    elseif F <: SupersonicFlow
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p),
-            ("nut", model.turbulence.nut),
-            ("T", model.energy.T),
-            ("rho", model.fluid.rho)
-        )
-    else
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p),
-            ("nut", model.turbulence.nut),
-            ("he", model.energy.T),
-            ("rho", model.fluid.rho)
-        )
-
-    end
-write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
+    interpolate!(model.nutface)
 end

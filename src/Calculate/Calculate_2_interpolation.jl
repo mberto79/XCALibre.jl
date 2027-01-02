@@ -1,6 +1,6 @@
 # export correct_boundaries!
 export interpolate!, interpolate_harmonic!
-export FaceView
+export FaceView, BoundaryCell
 
 ## BOUND FACE VALUES
 
@@ -10,7 +10,8 @@ export FaceView
 
 The face values of the cell field `φ`, bound to the boundary conditions `bcs` (often those of
 another field, e.g. `bcs=boundaries.U` for `Hv`): `interpolate!(φf)` fills `φf.result` with the
-linear interpolation and then the boundary values. Without `bcs` boundary faces take the cell value.
+linear interpolation and then the boundary values. `bcs` may instead be a `Pointwise` expression of face
+values, which the boundary faces take. Without `bcs` boundary faces take the cell value.
 `buffer` is the face field written (a new one if not given). With `region=` it takes the region's
 mesh and clock, whose time the time-dependent boundary values read; outside a simulation give
 `mesh` (and `clock`).
@@ -23,8 +24,8 @@ struct FaceView{F,R,B,M,C} <: AbstractField
     clock::C
 end
 FaceView(φ; region=nothing, mesh=region_mesh(region), bcs=nothing, buffer=_face_buffer(φ, mesh),
-    clock=region_clock(region, mesh)) = FaceView(φ, buffer, bcs, mesh, clock)
-_face_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
+    clock=region_clock(region, mesh)) = FaceView(φ, buffer, specialise(bcs, φ, mesh), mesh, clock)
+_face_buffer(::AbstractScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
 Base.broadcastable(v::FaceView) = v.result
@@ -36,40 +37,73 @@ Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 Fills the bound face values `φf` from its cell field and boundary conditions.
 """
 function interpolate!(v::FaceView)
-    _face_values!(v.result, v.field, v.mesh, Linear(), nothing, nothing)
-    isnothing(v.bcs) || correct_boundaries!(v.result, v.field, v.bcs, v.clock.time, launch_config(v.result))
+    _face_values!(v.mesh, v.result, v.field, Linear(), nothing, nothing)
+    boundary_values!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
     nothing
+end
+
+# the boundary faces of φf from boundary conditions, a boundary expression or (nothing) the cell values
+boundary_values!(mesh, φf, φ, ::Nothing, time) = nothing
+boundary_values!(mesh, φf, φ, bcs, time) = correct_boundaries!(mesh, φf, φ, bcs, time, launch_config(φf))
+function boundary_values!(mesh, φf, φ, b::Pointwise, time)
+    foreach_face(mesh.boundary_cellsID) do f
+        @inbounds φf[f] = b[f]
+    end
+end
+
+"""
+    BoundaryCell(φ, mesh)
+
+The value of the cell field `φ` in the cell of each boundary face, indexed by boundary face.
+"""
+struct BoundaryCell{F,C} <: AbstractScalarField
+    field::F
+    cells::C
+end
+Adapt.@adapt_structure BoundaryCell
+BoundaryCell(φ, mesh::AbstractMesh) = BoundaryCell(φ, mesh.boundary_cellsID)
+Base.@propagate_inbounds Base.getindex(b::BoundaryCell, f::Integer) = b.field[b.cells[f]]
+
+"""
+    correct_boundaries!(region, φf, φ)
+
+Sets the boundary faces of `φf` from the boundary conditions of the field `φ` of `region` at its clock's time.
+"""
+function Discretise.correct_boundaries!(r::Region, phif, phi)
+    name = findfirst(f -> f === phi, r.fields)
+    isnothing(name) && throw(ArgumentError("correct_boundaries!: the field is none of the region's fields"))
+    correct_boundaries!(mesh(r), phif, phi, region_boundaries(r)[name], r.clock.time, launch_config(phif))
 end
 
 ## FACE VALUES OF A CONVECTION SCHEME
 
 """
-    interpolate!(φf, φ)
-    interpolate!(φf, φ, scheme, flux, bcs; grad=nothing)
-    interpolate!(φf, φ, scheme, flux, bcs, time; grad=nothing)
+    interpolate!(mesh, φf, φ)
+    interpolate!(mesh, φf, φ, scheme, flux, bcs; grad=nothing)
+    interpolate!(mesh, φf, φ, scheme, flux, bcs, time; grad=nothing)
 
-Fills `φf` with the face values of the scalar or vector field `φ` given by the convection scheme
+Fills `φf` on `mesh` with the face values of the scalar or vector field `φ` given by the convection scheme
 `scheme` (`Linear()`, `Upwind()`, `TVD(VanLeer())`, ...) for the face flux `flux` (`nothing` when
 the scheme does not read it). `grad` is the cell gradient of `φ`, needed by a scheme that
 `requires` it. Interior faces and the face pairs of the periodic patches in `bcs` take the
 scheme's value. Boundary faces take the values of `bcs` at `time`; without `time` they take the
-cell value. `interpolate!(φf, φ)` is linear, with cell values on boundary faces.
+cell value. `interpolate!(mesh, φf, φ)` is linear, with cell values on boundary faces.
 """
-interpolate!(phif, phi) = interpolate!(phif, phi, Linear(), nothing, ())
+interpolate!(mesh::AbstractMesh, phif, phi) = interpolate!(mesh, phif, phi, Linear(), nothing, ())
 
-function interpolate!(phif, phi, scheme, flux, bcs; grad=nothing)
-    _face_values!(phif, phi, phif.mesh, scheme, flux, grad)
-    connection_loop!(_scheme_pair!, bcs, phif, phi, scheme, flux, grad)
+function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs; grad=nothing)
+    _face_values!(mesh, phif, phi, scheme, flux, grad)
+    connection_loop!(_scheme_pair!, mesh, bcs, phif, phi, scheme, flux, grad)
 end
 
 # the periodic boundary values are overwritten by the connections' values
-function interpolate!(phif, phi, scheme, flux, bcs, time; grad=nothing)
-    _face_values!(phif, phi, phif.mesh, scheme, flux, grad)
-    correct_boundaries!(phif, phi, bcs, time, launch_config(phif))
-    connection_loop!(_scheme_pair!, bcs, phif, phi, scheme, flux, grad)
+function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs, time; grad=nothing)
+    _face_values!(mesh, phif, phi, scheme, flux, grad)
+    correct_boundaries!(mesh, phif, phi, bcs, time, launch_config(phif))
+    connection_loop!(_scheme_pair!, mesh, bcs, phif, phi, scheme, flux, grad)
 end
 
-function _face_values!(phif, phi, mesh, scheme, flux, grad)
+function _face_values!(mesh, phif, phi, scheme, flux, grad)
     isnothing(grad) && !isempty(requires(scheme)) && throw(ArgumentError(
         "$(typeof(scheme)) requires the cell gradient of the interpolated field: pass `grad`"))
     (; faces, cells) = mesh
@@ -88,18 +122,33 @@ end
     phif[fID] = phif[pfID] = face_value(scheme, face, _face_flux(flux, fID), CellPair(phi, grad, cID, pcID))
 end
 
+"""
+    interior_face_values!(f, mesh, φf)
+
+Sets `φf` on each interior face of `mesh` to `f(face, fID, P, N)`: `face` the face oriented from its owner `P` to
+`N`. Boundary faces are left as they are.
+"""
+function interior_face_values!(f::F, mesh, φf) where F
+    (; faces, cells, boundary_cellsID) = mesh
+    nb = length(boundary_cellsID)
+    launch!(_interior_face_values!, length(faces) - nb, f, φf, faces, cells, nb)
+end
+
+@kernel inbounds=true function _interior_face_values!(f, φf, faces, cells, nb)
+    i = @index(Global)
+    fID = i + nb
+    P, N = faces.ownerCells[fID]
+    φf[fID] = f(OrientedFace(faces, cells, fID, Int8(1)), fID, P, N)
+end
+
 @inline _face_flux(flux, fID) = flux[fID]
 @inline _face_flux(::Nothing, fID) = nothing
 
 ## HARMONIC SCALAR INTERPOLATION
 
-function interpolate_harmonic!(phif::FaceScalarField, phi::ScalarField, config)
-    # Extract values arrays from scalar fields 
+function interpolate_harmonic!(mesh, phif::FaceScalarField, phi::ScalarField)
     vals = phi.values
     fvals = phif.values
-
-    # Extract faces from mesh
-    mesh = phif.mesh
     (; cells, faces) = mesh
 
     launch!(interpolate_harmonic_Scalar!, length(faces), fvals, vals, cells, faces)
@@ -120,36 +169,5 @@ end
         phi2 = vals[owner2]
 
         fvals[i] = 2*((phi1*phi2)/(phi1+phi2))
-    end
-end
-
-# GRADIENT INTERPOLATION (from Moukalled book)
-
-function interpolate!(
-    gradf::FaceVectorField, grad::Grad, phi
-    )
-    (; mesh, x, y, z) = gradf
-    (; cells, faces) = mesh
-    (; values) = phi
-    nbfaces = total_boundary_faces(mesh)
-    start = nbfaces + 1
-    @inbounds for fID ∈ start:length(faces)
-        delta, ownerCells, e = faces.delta[fID], faces.ownerCells[fID], faces.e[fID]
-        cID1 = ownerCells[1]
-        cID2 = ownerCells[2]
-        grad1 = grad(cID1)
-        grad2 = grad(cID2)
-
-        # get weight for current scheme
-        w, df = weight(get_scheme(grad), cells, faces, fID)
-        one_minus_weight = one(w) - w
-        # calculate interpolated value
-        grad_ave = w*grad1 + one_minus_weight*grad2
-
-        # correct interpolation
-        grad_corr = grad_ave + ((values[cID2] - values[cID1])/delta - (grad_ave⋅e))*e
-        x[fID] = grad_corr[1]
-        y[fID] = grad_corr[2]
-        z[fID] = grad_corr[3]
     end
 end

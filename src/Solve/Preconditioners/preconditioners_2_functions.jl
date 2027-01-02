@@ -5,33 +5,6 @@ set_preconditioner(PT::T, eqn) where T<:PreconditionerType = begin
     Preconditioner{T}(eqn.equation.A, eqn.equation.diag_nz)
 end
 
-set_preconditioner(PT::T, eqn, BCs, config
-) where T<:PreconditionerType = 
-begin
-    phi = get_phi(eqn)
-    mesh = phi.mesh
-    TF = value_type(mesh)
-    time = zero(TF) # assumes simulation starts at time = 0 (might need generalising)
-
-    if typeof(phi) <: AbstractVectorField
-
-        discretise!(
-            eqn, get_phi(eqn), config) # should this be float?
-
-        time = zero(TF)
-        apply_boundary_conditions!(eqn, BCs, XDir(1), time, config)
-
-    elseif typeof(phi) <: AbstractScalarField
-
-        discretise!(eqn, get_phi(eqn), config) # should this be float?
-        apply_boundary_conditions!(eqn, BCs, nothing, time, config)
-    end
-
-    P = Preconditioner{T}(eqn.equation.A, eqn.equation.diag_nz)
-    update_preconditioner!(P, mesh, config)
-    return P
-end
-
 function update_preconditioner!(P::Preconditioner{NormDiagonal,M,PT,S}, mesh, config) where {M<:AbstractSparseArray,PT,S}
     A = P.A
     nzval_array = _nzval(A)

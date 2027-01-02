@@ -29,7 +29,7 @@ Limits the gradient `∇φ` of `φ` in place and exchanges it in parallel runs. 
 only and inherits this pass; others (`FaceBased`, `MFaceBased`) implement `limit!` itself.
 """
 limit!(::NoLimiter, ∇φ, φ, work) = nothing
-limit!(lim::GradientLimiter, ∇φ, φ, work) = (_limit_cells!(lim, ∇φ, φ); exchange!(∇φ.result))
+limit!(lim::GradientLimiter, ∇φ, φ, work) = (_limit_cells!(lim, ∇φ, φ); exchange!(∇φ.mesh, ∇φ.result))
 
 """
     limiter_work(limiter::GradientLimiter, mesh)

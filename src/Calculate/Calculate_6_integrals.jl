@@ -24,39 +24,34 @@ end
 _unit_weight(x, y, z) = one(x)
 
 """
-    volume_integral(phi::ScalarField, config) → Tf
-    volume_integral(phi::VectorField, config) → Vector{3}
+    volume_integral(region, phi::ScalarField) → Tf
+    volume_integral(region, phi::VectorField) → Vector{3}
 
-Volume integral of a field: `∫ phi dV` (component-wise for vector fields).
+Volume integral of a field of `region` (or of a mesh): `∫ phi dV` (component-wise for vector fields).
 Runs on the field's backend (CPU or GPU). On a distributed mesh the call is collective and every
 rank returns the integral over the whole domain.
 """
-volume_integral(phi, config) = weighted_volume_integral(phi, _unit_weight, config)
+volume_integral(r, phi::AbstractField) = weighted_volume_integral(r, phi, _unit_weight)
 
 """
-    weighted_volume_integral(phi::ScalarField, weight_func, config) → Tf
-    weighted_volume_integral(phi::VectorField, weight_func, config) → Vector{3}
+    weighted_volume_integral(region, phi::ScalarField, weight_func) → Tf
+    weighted_volume_integral(region, phi::VectorField, weight_func) → Vector{3}
 
-`∫ phi(x) * w(x, y, z) dV` where `w = weight_func(x, y, z)` is evaluated at each
-cell centroid (component-wise for vector fields).  Runs on the field's backend.
+`∫ phi(x) * w(x, y, z) dV` over `region` (or a mesh), where `w = weight_func(x, y, z)` is evaluated
+at each cell centroid (component-wise for vector fields).  Runs on the field's backend.
 On GPU backends `weight_func` is compiled into the kernel, so it must not allocate, and it must
 not read non-`const` globals or capture arrays. Capture parameters with `let`
 (e.g. `w = let x0 = 0.5; (x, y, z) -> x - x0 end`) or use `const` globals; a named function
 needs no `@inline`.
 """
-function weighted_volume_integral(phi::ScalarField, weight_func::Func, config) where Func<:Function
-    _weighted_sum(phi, weight_func, value_type(phi), config)
-end
+weighted_volume_integral(r, phi::ScalarField, weight_func::Func) where Func<:Function =
+    _weighted_sum(mesh(r), phi, weight_func, value_type(phi))
+weighted_volume_integral(r, phi::VectorField, weight_func::Func) where Func<:Function =
+    Vector(_weighted_sum(mesh(r), phi, weight_func, SVector{3,value_type(phi)}))
 
-function weighted_volume_integral(phi::VectorField, weight_func::Func, config) where Func<:Function
-    Vector(_weighted_sum(phi, weight_func, SVector{3,value_type(phi)}, config))
-end
-
-function _weighted_sum(phi, weight_func::Func, T, config) where Func
-    (; backend) = config.hardware
-    mesh     = phi.mesh
+function _weighted_sum(mesh, phi, weight_func::Func, T) where Func
     n        = n_owned_cells(mesh)
-    products = KA.zeros(backend, T, n)
+    products = KA.zeros(KA.get_backend(phi), T, n)
     launch!(_weighted_products!, n, products, phi, mesh.cells, weight_func)
     return _reduce_sum(sum(products), mesh)
 end
@@ -74,26 +69,23 @@ _reduce_sum(x::SVector, mesh) = typeof(x)(global_sum(Vector(x), mesh))
 end
 
 """
-    volume_average(phi::ScalarField, config) → Tf
-    volume_average(phi::VectorField, config) → Vector{3}
+    volume_average(region, phi::ScalarField) → Tf
+    volume_average(region, phi::VectorField) → Vector{3}
 
-Volume-averaged mean: `(∫ phi dV) / (∫ dV)`. On a distributed mesh the call is collective and
-every rank returns the mean over the whole domain.
+Volume-averaged mean over `region` (or a mesh): `(∫ phi dV) / (∫ dV)`. On a distributed mesh the
+call is collective and every rank returns the mean over the whole domain.
 """
-volume_average(phi::ScalarField, config) = _volume_average(phi, value_type(phi), config)
-volume_average(phi::VectorField, config) = Vector(_volume_average(phi, SVector{3,value_type(phi)}, config))
+volume_average(r, phi::ScalarField) = _volume_average(mesh(r), phi, value_type(phi))
+volume_average(r, phi::VectorField) = Vector(_volume_average(mesh(r), phi, SVector{3,value_type(phi)}))
 
-function _volume_average(phi, T, config)
-    (; backend) = config.hardware
-    mesh     = phi.mesh
+function _volume_average(mesh, phi, T)
     n        = n_owned_cells(mesh)
-    products = KA.zeros(backend, T, n)
-    vols     = KA.zeros(backend, eltype(T), n)
+    products = KA.zeros(KA.get_backend(phi), T, n)
+    vols     = KA.zeros(KA.get_backend(phi), eltype(T), n)
     launch!(_volume_products!, n, products, vols, phi, mesh.cells)
     sums = global_sum([sum(products)..., sum(vols)], mesh) # one reduction for both sums
     return T(sums[1:end-1]...)/sums[end]
 end
-
 @kernel function _volume_products!(products, vols, phi, cells)
     i = @index(Global)
     @inbounds begin

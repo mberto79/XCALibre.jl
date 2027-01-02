@@ -103,15 +103,15 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
     return workspace
 end
 
-function solve_system!(phiEqn::ModelEquation, setup::SolverSetup{F,I,S1,S2,<:AMG}, result, component, config) where {F,I,S1,S2}
+_solve_path(setup::SolverSetup{F,I,S1,S2,<:AMG}) where {F,I,S1,S2} = setup.preconditioner
+
+function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component, config)
     (; itmax, atol, rtol) = setup
-    solver = setup.preconditioner
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     workspace = phiEqn.solver
     values = result.values
-    res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
-    update!(workspace, A, solver, config, get_phi(phiEqn).mesh)
+    update!(workspace, A, solver, config, mesh)
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
     x = workspace.solution
     copyto!(x, values)
@@ -126,7 +126,7 @@ function solve_system!(phiEqn::ModelEquation, setup::SolverSetup{F,I,S1,S2,<:AMG
     copyto!(values, x)
     workspace.converged || _warn_unconverged(phiEqn, setup, component, _amg_reason(workspace, itmax),
         workspace.iterations, config)
-    return res, workspace.iterations, workspace.converged
+    return workspace.iterations, workspace.converged
 end
 
 _amg_reason(workspace, itmax) = workspace.iterations ≥ itmax ?
@@ -206,4 +206,21 @@ function amg_apply_preconditioner!(z, hierarchy::MatrixFreeHierarchy, solver::AM
     x_perm = matrix_free_cycle!(hierarchy, hierarchy.residual_permuted)
     launch!(_amg_scatter_kernel!, n, z, x_perm, hierarchy.cell_perm_device)
     return z
+end
+
+# the coarse levels lag the matrix by up to `refresh` solves: the next solves read them as they are
+ModelFramework.checkpoint_state(w::AMGWorkspace) = (; w.refresh_count, hierarchy=ModelFramework.BinaryState(_copy(w.hierarchy)))
+function ModelFramework.restore_state!(w::AMGWorkspace, data)
+    w.refresh_count = data.refresh_count
+    w.hierarchy = _copy(data.hierarchy[])
+    nothing
+end
+
+# a deep copy sharing the coarse LU's UMFPACK objects, which a refresh replaces and never changes: copies of them would
+# hold pointers that the finalizer of the originals frees
+function _copy(h)
+    seen = IdDict{Any,Any}()
+    F = hasproperty(h, :coarse_fac) ? h.coarse_fac[] : nothing
+    F isa SparseArrays.UMFPACK.UmfpackLU && (seen[F.symbolic] = F.symbolic; seen[F.numeric] = F.numeric)
+    Base.deepcopy_internal(h, seen)
 end

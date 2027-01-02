@@ -32,55 +32,49 @@ function setup(algorithm::CPISO, state)
     (; model, config) = state
     Psi = ScalarField(model.domain)
     base = compressible_setup(algorithm, state; psi=Psi)
+    restart_data!(state.region, :Psi, Psi) # the Crank–Nicolson old level reads it at the step start
     mesh = model.domain
-    (; U, p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn, turbulenceModel) = base
+    (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn) = base
     config = base.config
     (; boundaries) = config
     (; Uf, pf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U, config.schemes.p.laplacian)
-    clock = state.region.clock
-    lagged = LaggedTerms(U_eqn, (mdotf, mueff, nueff, gradU.result,
-        explicit_fields(turbulenceModel, model)...); levels=((p_eqn, p, Psi),),
-        evaluate=() -> (eddy_viscosity!(turbulenceModel, model, S, clock.time, config);
-            update_effective_viscosity!(model, nueff, mueff, config)))
-    dt_control = TimeStepControl((ConvectiveCo(),), model, config)
-    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, tflux, lagged, dt_control)
+    rDf = FaceScalarField(mesh)
+    (; region) = state
+    clock = region.clock
+    # the old level of the pressure equation before anything changes rho or Psi
+    on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock))
+    predict!(region, mdotf, mueff, nueff, gradU.result; initial=() -> update_effective_viscosity!(model, nueff, mueff))
+    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf)
 end
 
-supports(::Type{<:CPISO}, ::CrankNicolson) = true
-step_dt(solver::Bound{<:CPISO}) = time_step(solver.dt_control)
+supports(::Type{<:CPISO}, ::Union{CrankNicolson,BDF2}) = true
 
 start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
 
 function iterate!(solver::Bound{<:CPISO})
     (; model, config, U, p, U_eqn, p_eqn, ∇p, gradU, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, pf,
-        Hvface, pface, div_Hv, tflux) = solver
+        Hvface, pface, div_Hv, rDf) = solver
     (; pref, inner_loops) = solver.params
     (; rho, rhof) = model.fluid
     (; schemes, boundaries) = config
     clock = solver.region.clock
-    time, dt = clock.time, clock.dt
 
-    if first_pass(solver)
-        begin_time_flux!(tflux, mdotf, U, rho, nothing, dt; pressure=(p, ∇p))
-        extrapolate_lagged!(solver.lagged, time, dt, config) # explicit terms at the time level of the scheme
-        store_energy_levels!(solver)
-    end
     update_models!(solver, BeforeFlow())
 
     solve!(U_eqn, -∇p)
     grad!(gradU) # read by the energy model
-    # energy after the predictor so dp/dt = (p_corrected - prevP)/dt ≠ 0
+    # energy after the predictor: d(ρK)/dt reads the predicted U
     update_models!(solver, AfterMomentum())
+    compressibility!(solver)
 
     # Pressure correction setup (outside corrector loop)
-    face_coefficient!(rhorDf, rD, U_eqn, boundaries.U, tflux)
-    @. rhorDf.values *= rhof.values
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
+    @. rhorDf.values = rDf.values*rhof.values
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
@@ -88,16 +82,16 @@ function iterate!(solver::Bound{<:CPISO})
         Hvf = Hvface.result
 
         if model.fluid isa Compressible
-            flux!(pconv, Hvf)
-            time_flux!(tflux, pconv; rhof)
+            flux!(Hvface.mesh, pconv, Hvf)
+            ddt_correction!(pconv, rD, rDf, U_eqn)
             copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
             @. pconv.values *= Psif.values
             @. mdotf.values *= rhof.values
             interpolate!(pface)
             @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
         else
-            flux!(mdotf, Hvf)
-            time_flux!(tflux, mdotf; rhof)
+            flux!(Hvface.mesh, mdotf, Hvf)
+            ddt_correction!(mdotf, rD, rDf, U_eqn)
             @. mdotf.values *= rhof.values
         end
         div!(div_Hv)
@@ -106,7 +100,7 @@ function iterate!(solver::Bound{<:CPISO})
 
         # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
         model.fluid isa Compressible && (interpolate!(pface);
-            add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config))
+            add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
 
         # density floor 0.001 (not a user setting): a corrector can make ψp non-positive
@@ -117,13 +111,12 @@ function iterate!(solver::Bound{<:CPISO})
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
-    update_effective_viscosity!(model, solver.nueff, solver.mueff, config)
+    update_effective_viscosity!(model, solver.nueff, solver.mueff)
     update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
 end
 
 # molecular, effective and dynamic viscosities from the current fields
-function update_effective_viscosity!(model, nueff, mueff, config)
-    update_viscosity!(model.fluid, model.energy, config)
+function update_effective_viscosity!(model, nueff, mueff)
     update_nueff!(nueff, model.fluid.nuf, model.turbulence)
     dynamic_viscosity!(model, nueff, mueff)
 end

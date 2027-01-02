@@ -15,7 +15,7 @@ abstract type AbstractEquation end
 
 # Base Operator
 
-# `grad` holds the cell gradient of `phi` for schemes that reconstruct face values (`nothing` otherwise)
+# `grad`: what the explicit face flux reads (∇phi of corrected convection, explicit parts of a Laplacian, or nothing)
 struct Operator{F,P,S,T,G} <: AbstractOperator
     flux::F
     phi::P 
@@ -64,7 +64,7 @@ Time{T}(flux, phi) where T = Operator(
     )
 
 Time{T}(phi) where T = Operator(
-    ConstantScalar(one(_get_int(phi.mesh))), phi, 1, time_operator(T, phi)
+    ConstantScalar(one(value_type(phi))), phi, 1, time_operator(T, phi)
     )
 
 # a scheme instance as the parameter (the old spelling with `Schemes` fields) forwards to the instance form
@@ -131,9 +131,9 @@ Divergence(flux, phi; scheme=nothing) = Operator(flux, phi, 1, Unbound{Divergenc
     ViscousStress(μ, U)
 
 Viscous stress `∇·[μ(∇U + ∇Uᵀ - ⅔(∇·U)I)]` of the velocity `U` with face viscosity `μ` (`ν_eff` or
-`μ_eff`). It is bound as an implicit `Laplacian(μ, U)` plus the explicit rest `∇·(μ dev2(∇Uᵀ))`,
-computed on the first outer pass of each step from the declared gradient of `U` (the `gradients`
-of `Equation`) and added after the other sources.
+`μ_eff`). It is bound as an implicit `Laplacian(μ, U)` plus the explicit rest `∇·(μ dev2(∇Uᵀ))`, a face
+flux evaluated at every assembly from the cell gradient of `U` (on boundary faces with the normal gradient of
+each boundary law).
 """
 struct ViscousStress end
 ViscousStress(mu, U) = _viscous_stress(mu, U, nothing, true)
@@ -219,22 +219,34 @@ end
 Adapt.@adapt_structure ScalarEquation
 
 # Catch all function for fields that do not extend matrix
-extend_matrix(mesh, BCs, i, j) = begin
-    # mesh = field.mesh
+# a required contract function a component does not define
+struct MissingMethodError <: Exception
+    f::Symbol
+    T::Type
+    hint::String
+end
+Base.showerror(io::IO, e::MissingMethodError) =
+    print(io, "MissingMethodError: $(nameof(e.T)) does not implement `$(e.f)`. ", e.hint)
+
+"""
+    couples_cells(bc)
+
+Optional trait of a boundary condition: `true` when it couples its cells to cells that are not their face
+neighbours (a periodic pair); it then defines `_extend_matrix(bc, mesh, i, j)`, returning the row and column
+indices with its entries added. Default `false`.
+"""
+couples_cells(bc) = false
+
+function extend_matrix(mesh, BCs, i, j)
     for BC ∈ BCs
-        i, j = _extend_matrix(BC, mesh, i, j) # implemented in module Discretise for each BC
+        couples_cells(BC) && ((i, j) = _extend_matrix(BC, mesh, i, j))
     end
     return i, j
 end
 
-# Catch all method for all non-constraint boundary conditions i.e. do not modify matrix
-# Constraint-type BC that extend the sparse matrix should extend this method
-_extend_matrix(BC, mesh, i, j) = begin
-    return i, j
-end
+function _extend_matrix end
 
-ScalarEquation(phi::ScalarField, BCs) = begin
-    mesh = phi.mesh
+ScalarEquation(mesh::AbstractMesh, BCs) = begin
     nCells = length(mesh.cells)
     Tf = value_type(mesh)
     mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
@@ -273,8 +285,7 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
 end
 Adapt.@adapt_structure VectorEquation
 
-VectorEquation(psi::VectorField, BCs) = begin
-    mesh = psi.mesh
+VectorEquation(mesh::AbstractMesh, BCs) = begin
     nCells = length(mesh.cells)
     Tf = value_type(mesh)
     mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
@@ -396,3 +407,15 @@ struct ModelEquation{T,M,E,S,P}
 end
 Adapt.@adapt_structure ModelEquation
 nonvalue(@nospecialize(T::Type{<:ModelEquation})) = true
+
+# NEW SECTION: extension point contracts
+
+"""
+    contract(T::Type)
+
+The functions an extension point (`AbstractAlgorithm`, `AbstractMonitor`, `ConvectionScheme`, ...)
+asks of its kinds, `(required=(f, ...), optional=(g, ...))`, declared next to the abstract type;
+an optional one has a default. `nothing` for a type without a declared contract. `describe(T)`
+shows it with the functions a kind defines itself.
+"""
+contract(::Type) = nothing

@@ -1,486 +1,168 @@
 export KOmegaLKE
 
-# Model type definition (hold fields)
-"""
-    KOmegaLKE <: AbstractTurbulenceModel
-
-kOmega model containing all kOmega field parameters.
-
-### Fields
-- `k` -- Turbulent kinetic energy ScalarField.
-- `omega` -- Specific dissipation rate ScalarField.
-- `kl` -- ScalarField.
-- `nut` -- Eddy viscosity ScalarField.
-- `kf` -- Turbulent kinetic energy FaceScalarField.
-- `omegaf` -- Specific dissipation rate FaceScalarField.
-- `klf` -- FaceScalarField.
-- `nutf` -- Eddy viscosity FaceScalarField.
-- `coeffs` -- Model coefficients.
-- `Tu` -- Freestream turbulence intensity for model.
-- `y` -- Near-wall distance for model.
+# Medina, H., Beechook, A., Saul, J., Porter, S., Aleksandrova, S. and Benjamin, S., Open source computational fluid
+# dynamics using OpenFOAM, Royal Aeronautical Society, General Aviation Conference, 2015 (and Medina et al. 2018)
 
 """
-struct KOmegaLKE{S1,S2,S3,S4,F1,F2,F3,F4,C1,C2,Y} <: AbstractRANSModel 
-    k::S1
-    omega::S2
-    kl::S3
-    nut::S4
-    kf::F1
-    omegaf::F2
-    klf::F3
-    nutf::F4
-    coeffs::C1
-    Tu::C2
-    y::Y
-end 
-Adapt.@adapt_structure KOmegaLKE
+    KOmegaLKE(; Tu, walls, wall_distance=MeshWave(), C1=0.02974, C2=59.79, C3=1.191, C4=1.65e-13, Cmu=0.09,
+        Comega1=0.52, Comega2=0.0708, Ccrit=76500, CSS=1.45, Cv=0.43, sigma_k=0.5, sigma_d=0.125, sigma_kl=0.0125,
+        sigma_omega=0.5)
 
-# Model type definition (hold equation definitions and internal data)
-struct KOmegaLKEModel{
-    T,E1,E2,E3,W,F1,F2,F3,S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,V1,V2,State,WS,L}
-    turbulence::T
-    k_eqn::E1
-    ω_eqn::E2
-    kl_eqn::E3
-    work::W # coefficients and sources of the three equations
-    nueffkLS::F1
-    nueffkS::F2
-    nueffωS::F3
-    nuL::S1
-    nuts::S2
-    Ω::S3
-    γ::S4
-    fv::S5
-    normU::S6
-    Reυ::S7
-    divU::S8
-    S2::S9
-    ReLambda::S10
-    ∇k::V1
-    ∇ω::V2
-    state::State
-    wall_scratch::WS
-    levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
-end 
-Adapt.@adapt_structure KOmegaLKEModel
-
-# Model API constructor
-# `wall_distance`: `MeshWave()` (default) or `Poisson()`, see `AbstractWallDistance`
-RANS{KOmegaLKE}(; Tu, walls, wall_distance::AbstractWallDistance=MeshWave()) = begin
-    args = (Tu=Tu, walls=walls, wall_distance=wall_distance)
-    ARG = typeof(args)
-    RANS{KOmegaLKE,ARG}(args)
+k-ω laminar kinetic energy transition model for the free-stream turbulence intensity `Tu`. Owns `k`, `omega`, `kl`
+(solved), `nut`, `nutf` and the wall distance `y` to the patches `walls`. Until 0.8.0 a case gives it as
+`RANS{KOmegaLKE}(Tu=0.01, walls=(:wall,))`.
+"""
+@kwdef struct KOmegaLKE{T,W,D} <: AbstractRANSModel
+    Tu::T
+    walls::W
+    wall_distance::D = MeshWave()
+    C1::T = 0.02974
+    C2::T = 59.79
+    C3::T = 1.191
+    C4::T = 1.65e-13
+    Cmu::T = 0.09
+    Comega1::T = 0.52
+    Comega2::T = 0.0708
+    Ccrit::T = 76500.0
+    CSS::T = 1.45
+    Cv::T = 0.43
+    sigma_k::T = 0.5
+    sigma_d::T = 0.125
+    sigma_kl::T = 0.0125
+    sigma_omega::T = 0.5
 end
 
-# Functor as constructor (internally called by Physics API): Returns fields and user data
-(rans::RANS{KOmegaLKE, ARG})(mesh) where ARG = begin
-    k = ScalarField(mesh)
-    omega = ScalarField(mesh)
-    kl = ScalarField(mesh)
-    nut = ScalarField(mesh)
-    kf = FaceScalarField(mesh)
-    omegaf = FaceScalarField(mesh)
-    klf = FaceScalarField(mesh)
-    nutf = FaceScalarField(mesh)
-    Tu = rans.args.Tu
-    coeffs = (
-        C1 = 0.02974,
-        C2 = 59.79,
-        C3 = 1.191,
-        C4 = 1.65*10^-13,
-        Cμ = 0.09,
-        Cω1 = 0.52,
-        Cω2 = 0.0708,
-        Ccrit = 76500,
-        CSS = 1.45,
-        Cv = 0.43,
-        σk = 0.5,
-        σd = 0.125,
-        σkL = 0.0125,
-        σω = 0.5,
-        η = 0.02974 * tanh(59.79 * (Tu^1.191) + 1.65e-13)
-    )
+RANS{KOmegaLKE}(; Tu, walls, wall_distance::AbstractWallDistance=MeshWave()) =
+    RANS{KOmegaLKE}(KOmegaLKE(; Tu=float(Tu), walls, wall_distance))
 
-    # Allocate wall distance "y" and setup boundary conditions
-    y = ScalarField(mesh)
-    KOmegaLKE(k, omega, kl, nut, kf, omegaf, klf, nutf, coeffs, Tu, y)
-end
+fields(::KOmegaLKE) = (
+    k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
+    omega = FieldSpec(ScalarField; units=SI.frequency, bounds=NeighbourAverage()),
+    kl = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
+    nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
+    kf = FieldSpec(FaceScalarField; units=SI.specific_energy, solved=false, output=false, predicted=false),
+    omegaf = FieldSpec(FaceScalarField; units=SI.frequency, solved=false, output=false, predicted=false),
+    klf = FieldSpec(FaceScalarField; units=SI.specific_energy, solved=false, output=false, predicted=false),
+    nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false, output=false),
+    y = FieldSpec(ScalarField; units=SI.distance, solved=false, predicted=false),
+)
 
-# Model initialisation
-"""
-    initialise(turbulence::KOmegaLKE, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
-    ) where {T,F,SO,M,Tu,E,D,BI}
+dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf, :mdotf)
 
-Initialisation of turbulent transport equations.
-
-### Input
-- `turbulence` -- turbulence model.
-- `model`  -- Physics model defined by user.
-- `mdtof`  -- Face mass flow.
-- `peqn`   -- Pressure equation.
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-          hardware structures set.
-
-### Output
-- `KOmegaLKEModel(
-        turbulence,
-        k_eqn,
-        ω_eqn,
-        kl_eqn,
-        work,
-        nueffkLS,
-        nueffkS,
-        nueffωS,
-        nuL,
-        nuts,
-        Ω,
-        γ,
-        fv,
-        normU,
-        Reυ,
-        divU,
-        S2,
-        ReLambda,
-        ∇k,
-        ∇ω,
-        state
-    )`  -- Turbulence model structure.
-
-"""
-function initialise(
-    turbulence::KOmegaLKE, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
-    ) where {T,F,SO,M,Tu,E,D,BI}
-
+function setup(model::KOmegaLKE, state)
+    (; k, omega, kl, kf, omegaf, klf, nut, nutf, y, nu, nuf, mdotf, U, region) = state
+    (; Comega1, Comega2, Cmu, Cv, sigma_k, sigma_d, sigma_kl, sigma_omega) = model
     @info "Initialising k-ω LKE model..."
-
-    # unpack turbulent quantities and configuration
-    (; k, omega, kl, kf, omegaf, klf, y) = model.turbulence
-    (; solvers, schemes, runtime, boundaries) = config
-    mesh = model.domain
-
-    nueffkLS = ScalarField(mesh)
-    nueffkS = ScalarField(mesh)
-    nueffωS = ScalarField(mesh)
-    nueffkL = FaceScalarField(mesh)
-    nueffk = FaceScalarField(mesh)
-    nueffω = FaceScalarField(mesh)
-    DkLf = ScalarField(mesh)
-    Dkf = ScalarField(mesh)
-    Dωf = ScalarField(mesh)
-    PkL = ScalarField(mesh)
-    Pk = ScalarField(mesh)
-    Pω = ScalarField(mesh)
-    dkdomegadx = ScalarField(mesh)
-    normU = ScalarField(mesh)
-    Reυ = ScalarField(mesh)
-    divU = ScalarField(mesh)
-    S2_field = ScalarField(mesh)
-    ReLambda = ScalarField(mesh)
-    nuL = ScalarField(mesh)
-    nuts = ScalarField(mesh)
-    Ω = ScalarField(mesh)
-    γ = ScalarField(mesh)
-    fv = ScalarField(mesh)
-    ∇k = Grad(k; region, scheme=schemes.k.gradient, bcs=boundaries.k, buffer=kf)
-    ∇ω = Grad(omega; region, scheme=schemes.omega.gradient, bcs=boundaries.omega, buffer=omegaf)
-
-    levels = scheme_levels(schemes.k.time, (k=k, omega=omega, kl=kl), mesh)
-    wall = wall_scratch(mesh, boundaries, config)
-    common = (; region, runtime, storage=peqn, relaxation=Implicit(), bounds=NeighbourAverage())
-
-    kl_eqn = Equation(
-        Time(kl) + Divergence(mdotf, kl) - Laplacian(nueffkL, kl)
-        + Si(DkLf, kl) == Source(PkL);
-        name=:kl, bcs=boundaries.kl, schemes=schemes.kl, solver=solvers.kl,
-        old=old_level(levels, :kl, kl), common...)
-    k_eqn = Equation(
-        Time(k) + Divergence(mdotf, k) - Laplacian(nueffk, k)
-        + Si(Dkf, k) == Source(Pk);
-        name=:k, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k,
-        old=old_level(levels, :k, k), common...)
-    ω_eqn = Equation(
-        Time(omega) + Divergence(mdotf, omega) - Laplacian(nueffω, omega)
-        + Si(Dωf, omega) - Si(dkdomegadx, omega) == Source(Pω);
-        name=:omega, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega,
-        old=old_level(levels, :omega, omega), common...,
-        constraint=eqn -> constrain_equation!(eqn, boundaries.omega, model, config, wall))
-    work = (; nueffkL, DkLf, PkL, nueffk, Dkf, Pk, nueffω, Dωf, dkdomegadx, Pω)
-
-    TF = value_type(mesh)
-    time = zero(TF) # assuming time=0
-    grad!(∇ω)
-    grad!(∇k)
-
-    # Wall distance calculation
-    new_config = wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method)
-    on_geometry!(region, () -> wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method))
-
-
-    init_residuals = (:k, 1.0),(:kl, 1.0),(:omega, 1.0)
-    init_convergence = false
-    state = ModelState(init_residuals, init_convergence)
-
-    return KOmegaLKEModel(
-        turbulence,
-        k_eqn,
-        ω_eqn,
-        kl_eqn,
-        work,
-        nueffkLS,
-        nueffkS,
-        nueffωS,
-        nuL,
-        nuts,
-        Ω,
-        γ,
-        fv,
-        normU,
-        Reυ,
-        divU,
-        S2_field,
-        ReLambda,
-        ∇k,
-        ∇ω,
-        state,
-        wall,
-        levels
-    ), new_config
+    m = mesh(region)
+    TF = eltype(k.values)
+    ϵ, ϵU, c23 = TF(1e-15), sqrt(eps(TF)), TF(2/3)
+    γ = ScalarField(m)
+    η = model.C1*tanh(model.C2*model.Tu^model.C3 + model.C4)
+    # raw gradients for the cross-diffusion, bound first: the convection's limited copies read them
+    ∇k = bind!(region, grad(k; limited=false, buffer=kf))
+    ∇ω = bind!(region, grad(omega; limited=false, buffer=omegaf))
+    ∇U = bind!(region, grad(U))
+    # flow state of the current velocity
+    G = ∇U.result
+    divU = Pointwise(tr, G)
+    S2 = Pointwise(_devS2, G) # also the production per unit νt
+    Ω = Pointwise(g -> sqrt(2*magsqr(skew(g))), G)
+    normU = Pointwise(u -> sqrt(magsqr(u)), U)
+    ReΛ = Pointwise((u, y, ν) -> max(u, ϵU)*y/ν, normU, y, nu)
+    PkL = Pointwise((s2, ν, kl, y, r) -> _PkL(s2, η, ν, kl, y, r), S2, nu, kl, y, ReΛ)
+    DkL = Pointwise((ν, y) -> 2*ν/y^2, nu, y)
+    Pω = Pointwise((s2, d, ω) -> Comega1*s2 - c23*Comega1*d*ω, S2, divU, omega)
+    Dω = Pointwise(ω -> Comega2*ω, omega)
+    CD = Pointwise((gk, gω, ω) -> max((sigma_d/(max(ω, ϵ)^2))*(gk⋅gω), 0), ∇k.result, ∇ω.result, omega)
+    Pk = ScalarField(m) # stored: wall functions set it in their cells
+    Dk = Pointwise((g, ω) -> Cmu*g*ω, γ, omega)
+    # diffusivities (Medina et al. 2018, Eqs. 22-23): boundary faces evaluate them at the boundary values
+    νkL_f = (ν, kl, y) -> ν + sigma_kl*sqrt(max(kl, 0))*y
+    νω_f = (ν, g, k, ω) -> ν + sigma_omega*g*max(k, 0)/max(ω, ϵ)
+    νk_f = (ν, g, k, ω) -> ν + sigma_k*g*max(k, 0)/max(ω, ϵ)
+    γb = BoundaryCell(γ, m)
+    νkL = bind!(region, face(Pointwise(νkL_f, nu, kl, y); bcs=Pointwise(νkL_f, nuf, klf, BoundaryCell(y, m))))
+    νω = bind!(region, face(Pointwise(νω_f, nu, γ, k, omega); bcs=Pointwise(νω_f, nuf, γb, kf, omegaf)))
+    νk = bind!(region, face(Pointwise(νk_f, nu, γ, k, omega); bcs=Pointwise(νk_f, nuf, γb, kf, omegaf)))
+    kl_eqn = Equation(Time(kl) + Divergence(mdotf, kl) - Laplacian(νkL.result, kl) + Si(DkL, kl) == Source(PkL);
+        region, relaxation=Implicit())
+    k_eqn = Equation(Time(k) + Divergence(mdotf, k) - Laplacian(νk.result, k) + Si(Dk, k) == Production(Pk);
+        region, relaxation=Implicit())
+    ω_eqn = Equation(Time(omega) + Divergence(mdotf, omega) - Laplacian(νω.result, omega) + Si(Dω, omega)
+        - Si(CD, omega) == Source(Pω); region, relaxation=Implicit())
+    on_geometry!(region, () -> wall_distance!(model.wall_distance, y, m, model.walls, region.numerics))
+    (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, ∇k, ∇ω, ∇U,
+        nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
-# Model solver call (implementation)
-"""
-   turbulence!(rans::KOmegaLKEModel, model::Physics{T,F,SO,M,Turb,E,D,BI}, S, time, config
-    ) where {T,F,SO,M,Turb<:AbstractTurbulenceModel,E,D,BI}
+# laminar kinetic energy production (Medina et al. 2018)
+@inline function _PkL(S2, η, ν, kl, y, ReΛ)
+    TF = typeof(kl)
+    ReΥ = sqrt(sqrt(2*ν^2*kl/(y^2)))*y/ν
+    sqrt(S2)*η*kl*ReΥ^TF(-1.3)*ReΛ^TF(0.5)
+end
+# laminar viscosity
+@inline _νL(PkL, S2, normU, y) = PkL/max(S2, (normU/y)^2)
 
-Run turbulence model transport equations.
+# turbulent kinetic energy production, damped near walls and limited
+@inline function _Pk(k, ω, ν, γ, S2, divU, Cmu, Cv)
+    TF = typeof(k)
+    ϵ = TF(1e-15)
+    ω⁺, k⁺ = max(ω, ϵ), max(k, ϵ)
+    fv = 1 - exp(-sqrt(k⁺/(max(ν, ϵ)*ω⁺))/Cv)
+    min(fv*(k⁺/ω⁺)*S2*γ, 20*Cmu*k⁺*ω) - TF(2/3)*divU*k
+end
 
-### Input
-- `rans::KOmegaLKEModel` -- KOmega turbulence model.
-- `model`  -- Physics model defined by user.
-- `S`   -- Strain rate tensor.
-- `time`   -- 
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-              hardware structures set.
+# intermittency from the laminar kinetic energy
+@inline function _γ(ν, kl, y, S2, normU, ReΛ, Ω, η, Ccrit)
+    TF = typeof(kl)
+    ϵ = TF(1e-15)
+    νL = _νL(_PkL(S2, η, ν, kl, y, ReΛ), S2, normU, y)
+    ReL = min(kl/max(min(ν, νL), ϵ)/max(Ω, ϵ), TF(5000))
+    min(ReL^2, Ccrit)/Ccrit
+end
 
-"""
-function turbulence!(
-    rans::KOmegaLKEModel, model::Physics{T,F,SO,M,Turb,E,D,BI}, S, time, config
-    ) where {T,F,SO,M,Turb<:AbstractTurbulenceModel,E,D,BI}
-    mesh = model.domain
-    (; momentum) = model
-    (; k, omega, kl, nut, y, kf, omegaf, klf, nutf, coeffs, Tu) = rans.turbulence
-    (; nu, nuf) = model.fluid
-    (; boundary_cellsID) = mesh
-    (; U, gradU) = S
-    
-    (; k_eqn, ω_eqn, kl_eqn, nueffkLS, nueffkS, nueffωS, nuL, nuts, Ω, γ, ∇k, ∇ω, normU, divU, S2, ReLambda, state, wall_scratch) = rans
-    (; solvers, runtime, boundaries) = config
-
-    (; nueffkL, DkLf, PkL, nueffk, Dkf, Pk, nueffω, Dωf, dkdomegadx, Pω) = rans.work
-
-    kMin = eps()  # set kMin_ value
-
-    lagged_coefficients!(rans.levels, (k=k, omega=omega, kl=kl))
-    _lke_flow_quantities!(rans, model, S, time, config)
-    η = coeffs.η
-
-    # Calculate gamma, PkL, DkLf, nueffkLS (fused gamma + kl setup)
+function update!(model::Bound{<:KOmegaLKE})
+    (; k, omega, kl, y, kf, omegaf, klf, nu, region, kl_eqn, k_eqn, ω_eqn, ∇k, ∇ω) = model
+    (; γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk) = model
+    (; Ccrit, Cmu, Cv) = model.params
     foreach_cell(γ) do i
-        nu_i = nu[i]
-        y_i = y[i]
-        kl_i = kl[i]
-        S2_val = S2[i]
-        Omega_val = Ω[i]
-        normU_i = normU[i]
-        ReLambda_val = ReLambda[i]
-
-        # Reynolds numbers
-        ReUpsilon = sqrt(sqrt(2.0 * nu_i^2 * kl_i / (y_i^2))) * y_i / nu_i
-
-        # nutL1 for ReL calculation
-        nutL1 = η * kl_i * sqrt(S2_val) * ReUpsilon^(-1.30) * ReLambda_val^0.5 / max(S2_val, (normU_i/y_i)^2)
-
-        # Intermittency trigger gamma
-        ReL = min(kl_i / max(min(nu_i, nutL1), 1e-15) / max(Omega_val, 1e-15), 5000.0)
-        γ[i] = min(ReL^2, coeffs.Ccrit) / coeffs.Ccrit
-
-        # kl equation setup
-        PkL[i] = sqrt(S2_val) * η * kl_i * ReUpsilon^(-1.30) * ReLambda_val^0.5
-        DkLf[i] = 2.0 * nu_i / (y_i^2)
-        nueffkLS[i] = nu_i + coeffs.σkL * sqrt(kl_i) * y_i
+        @inbounds γ[i] = _γ(nu[i], kl[i], y[i], S2[i], normU[i], ReΛ[i], Ω[i], η, Ccrit)
     end
+    correct_boundaries!(region, klf, kl)
+    interpolate!(νkL)
+    solve!(kl_eqn)
 
-    interpolate!(nueffkL, nueffkLS)
-    # Boundary faces use the boundary values of kl, k and omega (gamma from the owner cell), not the
-    # nut boundary conditions: a low-Re wall has nut = 0, which would remove the viscous wall flux.
-    correct_boundaries!(klf, kl, boundaries.kl, time, config)
-    foreach_face(boundary_cellsID) do fID
-        cID = boundary_cellsID[fID]
-        nueffkL[fID] = nuf[fID] + coeffs.σkL * sqrt(max(klf[fID], 0.0)) * y[cID]
-    end
-
-    kl_res = solve!(kl_eqn).initial_residual
-
-    # Calculate Gradients for Cross-Diffusion  
     grad!(∇ω)
     grad!(∇k)
-    inner_product!(dkdomegadx, ∇k, ∇ω, config)
+    correct_boundaries!(region, kf, k)
+    correct_boundaries!(region, omegaf, omega)
+    interpolate!(νω)
+    solve!(ω_eqn)
 
-    # Setup and Solve omega Equation
-    foreach_cell(omega) do i
-        omega_i = omega[i] 
-        safe_omega = max(omega_i, 1e-15)
-        
-        Pω[i] = coeffs.Cω1 * Pk[i] # production
-        Pω[i] -= (2.0/3.0) * coeffs.Cω1 * divU[i] * omega_i # desctruction
-        Dωf[i] = coeffs.Cω2 * omega_i # dissipation
-        nueffωS[i] = nu[i] + coeffs.σω * γ[i] * (k[i] / safe_omega) # diffusion (Medina et al. 2018, Eq. 23)
-        dkdomegadx[i] = max((coeffs.σd / (safe_omega^2)) * dkdomegadx[i], 0.0) # x-diffusion
+    foreach_cell(Pk) do i
+        @inbounds Pk[i] = _Pk(k[i], omega[i], nu[i], γ[i], S2[i], divU[i], Cmu, Cv)
     end
-
-    interpolate!(nueffω, nueffωS)
-    correct_boundaries!(kf, k, boundaries.k, time, config)
-    correct_boundaries!(omegaf, omega, boundaries.omega, time, config)
-    foreach_face(boundary_cellsID) do fID
-        cID = boundary_cellsID[fID]
-        nueffω[fID] = nuf[fID] + coeffs.σω * γ[cID] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
-    end
-
-    ω_res = solve!(ω_eqn).initial_residual
-
-    # Calculate fv and setup k equation (fused)
-    foreach_cell(k) do i
-        omega_i = omega[i]
-        gamma_val = γ[i]
-        safe_omega = max(omega_i, 1e-15)
-        safe_k = max(k[i], 1e-15)
-        safe_nu = max(nu[i], 1e-15)
-
-        # fv calculation
-        fv_val = 1.0 - exp(-sqrt(safe_k / (safe_nu * safe_omega)) / coeffs.Cv)
-
-        # Production with limiter
-        Pk_unlimited = fv_val * (safe_k / safe_omega) * Pk[i] * gamma_val
-        Pk_limited = min(Pk_unlimited, 20.0 * coeffs.Cμ * safe_k * omega_i)
-        Pk[i] = Pk_limited - (2.0/3.0) * divU[i] * k[i]
-
-        # Destruction
-        Dkf[i] = coeffs.Cμ * gamma_val * omega_i
-
-        # Diffusion
-        nueffkS[i] = nu[i] + coeffs.σk * gamma_val * (safe_k / safe_omega) # Medina et al. 2018, Eq. 22
-    end
-
-    interpolate!(nueffk, nueffkS)
-    correct_boundaries!(omegaf, omega, boundaries.omega, time, config) # omega was just solved
-    foreach_face(boundary_cellsID) do fID
-        cID = boundary_cellsID[fID]
-        nueffk[fID] = nuf[fID] + coeffs.σk * γ[cID] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
-    end
-    correct_production!(Pk, boundaries.k, model, S.gradU, config, wall_scratch)
-
-    k_res = solve!(k_eqn).initial_residual
-
-    _lke_eddy_viscosity!(rans, model, time, config)
-
-    # Update Residuals and Convergence Status 
-    residuals = ((:k, k_res),(:kl, kl_res),(:omega, ω_res))
-    k_converged  = k_res  < solvers.k.convergence
-    kl_converged = kl_res < solvers.kl.convergence
-    ω_converged  = ω_res  < solvers.omega.convergence
-    converged = k_converged && kl_converged && ω_converged
-    state.residuals = residuals
-    state.converged = converged
-    
-    return nothing
+    correct_boundaries!(region, omegaf, omega) # omega was just solved
+    interpolate!(νk)
+    solve!(k_eqn)
+    eddy_viscosity!(model)
 end
 
-# strain rate, vorticity, production and velocity magnitude of the current velocity
-function _lke_flow_quantities!(rans::KOmegaLKEModel, model, S, time, config)
-    (; y) = model.turbulence
-    (; nu) = model.fluid
-    (; U, gradU) = S
-    (; Ω, normU, divU, S2, ReLambda) = rans
-    (; Pk) = rans.work
-    kMin = eps()
-    foreach_cell(model.turbulence.k) do i
-        g = gradU[i]
+derived!(model::Bound{<:KOmegaLKE}) = eddy_viscosity!(model)
 
-        # Velocity divergence
-        divU_val = tr(g)
-        divU[i] = divU_val
-
-        # Calculate strain rate, vorticity & production
-        S_dev = 0.5*(g + g') - divU_val/3*I # Dev(S)
-        S2[i] = 2.0 * sum(S_dev.^2) # S2 = 2*magSqr(dev(symm(gradU)))
-        Ω[i] = sqrt(2.0 * sum((0.5*(g - g')).^2)) # Omega = sqrt(2)*mag(skew(gradU))
-        # g .* 2*S_dev parses as (g .* 2)*S_dev, a matrix product; the double contraction needs the brackets
-        Pk[i] = 2.0*sum(g .* S_dev) # Pk = gradU && dev(twoSymm(gradU))
-
-        # Calculate velocity magnitude
-        u = U[i]
-        normU[i] = sqrt(u[1]^2 + u[2]^2 + u[3]^2)
-
-        # Cache ReLambda (used in gamma, kl, and nut loops)
-        ReLambda[i] = max(normU[i], sqrt(kMin)) * y[i] / nu[i]
-    end
-end
-
-# laminar and turbulent eddy viscosities from k, omega and kl
-function _lke_eddy_viscosity!(rans::KOmegaLKEModel, model, time, config)
-    (; k, omega, kl, nut, y, nutf, coeffs) = model.turbulence
-    (; nu) = model.fluid
-    (; nuL, nuts, Ω, normU, S2, ReLambda, wall_scratch) = rans
-    boundaries = config.boundaries
-    η = coeffs.η
+# laminar plus turbulent eddy viscosity from k, omega and kl
+function eddy_viscosity!(model::Bound{<:KOmegaLKE})
+    (; k, omega, kl, nut, y, nu, Ω, normU, S2, ReΛ, η) = model
+    (; CSS) = model.params
+    TF = eltype(nut.values)
+    ϵ = TF(1e-15)
     foreach_cell(nut) do i
-        kl_i = kl[i]
-        nu_i = nu[i]
-        y_i = y[i]
-        S2_val = S2[i]
-        normU_i = normU[i]
-        safe_omega = max(omega[i], 1e-15)
-        safe_k = max(k[i], 1e-15)
-        
-        # Calculate nutL
-        ReLambda_val = ReLambda[i]
-        ReUpsilon = sqrt(sqrt(2.0 * nu_i^2 * kl_i / (y_i^2))) * y_i / nu_i
-        PkL_val = sqrt(S2_val) * η * kl_i * ReUpsilon^(-1.30) * ReLambda_val^0.5
-        nuL_val = PkL_val / max(S2_val, (normU_i/y_i)^2)
-        nuL[i] = nuL_val
-        
-        # Calculate fSS
-        fSS = exp(-(coeffs.CSS * nu_i * Ω[i] / safe_k)^2)
-        
-        # Turbulent eddy viscosity
-        nuts_val = fSS * (safe_k / safe_omega)
-        nuts[i] = nuts_val
-        
-        # Total eddy viscosity
-        nut[i] = nuts_val + nuL_val
+        @inbounds begin
+            νL = _νL(_PkL(S2[i], η, nu[i], kl[i], y[i], ReΛ[i]), S2[i], normU[i], y[i])
+            fSS = exp(-(CSS*nu[i]*Ω[i]/max(k[i], ϵ))^2)
+            nut[i] = fSS*(max(k[i], ϵ)/max(omega[i], ϵ)) + νL
+        end
     end
-
-    interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, boundaries.nut, model, config, wall_scratch)
-end
-
-function eddy_viscosity!(rans::KOmegaLKEModel, model::Physics, S, time, config)
-    _lke_flow_quantities!(rans, model, S, time, config)
-    _lke_eddy_viscosity!(rans, model, time, config)
-end
-
-# Specialise VTK writer
-function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu<:KOmegaLKE,E,D,BI}
-    args = (
-        ("U", model.momentum.U), 
-        ("p", model.momentum.p),
-        ("k", model.turbulence.k),
-        ("omega", model.turbulence.omega),
-        ("kl", model.turbulence.kl),
-        ("nut", model.turbulence.nut),
-        ("y", model.turbulence.y)
-    )
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
+    interpolate!(model.nutface)
 end

@@ -3,8 +3,8 @@ export ScalarFloat, ConstantScalar, ConstantVector
 export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField
-export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr
-export _mesh
+export NodeScalarField, NodeVectorField, NodeTensorField
+export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr
 export initialise!
 
 struct ScalarFloat{DTYPE}
@@ -53,32 +53,31 @@ ConstantVector(value::Nothing) = nothing
 
 # FIELDS 
 """
-    struct ScalarField{VF,M,BC} <: AbstractScalarField
-        values::VF  # scalar values at cell centre
-        mesh::M     # reference to mesh
-        BCs::BC     # store user-provided boundary conditions
-    end
+    ScalarField(mesh)
+
+Values at the cell centres of `mesh`, on its backend and in its precision. The field holds its values only:
+operations take the mesh from the region or the bound object (`Grad`, `Equation`, ...) they act through.
 """
-struct ScalarField{VF,M} <: AbstractScalarField
-    values::VF  # scalar values at cell centre
-    mesh::M     # reference to mesh
+struct ScalarField{VF} <: AbstractScalarField
+    values::VF
 end
 Adapt.@adapt_structure ScalarField
-ScalarField(mesh::AbstractMesh) = ScalarField(_zeros(mesh, length(mesh.cells)), mesh)
+ScalarField(mesh::AbstractMesh) = ScalarField(_zeros(mesh, length(mesh.cells)))
 
 _zeros(mesh, n) = KernelAbstractions.zeros(_get_backend(mesh), value_type(mesh), n)
 
-# components of vector and tensor fields hold no mesh: adapt would copy it once per component
-_cell_component(mesh) = ScalarField(_zeros(mesh, length(mesh.cells)), ())
-_face_component(mesh) = FaceScalarField(_zeros(mesh, length(mesh.faces)), ())
-
-struct FaceScalarField{VF,M} <: AbstractScalarField
+struct FaceScalarField{VF} <: AbstractScalarField
     values::VF
-    mesh::M
 end
 Adapt.@adapt_structure FaceScalarField
+FaceScalarField(mesh::AbstractMesh) = FaceScalarField(_zeros(mesh, length(mesh.faces)))
 
-FaceScalarField(mesh::AbstractMesh) = FaceScalarField(_zeros(mesh, length(mesh.faces)), mesh)
+# values at the mesh nodes, as made by `node(φ)`
+struct NodeScalarField{VF} <: AbstractScalarField
+    values::VF
+end
+Adapt.@adapt_structure NodeScalarField
+NodeScalarField(mesh::AbstractMesh) = NodeScalarField(_zeros(mesh, length(mesh.nodes)))
 
 Base.getindex(s::AbstractScalarField, i::I) where I<:Integer = begin
     s.values[i]
@@ -93,46 +92,33 @@ KA.get_backend(s::AbstractScalarField) = KA.get_backend(s.values)
 # VECTOR FIELD IMPLEMENTATION
 
 """
-    struct VectorField{S1<:ScalarField,S2,S3,M,BC} <: AbstractVectorField
-        x::S1   # x-component is itself a `ScalarField`
-        y::S2   # y-component is itself a `ScalarField`
-        z::S3   # z-component is itself a `ScalarField`
-        mesh::M
-        BCs::BC
-    end
+    VectorField(mesh)
+
+Cell-centre vectors of `mesh` as three `ScalarField` components `x`, `y`, `z`; the field holds no mesh.
 """
-struct VectorField{S1<:ScalarField,S2,S3,M} <: AbstractVectorField
+struct VectorField{S1<:ScalarField,S2,S3} <: AbstractVectorField
     x::S1
     y::S2
     z::S3
-    mesh::M
-    # BCs::BC
 end
 Adapt.@adapt_structure VectorField
+VectorField(mesh::AbstractMesh) = VectorField(ntuple(_ -> ScalarField(mesh), 3)...)
 
-VectorField(mesh::AbstractMesh) = begin
-    VectorField(
-        _cell_component(mesh),
-        _cell_component(mesh), 
-        _cell_component(mesh), 
-        mesh,
-        )
-end
-
-struct FaceVectorField{S1<:FaceScalarField,S2,S3,M} <: AbstractVectorField
+struct FaceVectorField{S1<:FaceScalarField,S2,S3} <: AbstractVectorField
     x::S1
     y::S2
     z::S3
-    mesh::M
 end
 Adapt.@adapt_structure FaceVectorField
-FaceVectorField(mesh::AbstractMesh) = begin
-    FaceVectorField(
-        _face_component(mesh),
-        _face_component(mesh), 
-        _face_component(mesh),
-        mesh)
+FaceVectorField(mesh::AbstractMesh) = FaceVectorField(ntuple(_ -> FaceScalarField(mesh), 3)...)
+
+struct NodeVectorField{S1<:NodeScalarField,S2,S3} <: AbstractVectorField
+    x::S1
+    y::S2
+    z::S3
 end
+Adapt.@adapt_structure NodeVectorField
+NodeVectorField(mesh::AbstractMesh) = NodeVectorField(ntuple(_ -> NodeScalarField(mesh), 3)...)
 
 Base.getindex(v::AbstractVectorField, i::Integer) = @inbounds SVector{3}(v.x[i], v.y[i], v.z[i])
 Base.setindex!(v::AbstractVectorField, vec::SVector{3, T}, i::Integer) where T= begin
@@ -159,7 +145,6 @@ Base.getindex(vec::Sqr{N,Field}, i::I) where {N,Field<:AbstractVectorField,I<:In
     vi = vec.parent[i]
     vec.scale*vi*vi'
 end
-_mesh(field::Sqr) = _mesh(field.parent)
 
 struct MagSqr{N,T<:AbstractField} <: AbstractScalarField
     scale::N
@@ -174,54 +159,57 @@ Base.getindex(vec::MagSqr{N,Field}, i::I) where {N,Field<:AbstractField,I<:Integ
     vi = vec.parent[i]
     vec.scale*vi⋅vi
 end
-_mesh(field::MagSqr) = _mesh(field.parent)
+
+"""
+    Pointwise(f, fields...)
+
+A scalar field defined pointwise, `p[i] = f(fields[1][i], fields[2][i], ...)`, evaluated where it is read
+(an equation's assembly, an interpolation) and never stored: the coefficient of a term that is a formula
+of other fields. `f` captures numbers only; every field it reads is in `fields`.
+"""
+struct Pointwise{F,A<:Tuple} <: AbstractScalarField
+    f::F
+    fields::A
+end
+Adapt.@adapt_structure Pointwise
+Pointwise(f, fields...) = Pointwise(f, fields)
+Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(map(a -> a[i], p.fields)...)
+Base.length(p::Pointwise) = length(_carrier(p))
+# the first operand with a value per index (a constant has one)
+_carrier(p::Pointwise) = p.fields[findfirst(a -> !(a isa Union{ConstantScalar,ConstantVector}), p.fields)]
 
 # TENSORFIELD IMPLEMENTATION
 
-struct TensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9,M} <: AbstractTensorField
+struct TensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
     xx::S1
     xy::S2
-    xz::S3 
-    yx::S4 
-    yy::S5 
-    yz::S6 
-    zx::S7 
+    xz::S3
+    yx::S4
+    yy::S5
+    yz::S6
+    zx::S7
     zy::S8
     zz::S9
-    mesh::M
 end
 Adapt.@adapt_structure TensorField
-TensorField(mesh::AbstractMesh) = begin
-    TensorField(
-        _cell_component(mesh),
-        _cell_component(mesh),
-        _cell_component(mesh),
-        _cell_component(mesh),
-        _cell_component(mesh),
-        _cell_component(mesh),
-        _cell_component(mesh),
-        _cell_component(mesh),
-        _cell_component(mesh),
-        mesh
-    )
-end
+TensorField(mesh::AbstractMesh) = TensorField(ntuple(_ -> ScalarField(mesh), 9)...)
 
-Base.@propagate_inbounds Base.getindex(T::TensorField, i::Integer) = begin
-    Tf = eltype(T.xx.values)
-    SMatrix{3,3,Tf,9}(
-        T.xx[i],
-        T.yx[i],
-        T.zx[i],
-        T.xy[i],
-        T.yy[i],
-        T.zy[i],
-        T.xz[i],
-        T.yz[i],
-        T.zz[i],
-        )
+struct NodeTensorField{S1<:NodeScalarField,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
+    xx::S1
+    xy::S2
+    xz::S3
+    yx::S4
+    yy::S5
+    yz::S6
+    zx::S7
+    zy::S8
+    zz::S9
 end
+Adapt.@adapt_structure NodeTensorField
+NodeTensorField(mesh::AbstractMesh) = NodeTensorField(ntuple(_ -> NodeScalarField(mesh), 9)...)
 
-Base.@propagate_inbounds Base.setindex!(T::TensorField, t::SMatrix{3,3,F,9}, i::Integer) where F = begin
+
+Base.@propagate_inbounds Base.setindex!(T::Union{TensorField,NodeTensorField}, t::SMatrix{3,3,F,9}, i::Integer) where F = begin
     T.xx[i] = t[1,1]
     T.yx[i] = t[2,1]
     T.zx[i] = t[3,1]
@@ -236,52 +224,54 @@ end
 Base.length(t::AbstractTensorField) = length(t.xx)
 Base.eachindex(t::AbstractTensorField) = eachindex(t.xx)
 KA.get_backend(t::AbstractTensorField) = KA.get_backend(t.xx)
-_mesh(field::AbstractField) = field.mesh # catch all accessor to mesh
 
 value_type(f::ConstantScalar) = typeof(f.values)
 value_type(f::ConstantVector) = typeof(f.x)
-value_type(f::Union{ScalarField,FaceScalarField}) = value_type(f.values)
-value_type(f::Union{VectorField,FaceVectorField}) = value_type(f.x)
+value_type(f::Union{ScalarField,FaceScalarField,NodeScalarField}) = value_type(f.values)
+value_type(f::Union{VectorField,FaceVectorField,NodeVectorField}) = value_type(f.x)
 value_type(f::AbstractTensorField) = value_type(f.xx)
 
-#Symmetric tensor 
-struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9,M} <: AbstractTensorField
+# where the values of a field live, read by the writers and describe; face fields have no MeshLocation yet
+location(::AbstractField) = AtCell()
+location(::Union{NodeScalarField,NodeVectorField,NodeTensorField}) = AtNode()
+location(::Union{FaceScalarField,FaceVectorField}) = nothing
+
+# symmetric tensor: yx, zx and zy are the xy, xz and yz components themselves
+struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
     xx::S1
     xy::S2
-    xz::S3 
-    yx::S4 
-    yy::S5 
-    yz::S6 
-    zx::S7 
+    xz::S3
+    yx::S4
+    yy::S5
+    yz::S6
+    zx::S7
     zy::S8
     zz::S9
-    mesh::M
 end
-function Adapt.adapt_structure(to, S::SymmetricTensorField)
-    xx = Adapt.adapt(to, S.xx)
-    xy = Adapt.adapt(to, S.xy)
-    xz = Adapt.adapt(to, S.xz)
-    yy = Adapt.adapt(to, S.yy)
-    yz = Adapt.adapt(to, S.yz)
-    zz = Adapt.adapt(to, S.zz)
-    mesh = Adapt.adapt(to, S.mesh)
-    return SymmetricTensorField(xx, xy, xz, xy, yy, yz, xz, yz, zz, mesh)
-end
-# Adapt.@adapt_structure SymmetricTensorField
+_symmetric(xx, xy, xz, yy, yz, zz) = SymmetricTensorField(xx, xy, xz, xy, yy, yz, xz, yz, zz)
+Adapt.adapt_structure(to, S::SymmetricTensorField) =
+    _symmetric(adapt(to, S.xx), adapt(to, S.xy), adapt(to, S.xz), adapt(to, S.yy), adapt(to, S.yz), adapt(to, S.zz))
+SymmetricTensorField(mesh::AbstractMesh) = _symmetric(ntuple(_ -> ScalarField(mesh), 6)...)
 
-SymmetricTensorField(mesh::AbstractMesh) = begin
-    xx = _cell_component(mesh)
-    xy = _cell_component(mesh)
-    xz = _cell_component(mesh)
-    yy = _cell_component(mesh)
-    yz = _cell_component(mesh)
-    zz = _cell_component(mesh)
+const _ComponentField = Union{VectorField,FaceVectorField,NodeVectorField,TensorField,NodeTensorField}
+# the zero field of the kind, size and backend of `f`
+Base.zero(f::F) where F<:Union{ScalarField,FaceScalarField,NodeScalarField} = F.name.wrapper(zero(f.values))
+Base.zero(f::F) where F<:_ComponentField = F.name.wrapper(map(c -> zero(getfield(f, c)), fieldnames(F))...)
+Base.zero(S::SymmetricTensorField) = _symmetric(map(c -> zero(getfield(S, c)), (:xx, :xy, :xz, :yy, :yz, :zz))...)
 
-    #symmetric components
-    yx = xy
-    zx = xz 
-    zy = yz
-    SymmetricTensorField(xx,xy,xz,yx,yy,yz,zx,zy,zz,mesh)
+Base.@propagate_inbounds Base.getindex(T::Union{TensorField,SymmetricTensorField,NodeTensorField}, i::Integer) = begin
+    Tf = eltype(T.xx.values)
+    SMatrix{3,3,Tf,9}(
+        T.xx[i],
+        T.yx[i],
+        T.zx[i],
+        T.xy[i],
+        T.yy[i],
+        T.zy[i],
+        T.xz[i],
+        T.yz[i],
+        T.zz[i],
+        )
 end
 
 
@@ -292,6 +282,8 @@ struct T{F<:AbstractField} # Needs to be abstractTensor type
     parent::F
 end
 Adapt.@adapt_structure T
+# `transpose(gradU)` frees `T` for temperature at 0.8.0 (B11)
+Base.transpose(t::AbstractTensorField) = T(t)
 Base.@propagate_inbounds Base.getindex(t::T{F}, i::Integer) where F<:TensorField = begin # type calls need sorting
     T = t.parent
     Tf = eltype(T.xx.values)
@@ -313,7 +305,6 @@ struct Vorticity{TU, GT} <: AbstractTensorField
     gradU::GT 
 end
 Adapt.Adapt.@adapt_structure Vorticity
-_mesh(field::Vorticity) = _mesh(field.U)
 
 Base.getindex(S::Vorticity, i::I) where {I<:Integer} = begin
     gradi = S.gradU[i]
@@ -326,35 +317,46 @@ struct StrainRate{G, GT, TU} <: AbstractTensorField
     U::TU
 end
 Adapt.@adapt_structure StrainRate
-_mesh(field::StrainRate) = _mesh(field.U)
 
-Base.getindex(S::StrainRate, i::I) where {I<:Integer} = begin
-    gradi = S.gradU[i]
-    (gradi + gradi')/2
-end
+Base.getindex(S::StrainRate, i::I) where {I<:Integer} = symm(S.gradU[i])
 
 struct Dev{T<:AbstractTensorField} <: AbstractTensorField
     parent::T 
 end
 Adapt.@adapt_structure Dev 
 
-Base.getindex(T::Dev{Tensor}, i::Idx) where {Tensor<:AbstractTensorField,Idx<:Integer} = begin
-    Ti = T.parent[i]
-    Ti - eltype(Ti)(1/3)*tr(Ti)*I
-end
+Base.getindex(T::Dev{Tensor}, i::Idx) where {Tensor<:AbstractTensorField,Idx<:Integer} = dev(T.parent[i])
 
-_mesh(field::Dev) = _mesh(field.parent)
 
-# A - (2/3) tr(A) I of any cell tensor `parent` (e.g. `T(gradU)`), evaluated on access
+# dev2 of any cell tensor `parent` (e.g. `transpose(gradU)`), evaluated on access
 struct Dev2{T}
     parent::T
 end
 Adapt.@adapt_structure Dev2
 
-@inline Base.getindex(T::Dev2, i::Integer) = begin
-    Ti = T.parent[i]
-    Ti - eltype(Ti)(2)/3*tr(Ti)*I
-end
+@inline Base.getindex(T::Dev2, i::Integer) = dev2(T.parent[i])
+
+"""
+    dev(A)
+    dev2(A)
+
+Deviatoric part of a tensor, `A - ⅓ tr(A) I`, and its compressible-stress form `A - ⅔ tr(A) I`, in the
+precision of `A`.
+"""
+@inline dev(A) = A - eltype(A)(1/3)*tr(A)*I
+@inline dev2(A) = A - eltype(A)(2)/3*tr(A)*I
+
+"""
+    symm(A)
+    skew(A)
+    magsqr(A)
+
+Symmetric and skew-symmetric parts of a tensor, `(A + Aᵀ)/2` and `(A - Aᵀ)/2`, and its squared magnitude
+`A:A`, in the precision of `A`.
+"""
+@inline symm(A) = (A + A')/2
+@inline skew(A) = (A - A')/2
+@inline magsqr(A) = sum(A .* A)
 
 # Initialise Scalar and Vector fields
 """
@@ -380,7 +382,7 @@ initialise!(mymodel.momentum.p, 1.25)
 ```
 
 
-`initialise!` also accepts a functions arguments and initialises a field by evaluating the function at each cell centre. The function should have the signature `f(x, y, z)` and it must return either a scalar or an SVector type (requirement to work on GPUs)
+`initialise!(mesh, field, f)` initialises a field by evaluating the function `f` at each cell centre of `mesh`. The function should have the signature `f(x, y, z)` and it must return either a scalar or an SVector type (requirement to work on GPUs)
 """
 function initialise!(field, value) # dummy function for documentation
     throw("Arguments provided for field are not of type ScalarField nor VectorField")
@@ -418,20 +420,26 @@ function initialise!(v::FaceVectorField, value::AbstractVector)
     nothing
 end
 
-function initialise!(s::ScalarField, func::Func) where Func<:Function
-    cells = s.mesh.cells
-    foreach_cell(s) do i
+# the function `f(x, y, z)` evaluated at the cell centres of `mesh`
+function initialise!(mesh::AbstractMesh, φ::Union{ScalarField,VectorField}, func::Func) where Func<:Function
+    cells = mesh.cells
+    foreach_cell(φ) do i
         @inbounds c = cells[i].centre
-        @inbounds s[i] = func(c[1], c[2], c[3])
+        @inbounds φ[i] = func(c[1], c[2], c[3])
     end
     nothing
 end
 
-function initialise!(v::VectorField, func::Func) where Func<:Function
-    cells = v.mesh.cells
-    foreach_cell(v) do i
-        @inbounds c = cells[i].centre
-        @inbounds v[i] = func(c[1], c[2], c[3]) # func must return an SVector
-    end
-    nothing
-end
+# NEW SECTION: ghost exchange
+
+export exchange!
+
+"""
+    exchange!(mesh, φ)
+
+Fills the ghost cells of `φ` with their owners' values on a distributed `mesh` (or the mesh of a
+region); does nothing on a serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one
+message. Framework operations exchange their results themselves; call it only after a hand-written
+kernel that fills a field on owned cells and is followed by a read of neighbour values.
+"""
+@inline exchange!(::Union{Mesh2,Mesh3}, x) = nothing

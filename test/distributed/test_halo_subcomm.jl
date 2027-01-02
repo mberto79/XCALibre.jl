@@ -20,7 +20,7 @@ ref_mean = MPI.bcast(srank == 0 ? sum(f(c.centre...) for c ∈ gmesh.cells) / le
 
 @testset "sub-communicator halo (world rank $wrank, size $(MPI.Comm_size(sub)))" begin
     phi = DistributedScalarField(dm; comm=sub)
-    initialise!(phi, (x, y, z) -> f(x, y, z))
+    initialise!(dm, phi, (x, y, z) -> f(x, y, z))
     phi.field.values[ghosts] .= NaN
     exchange!(phi)
     @test all(phi.field[i] === f(dm.mesh.cells[i].centre...) for i ∈ ghosts)

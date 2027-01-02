@@ -4,7 +4,7 @@ export green_gauss!
 
 function green_gauss!(grad::Grad{S,F,R,I,M}, phif, config) where {S,F,R<:VectorField,I,M}
     (; x, y, z) = grad.result
-    mesh = phif.mesh
+    (; mesh) = grad
     (; faces, cells, cell_faces, cell_nsign) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_green_gauss!, length(x), x, y, z, phif, faces, cells, cell_faces, cell_nsign)
@@ -77,7 +77,7 @@ function green_gauss!(
     grad::Grad{S,F,R,I,M}, psif, config) where {S,F,R<:TensorField,I,M}
 
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = grad.result
-    mesh = psif.mesh
+    (; mesh) = grad
     (; faces, cells, cell_faces, cell_nsign) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_green_gauss_vector!, length(xx), xx, xy, xz, yx, yy, yz, zx, zy, zz, psif,

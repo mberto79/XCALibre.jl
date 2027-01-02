@@ -1,36 +1,32 @@
 export Periodic, PeriodicParent, PeriodicConnectivity
 export construct_periodic
 export LinearTransform
-import XCALibre.ModelFramework._extend_matrix
+import XCALibre.ModelFramework: _extend_matrix, couples_cells
 
 abstract type AbstractPeriodic <: AbstractPhysicalConstraint end
 
 
 """
-    struct Periodic{I,V,R<:UnitRange} <: AbstractPhysicalConstraint
-        ID::I
+    struct Periodic{P,V} <: AbstractPhysicalConstraint
+        patch::P
         value::V
     end
 
 Implicit implementation of `Periodic` boundary condition. Note that to apply this condition two periodic patch pairs need to be constructed using the function `construct_periodic`. The implementation currently requires conformant patch pairs.
 
 ### Fields
-- `ID` is the name of the boundary given as a symbol (e.g. :inlet). Internally it gets replaced with the boundary index ID
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `value` tuple containing information needed to apply this boundary
 """
-struct Periodic{I,V,R<:UnitRange} <: AbstractPeriodic
-    ID::I 
+struct Periodic{P,V} <: AbstractPeriodic
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure Periodic
 
-struct PeriodicParent{I,V,R<:UnitRange} <: AbstractPeriodic
-    ID::I 
+struct PeriodicParent{P,V} <: AbstractPeriodic
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure PeriodicParent
 
 @kwdef struct PeriodicValue{I<:Integer,T,VI,B}
     patchID::I
@@ -79,7 +75,7 @@ Function for construction of periodic boundary conditions.
 ### Output
 - periodic::Tuple - tuple containing boundary definitions for `patch1` and `patch2` i.e. (periodic1, periodic2). The fields of `periodic1` and `periodic2` are 
 
-    - `ID` -- Index to access boundary information in mesh object
+    - `patch` -- the patch name
     - `value` represents a `PeriodicValue` struct with the following fields:
         - patchID -- boundary/patch ID
         - transform -- stores information to apply the patch pair matching e.g. LinearTransform.
@@ -217,6 +213,10 @@ function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1
     return (periodic1, periodic2)
 end
 
+# keeps its own matrix bodies until stage 12 gives periodic pairs connections
+@inline boundary_law(::AbstractPeriodic, face, data, step) = nothing
+
+couples_cells(::PeriodicParent) = true
 _extend_matrix(BC::PeriodicParent, mesh,  i, j) = begin
     i_ext, j_ext = periodic_matrix_connectivity(BC, mesh)
     return [i; i_ext], [j; j_ext]
@@ -229,7 +229,7 @@ function periodic_matrix_connectivity(BC::PeriodicParent, mesh)
     BC_cpu = adapt(CPU(), BC)
     faces_cpu = adapt(CPU(), faces)
     boundaries_cpu = adapt(CPU(), boundaries)
-    BC1 = boundaries_cpu[BC.ID].IDs_range
+    BC1 = boundaries_cpu[patch_index(BC)].IDs_range
 
     fmap1 = BC_cpu.value.face_map
     i = zeros(_get_int(mesh), 2*length(fmap1))
@@ -256,7 +256,7 @@ end
 
 # NEW SECTION: connection data
 
-connection(bc::PeriodicParent) = (bc.IDs_range, bc.value.face_map, bc.value.transform)
+connection(bc::PeriodicParent) = (patch_faces(bc), bc.value.face_map, bc.value.transform)
 is_connection(::AbstractPeriodic) = true
 
 # |E_f| and the cell distance Δ of a face pair, as in the periodic Laplacian
@@ -333,6 +333,31 @@ end
     _periodic_row!(bc, nzval, rowptr, colval, cellID, fP, cP, cC, gamma, -gamma)
 end
 
+# explicit fluxes at a pair: the transpose stress of the pair's interior face; no non-orthogonal correction
+# until connections (stage 12)
+@inline function (bc::Union{PeriodicParent,Periodic})(
+    term::Operator{F,P,I,Laplacian{Linear},<:Tuple{Any,Vararg}}, colval, rowptr, nzval, cellID, zcellID,
+    cells::AbstractVector{<:Cell{TF}}, faces, fID, i, component, time
+    ) where {F,P,I,TF}
+    implicit = Operator(term.flux, term.phi, term.sign, term.type)
+    ap, bp = bc(implicit, colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)
+    ap, _explicit_rhs(bp, _explicit_sum(term.grad, term, bc, cells, faces, cellID, fID, i), term.sign, component)
+end
+
+@inline explicit_flux(::NonOrthogonal, t, bc::Union{PeriodicParent,Periodic}, cells, faces, cID, fID, i) = nothing
+
+# Γ of the parent face, the product interpolated with face-distance weights: both faces take the same face tensor
+@inline function explicit_flux(
+    p::TransposeStress, t, bc::Union{PeriodicParent,Periodic}, cells::AbstractVector{<:Cell{TF}}, faces, cID, fID, i) where TF
+    pfID = bc.value.face_map[i]
+    pcID = faces.ownerCells[pfID][1]
+    delta, pdelta = faces.delta[fID], faces.delta[pfID]
+    w = pdelta/(delta + pdelta) # share of the owner cell
+    fP = bc isa PeriodicParent ? fID : pfID
+    μT = _stress_product(p.cell, t.flux, fP, cID, pcID, w, dev2(p.grad[cID]'), dev2(p.grad[pcID]'))
+    (μT*faces.normal[fID])*faces.area[fID]
+end
+
 @define_boundary Union{PeriodicParent,Periodic} Divergence{Linear} begin
     fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
     w, wn = _periodic_weights(bc, cells, faces, fP, cP, cC)
@@ -399,3 +424,4 @@ end
 @define_boundary Union{PeriodicParent,Periodic} Si begin
     0.0, 0.0
 end
+carries_shear(::AbstractPeriodic) = false

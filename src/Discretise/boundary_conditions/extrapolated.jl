@@ -9,61 +9,11 @@ This boundary condition extrapolates the face value using the interior cell valu
 # Example
     Extrapolated(:outlet)
 """
-struct Extrapolated{I,V,R<:UnitRange} <: AbstractNeumann
-    ID::I 
+struct Extrapolated{P,V} <: AbstractNeumann
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure Extrapolated
 
 Extrapolated(name::Symbol) = Extrapolated(name , 0)
 
-@define_boundary Extrapolated Laplacian{Linear} begin
-    # Flux reconstruction must reuse this assembly-time owner value.
-    phi = term.phi
-    values = get_values(phi, component)
-    J = term.flux[fID]
-    area, delta = faces.area[fID], faces.delta[fID]
-    flux = -J*area/delta
-    ap = term.sign*flux
-    ap, ap*values[cellID]
-end
-
-@define_boundary Extrapolated Divergence{Linear} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux) 
-    ap, 0.0 # original
-
-    # phi = term.phi 
-    # values = get_values(phi, component)
-    # 0.0, -ap*values[cellID] # try this
-end
-
-@define_boundary Extrapolated Divergence{Upwind} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux) 
-    ap, 0.0 # original
-
-    # phi = term.phi 
-    # values = get_values(phi, component)
-    # 0.0, -ap*values[cellID] # try this
-end
-
-@define_boundary Extrapolated Divergence{LUST} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux) 
-    ap, 0.0 # original
-
-    # phi = term.phi 
-    # values = get_values(phi, component)
-    # 0.0, -ap*values[cellID] # try this
-end
-
-# Bounded: upwind (ap,0) minus ap on diagonal -> (0,0)
-@define_boundary Extrapolated Divergence{BoundedUpwind} begin
-    0.0, 0.0
-end
-
-@define_boundary Extrapolated Si begin
-    0.0, 0.0
-end
+@inline boundary_law(bc::Extrapolated, face, data, step) = LaggedValue()

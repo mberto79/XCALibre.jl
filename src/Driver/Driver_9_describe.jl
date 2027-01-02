@@ -1,0 +1,163 @@
+export describe
+
+# NEW SECTION. A simulation as data
+
+"""
+    describe(sim::Simulation)
+
+`sim` as plain data (fields of numbers, strings, tuples and vectors, read as from a `NamedTuple`;
+`show` prints it as a summary): package version and commit, Julia version, backend, threads and
+ranks; the mesh; the models, algorithm, schemes, solvers and boundary conditions with their
+parameters; each field with its type, location (`"cell"`, `"node"`, `"face"` or `"uniform"`), the equation that
+solves it (`solved`, `nothing` for a derived field), the bounds that equation keeps, whether it is
+written, and its smallest and largest value now; the bound equations, the monitors and the run
+settings (runtime, stops, output, checkpoints, restart, the case directory relative to the working
+directory). Works before `run!`. A run with output on writes it at its start as `case.json` in the
+case directory. Collective on a distributed mesh: call it on every rank.
+
+    describe(T::Type)
+
+An extension point (`describe(AbstractMonitor)`) or one of its kinds (`describe(Probe)`): its fields
+with their types and defaults, constructor keywords and the contract functions, required and
+optional, with those the kind defines itself. `XCALibre.components()` lists the kinds.
+"""
+function describe(sim::Simulation)
+    r = sim.region
+    m = _mesh(sim)
+    n = r.numerics
+    written = Set(first.(r.output))
+    Description((; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
+        backend=sim.hardware === nothing ? "CPU" : string(nameof(typeof(sim.hardware.backend))),
+        threads=Threads.nthreads(), ranks=n_ranks(m),
+        mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),
+        models=_data(r.models), algorithm=_data(sim.algorithm.params), update_order=_update_order(sim.algorithm),
+        transient=sim.transient,
+        outer_loops=sim.outer_loops,
+        (k => _data(getproperty(n, k)) for k ∈ (:schemes, :solvers, :boundaries) if hasproperty(n, k))...,
+        fields=[_describe_field(name, f, name ∈ written, m, r.equations) for (name, f) ∈ pairs(r.fields)],
+        equations=[e.name for e ∈ r.equations], monitors=[_data(s.monitor) for s ∈ sim.monitors],
+        run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
+            checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
+            step=sim.clock.step, time=sim.clock.time)))
+end
+
+# the models in update order, with their slot and each read marked "this pass" or "previous pass"
+_update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(slot(solver.params, m.params)))),
+    reads=[(name=registry_name(d), pass=behind(solver.params, solver.models, i, d) ? "previous pass" : "this pass")
+        for d ∈ values(reads(m.params))]) for (i, m) ∈ _in_update_order(solver)]
+_in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
+
+function _describe_field(name, f, written, m, equations)
+    cs = _cell_arrays(f)
+    own = n_owned_cells(m)
+    lo = [global_min(Float64(minimum(view(c, 1:own))), m) for c ∈ cs]
+    hi = [-global_min(-Float64(maximum(view(c, 1:own))), m) for c ∈ cs]
+    single(x) = isempty(x) ? nothing : length(x) == 1 ? only(x) : x
+    (; _field_role(name, f, written, equations)..., min=single(lo), max=single(hi))
+end
+_describe_field(name, f::ConstantScalar, written, m, equations) =
+    (; _field_role(name, f, written, equations)..., min=f.values, max=f.values)
+
+# the type, location, solving equation and its bounds of a field
+function _field_role(name, f, written, equations)
+    i = findfirst(e -> hasproperty(e, :unknown) && e.unknown === f, equations)
+    e = isnothing(i) ? nothing : equations[i]
+    (; name, type=string(nameof(typeof(f))), location=_location_name(f), solved=isnothing(e) ? nothing : e.name,
+        bounds=_bounds_name(e), written)
+end
+_bounds_name(e) = !hasproperty(e, :bounds) || e.bounds === nothing ? nothing : string(nameof(typeof(e.bounds)))
+_location_name(f) = _location_name(Fields.location(f))
+_location_name(::ConstantScalar) = "uniform"
+_location_name(::AtCell) = "cell"
+_location_name(::AtNode) = "node"
+_location_name(::Nothing) = "face"
+_cell_arrays(f::ScalarField) = (f.values,)
+_cell_arrays(f::VectorField) = (f.x.values, f.y.values, f.z.values)
+_cell_arrays(f) = ()
+
+# the git commit of the package source, `nothing` outside a git checkout
+function _commit()
+    dir = pkgdir(parentmodule(@__MODULE__))
+    ispath(joinpath(dir, ".git")) || return nothing
+    try readchomp(pipeline(`git -C $dir rev-parse HEAD`; stderr=devnull)) catch; nothing end
+end
+
+# NEW SECTION. Plain data of an object: its type name and fields, arrays and fields summarised
+
+_data(x) = _data(x, 0)
+_data(x::Union{Number,AbstractString,Symbol,Nothing}, d) = x
+_data(x::Union{Function,Module}, d) = string(nameof(x))
+_data(x::Union{Type,IO,Ptr,AbstractField,AbstractDomain}, d) = x isa Type ? string(x) : string(nameof(typeof(x)))
+_data(x::Union{Tuple,NamedTuple}, d) = map(v -> _data(v, d + 1), x)
+_data(x::ConstantScalar, d) = x.values
+_data(x::AbstractRange, d) = string(x)
+_data(o::Output, d) = (type="Output", format=_data(o.format, d + 1), fields=_data(o.fields, d + 1), every=_data(o.every, d + 1),
+    directory=o.directory === nothing ? nothing : relpath(o.directory))
+_data(x::AbstractDict, d) = Dict(string(k) => _data(v, d + 1) for (k, v) ∈ x)
+_data(x::Pair, d) = (_data(x.first, d + 1), _data(x.second, d + 1))
+_data(x::AbstractArray, d) = length(x) <= 8 ? [_data(v, d + 1) for v ∈ Array(x)] : summary(x)
+function _data(x::T, d) where T
+    name = string(nameof(T))
+    (nfields(x) == 0 || d >= 4) && return name
+    merge((; type=name), NamedTuple(f => isdefined(x, f) ? _data(getfield(x, f), d + 1) : nothing for f ∈ fieldnames(T)))
+end
+
+# NEW SECTION. The description of a simulation: data read as a NamedTuple, shown as a summary
+
+struct Description{T<:NamedTuple}
+    data::T
+end
+Base.getproperty(d::Description, s::Symbol) = getproperty(getfield(d, :data), s)
+Base.propertynames(d::Description) = propertynames(getfield(d, :data))
+Base.keys(d::Description) = keys(getfield(d, :data))
+Base.getindex(d::Description, s::Symbol) = getfield(d, :data)[s]
+Base.haskey(d::Description, s::Symbol) = haskey(getfield(d, :data), s)
+Base.NamedTuple(d::Description) = getfield(d, :data)
+
+function Base.show(io::IO, ::MIME"text/plain", d::Description)
+    x = NamedTuple(d)
+    row(k, v) = println(io, rpad(k, 11), v)
+    row("XCALibre", "$(x.xcalibre.version)$(x.xcalibre.commit === nothing ? "" : " ($(first(x.xcalibre.commit, 8)))") · " *
+        "Julia $(x.julia) · $(x.backend), $(x.threads) threads · $(x.ranks) rank(s)")
+    (; dimensions, cells, patches) = x[:mesh]
+    row("mesh", "$(dimensions)D, $cells cells, patches $(join(patches, ", "))")
+    models = x.models isa NamedTuple ? join(("$k $(_kind(v))" for (k, v) ∈ pairs(x.models) if k ∉ (:type, :domain, :boundary_info) &&
+        _kind(v) !== nothing), " · ") : string(x.models)
+    row("models", models)
+    row("algorithm", "$(_kind(x.algorithm))$(x.transient ? ", transient" : ", steady")")
+    row("equations", join(x.equations, ", "))
+    println(io, "fields")
+    cols = [("name", f -> string(f.name)), ("location", f -> f.location), ("solved", f -> something(f.solved, "-")),
+        ("bounds", f -> something(f.bounds, "-")), ("written", f -> f.written ? "yes" : "no"),
+        ("min", f -> _range(f.min)), ("max", f -> _range(f.max))]
+    cells = [[string(c(f)) for (_, c) ∈ cols] for f ∈ x.fields]
+    widths = [maximum(length, (h, (r[i] for r ∈ cells)...)) for (i, (h, _)) ∈ enumerate(cols)]
+    line(r) = println(io, rstrip("  " * join(rpad.(r, widths), "  ")))
+    line(first.(cols))
+    foreach(line, cells)
+    row("monitors", isempty(x.monitors) ? "-" : join((_kind(m) for m ∈ x.monitors), ", "))
+    print(io, rpad("run", 11), "step $(x.run.step), time $(x.run.time), directory $(x.run.directory)")
+end
+Base.show(io::IO, d::Description) = print(io, "Description of a simulation (", length(NamedTuple(d).fields), " fields)")
+_kind(v::NamedTuple) = haskey(v, :type) ? v.type : nothing
+_kind(v) = v === nothing ? nothing : string(v)
+_range(v::Number) = @sprintf("%.4g", v)
+_range(v::AbstractVector) = "(" * join(_range.(v), ", ") * ")"
+_range(::Nothing) = "-"
+
+# NEW SECTION. case.json
+
+# written at the start of the first run when output is on (every rank builds it: reductions)
+function _write_case!(sim)
+    _output_on(sim) || return
+    data = NamedTuple(describe(sim))
+    _report_rank(sim) && open(io -> write_json(io, data), joinpath(sim.directory, "case.json"), "w")
+end
+
+# a fresh binding over the files of another run (0.7.x: a warning; 0.8.0: an error unless overwrite=true)
+function _warn_overwrite(region, output, directory, restart, overwrite)
+    (output === nothing || restart !== nothing || overwrite || !is_report_rank(mesh(region))) && return
+    found = filter(f -> isfile(joinpath(directory, f)), ["log.txt", "case.json"])
+    isempty(found) || @warn "$(abspath(directory)) holds the files of another run ($(join(found, ", "))): " *
+        "this run overwrites them. From 0.8.0 this is an error unless overwrite=true or the run restarts from them."
+end

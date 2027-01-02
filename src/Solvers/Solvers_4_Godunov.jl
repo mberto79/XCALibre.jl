@@ -1,4 +1,4 @@
-export godunov!, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
+export godunov!, Godunov, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
 
 # BC dispatch keys on bc_U: inviscid Wall/Slip/Symmetry use the exact Euler wall flux F=(0, p·n·A, 0), Dirichlet ghost UR=2*U_bc-UL,
 # Outlet backflow a stagnant ghost; viscous Wall heat flux is selected by bc_T (Dirichlet isothermal, Neumann/physical adiabatic).
@@ -464,35 +464,24 @@ end
     end
 end
 
-@generated function _inviscid_bc_dispatch!(
-    flux_scheme, U_BCs, p_BCs, T_BCs,
+# the patch of face fID among the zipped U, p and T conditions, by recursion over the tuples
+@inline _inviscid_bc_dispatch!(flux_scheme, ::Tuple{}, ::Tuple{}, ::Tuple{}, r1, r2, r3, r4, r5, rho, U, p, T, faces, fluid, fID, time) = nothing
+@inline function _inviscid_bc_dispatch!(
+    flux_scheme, U_BCs::Tuple, p_BCs::Tuple, T_BCs::Tuple,
     res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
     rho, U, p, T, faces, fluid, fID, time
 )
-    n = length(U_BCs.parameters)
-    exprs = []
-    for i ∈ 1:n
-        ex = quote
-            bc_U_i = U_BCs[$i]
-            bc_p_i = p_BCs[$i]
-            bc_T_i = T_BCs[$i]
-            (; start, stop) = bc_U_i.IDs_range
-            if start <= fID <= stop
-                _apply_inviscid_bc!(
-                    flux_scheme, bc_U_i, bc_p_i, bc_T_i,
-                    res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-                    rho, U, p, T, faces, fluid, fID, time
-                )
-            end
-        end
-        push!(exprs, ex)
+    bc_U = first(U_BCs)
+    (; start, stop) = patch_faces(bc_U)
+    if start <= fID <= stop
+        _apply_inviscid_bc!(
+            flux_scheme, bc_U, first(p_BCs), first(T_BCs),
+            res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
+            rho, U, p, T, faces, fluid, fID, time
+        )
     end
-    quote
-        @inbounds begin
-            $(exprs...)
-        end
-        nothing
-    end
+    _inviscid_bc_dispatch!(flux_scheme, Base.tail(U_BCs), Base.tail(p_BCs), Base.tail(T_BCs),
+        res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, rho, U, p, T, faces, fluid, fID, time)
 end
 
 # ── Impermeable wall BCs (Wall, Slip, Symmetry): exact Euler wall flux, U·n=0 → F=(0, p*n*A, 0) ──
@@ -538,7 +527,7 @@ end
     face = faces[fID]
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
-    i   = fID - bc_U.IDs_range.start + 1
+    i   = fID - patch_faces(bc_U).start + 1
 
     TF    = eltype(rho.values)
     gamma = TF(fluid.gamma.values)
@@ -582,7 +571,7 @@ end
     face = faces[fID]
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
-    i   = fID - bc_U.IDs_range.start + 1
+    i   = fID - patch_faces(bc_U).start + 1
 
     TF    = eltype(rho.values)
     gamma = TF(fluid.gamma.values)
@@ -632,7 +621,7 @@ end
     face = faces[fID]
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
-    i   = fID - bc_U.IDs_range.start + 1
+    i   = fID - patch_faces(bc_U).start + 1
 
     TF    = eltype(rho.values)
     gamma = TF(fluid.gamma.values)
@@ -692,7 +681,7 @@ end
     face = faces[fID]
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
-    i   = fID - bc_U.IDs_range.start + 1
+    i   = fID - patch_faces(bc_U).start + 1
 
     TF    = eltype(rho.values)
     gamma = TF(fluid.gamma.values)
@@ -739,7 +728,7 @@ end
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
 
-    i    = fID - bc_U.IDs_range.start + 1
+    i    = fID - patch_faces(bc_U).start + 1
     pfID = bc_U.value.face_map[i]   # partner face ID
     pcID = faces[pfID].ownerCells[1] # partner cell ID
 
@@ -961,7 +950,7 @@ end
     bc_T::NeumannFunction, kf, gradT, T, faces, normal, delta, cID, fID, time
 )
     face_centre = faces.centre[fID]
-    i = fID - bc_T.IDs_range.start + 1
+    i = fID - patch_faces(bc_T).start + 1
     kf * typeof(kf)(bc_T.value(face_centre, time, i))
 end
 
@@ -1005,34 +994,23 @@ end
     end
 end
 
-@generated function _viscous_bc_dispatch!(
-    U_BCs, T_BCs,
+@inline _viscous_bc_dispatch!(::Tuple{}, ::Tuple{}, r2, r3, r4, r5, U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time) = nothing
+@inline function _viscous_bc_dispatch!(
+    U_BCs::Tuple, T_BCs::Tuple,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
     U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time
 )
-    n = length(U_BCs.parameters)
-    exprs = []
-    for i ∈ 1:n
-        ex = quote
-            bc_U_i = U_BCs[$i]
-            bc_T_i = T_BCs[$i]
-            (; start, stop) = bc_U_i.IDs_range
-            if start <= fID <= stop
-                _apply_viscous_bc!(
-                    bc_U_i, bc_T_i,
-                    res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-                    U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time
-                )
-            end
-        end
-        push!(exprs, ex)
+    bc_U = first(U_BCs)
+    (; start, stop) = patch_faces(bc_U)
+    if start <= fID <= stop
+        _apply_viscous_bc!(
+            bc_U, first(T_BCs),
+            res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
+            U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time
+        )
     end
-    quote
-        @inbounds begin
-            $(exprs...)
-        end
-        nothing
-    end
+    _viscous_bc_dispatch!(Base.tail(U_BCs), Base.tail(T_BCs),
+        res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time)
 end
 
 # Generic viscous BC: cell-centred gradient (two-point 1/δ correction removed — amplifies
@@ -1119,7 +1097,7 @@ end
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
 
-    i    = fID - bc_U.IDs_range.start + 1
+    i    = fID - patch_faces(bc_U).start + 1
     pfID = bc_U.value.face_map[i]    # partner face ID
     pcID = faces[pfID].ownerCells[1] # partner cell ID
 
@@ -1179,24 +1157,28 @@ This function returns a `NamedTuple` for accessing the residuals (e.g. `residual
 
 - `rho` Vector of density residuals for each time step.
 """
-godunov!(model, config; kwargs...) = run!(model, config; algorithm=GODUNOV(), kwargs...)
+godunov!(model, config; kwargs...) = run!(model, config; algorithm=Godunov(), kwargs...)
 
 # explicit density-based flow of today's SupersonicFlow fluid; flux, reconstruction and time
 # stepping are read from the schemes
-struct GODUNOV <: AbstractAlgorithm end
+struct Godunov <: AbstractAlgorithm end
 
-built_on(::Type{<:GODUNOV}) = :flow
-slots(::Type{<:GODUNOV}) = (AfterFlow(),)
-default_algorithm(::SupersonicFlow, time) = GODUNOV()
-sets_time(::Bound{<:GODUNOV}) = true
+built_on(::Type{<:Godunov}) = :flow
+accepts(::Type{<:Godunov}, fluid) = fluid isa SupersonicFlow
+writes(::Type{<:Godunov}) = (:rho, :rhoE, :T)
+slots(::Type{<:Godunov}) = (AfterFlow(),)
+default_algorithm(::SupersonicFlow, time) = Godunov()
+sets_time(::Bound{<:Godunov}) = true
 # each pass is a full explicit update that advances the clock
-max_outer_loops(::Type{<:GODUNOV}) = 1
-distributed_ready(::Type{<:GODUNOV}) = true
+max_outer_loops(::Type{<:Godunov}) = 1
+distributed_ready(::Type{<:Godunov}) = true
+courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.nu_eff),)
+explicit(::Type{<:Godunov}) = true
 # SupersonicFlow is solved by this algorithm only, and its energy model stores T without an equation
-distributed_ready(::Type{<:GODUNOV}, ::SupersonicFlow) = true
-distributed_ready(::Type{<:GODUNOV}, ::SensibleEnthalpy) = true
-distributed_ready(::Type{<:GODUNOV}, ::WALE) = false
-residuals(solver::Bound{<:GODUNOV}) = (; rho=solver.norms[1], rhoU=solver.norms[2], rhoE=solver.norms[3])
+distributed_ready(::Type{<:Godunov}, ::SupersonicFlow) = true
+distributed_ready(::Type{<:Godunov}, ::TotalEnergy) = true
+distributed_ready(::Type{<:Godunov}, ::WALE) = false
+residuals(solver::Bound{<:Godunov}) = (; rho=solver.norms[1], rhoU=solver.norms[2], rhoE=solver.norms[3])
 
 function update_recon_gradients!(recon_scheme, gradRho, gradP)
     recon_scheme isa Upwind && return
@@ -1209,16 +1191,18 @@ function update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
     @. kappa_eff.values = mueff.values * cp_val / Pr_val
 end
 
-# Robin has no ghost-state/heat-flux method here; the generic fallbacks would silently treat it as zero-gradient
+# Robin and InletOutlet have no ghost-state/heat-flux method here; the generic fallbacks would silently treat them as zero-gradient
 function _check_godunov_bcs(boundaries)
     for name ∈ (:U, :p, :T)
         haskey(boundaries, name) || continue
-        any(bc -> bc isa Robin, boundaries[name]) && throw(ArgumentError(
-            "Robin boundary conditions on `$name` are not supported by the density-based (Godunov) solver"))
+        for bc ∈ boundaries[name]
+            bc isa Union{Robin,InletOutlet} && throw(ArgumentError(
+                "$(nameof(typeof(bc))) boundary conditions on `$name` are not supported by the density-based (Godunov) solver"))
+        end
     end
 end
 
-function setup(::GODUNOV, state)
+function setup(::Godunov, state)
     (; model, config) = state
     _check_godunov_bcs(config.boundaries)
     forces = get(state, :forces, nothing)
@@ -1232,7 +1216,7 @@ function setup(::GODUNOV, state)
     TF = value_type(mesh)
 
     rhoU     = VectorField(mesh)
-    rhoE     = ScalarField(mesh)
+    rhoE     = model.energy.rhoE
     res_rho  = ScalarField(mesh)
     res_rhoUx = ScalarField(mesh)
     res_rhoUy = ScalarField(mesh)
@@ -1250,8 +1234,8 @@ function setup(::GODUNOV, state)
         rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0
     )
 
-    gradU  = Grad(U, schemes.U; region=state.region, bcs=boundaries.U)
-    S      = StrainRate(gradU, T(gradU), U)
+    gradU  = bind!(state.region, grad(U)) # the turbulence model's ∇U
+    S      = StrainRate(gradU, transpose(gradU), U)
 
     T_field = model.energy.T
     gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)
@@ -1263,24 +1247,21 @@ function setup(::GODUNOV, state)
     nueff     = FaceScalarField(mesh)
     mueff     = FaceScalarField(mesh)
     kappa_eff = FaceScalarField(mesh)
-    mdotf     = FaceScalarField(mesh)
-
-    # RANS models build their transport equations from a scalar-equation template (peqn.equation); the
-    # density-based solver has no pressure equation, so a Laplacian template over p provides it.
-    rhorDf = FaceScalarField(mesh)
-    initialise!(rhorDf, 1.0)
-    template_eqn = (
-        - Laplacian(schemes.p.laplacian, rhorDf, p) == - Source(ScalarField(mesh))
-    ) → ScalarEquation(p, boundaries.p)
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, template_eqn, config; region=state.region)
+    mdotf     = model.momentum.mdotf
 
     launch!(_init_rho!, n_cells, rho, p, T_field, model.fluid)
 
     (; schemes) = config
     nu_eff = cell_nueff(ConstantScalar(TF(model.fluid.nu.values)), model.turbulence) # cell ν + ν_t, read lazily
-    dt_control = TimeStepControl((AcousticCo(nu_eff),), model, config; explicit=true, monitor=false)
-    (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
-        kappa_eff, mdotf, forces, force_log=_force_log(forces), dt_control,
+    # the conserved state the stages advance; the primitives are derived from it (rebuilt from them, not bitwise)
+    restart_data!(state.region, :rhoU, workspace.rhoU)
+    # the end of a step computes them for the next
+    foreach(((n, f),) -> restart_data!(state.region, n, f),
+        (:gradU => gradU.result, :gradT => gradT.result, :gradRho => gradRho.result, :gradP => gradP.result,
+        :mueff => mueff,
+        :kappa_eff => kappa_eff))
+    (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
+        kappa_eff, mdotf, forces, force_log=_force_log(forces), nu_eff,
         flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
         recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.fluid.cp.values),
         Pr_val=TF(model.fluid.Pr.values),
@@ -1288,7 +1269,7 @@ function setup(::GODUNOV, state)
 end
 
 # conserved state, face fields, gradients and viscous coefficients from the primitive fields
-function start!(solver::Bound{<:GODUNOV})
+function start!(solver::Bound{<:Godunov})
     (; model, config, workspace, gradU, gradT, gradRho, gradP, nueff, mueff, kappa_eff, mdotf,
         recon_scheme, cp_val, Pr_val) = solver
     (; U, p) = model.momentum
@@ -1297,7 +1278,7 @@ function start!(solver::Bound{<:GODUNOV})
     mesh = model.domain
 
     # prime ghosts with the owners' initial state (no-op serial)
-    exchange!((p, U)); exchange!(T)
+    exchange!(mesh, (p, U)); exchange!(mesh, T)
     @. rho.values = p.values / (R.values * T.values)
     launch!(_prim_to_cons!, length(mesh.cells), workspace.rhoU, workspace.rhoE, rho, U, p, model.fluid)
 
@@ -1311,8 +1292,8 @@ function start!(solver::Bound{<:GODUNOV})
     nothing
 end
 
-function iterate!(solver::Bound{<:GODUNOV})
-    (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
+function iterate!(solver::Bound{<:Godunov})
+    (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log, dt_control, flux_scheme, time_scheme, recon_scheme,
         cp_val, Pr_val, n_global, norms) = solver
     (; Uf) = model.momentum
@@ -1331,11 +1312,11 @@ function iterate!(solver::Bound{<:GODUNOV})
 
     # 3. Time step (adaptive CFL or fixed); local time stepping: time follows the smallest cell step
     update_time_step!(dt_control, model, config, clock.step)
-    dt = cell_time_step(dt_control)
-    clock.dt_prev = clock.taken == 1 ? time_step(dt_control) : clock.dt
-    clock.dt = time_step(dt_control)
-    clock.time += clock.dt
-    terms_dt!(config.runtime, dt_control, mesh)
+    dt = landed_step(dt_control, clock, cell_time_step(dt_control))
+    terms = landed_step(dt_control, clock, terms_dt(dt_control, mesh))
+    clock.dt_prev = clock.taken == 1 ? terms : clock.dt
+    clock.dt = terms
+    clock.time += landed_step(dt_control, clock)
     time = clock.time
 
     # 4. Advance W^n → W^{n+1} (FEuler: single update; RK2: two-stage SSP)
@@ -1364,9 +1345,6 @@ function iterate!(solver::Bound{<:GODUNOV})
     nothing
 end
 
-# the turbulence model, after the flow update
-update_models!(solver::Bound{<:GODUNOV}, ::AfterFlow) = turbulence!(solver.turbulenceModel,
-    solver.model, solver.S, solver.region.clock.time, solver.config)
 
 function compute_residuals!(
     workspace, flux_scheme, recon_scheme, boundaries, model,
@@ -1410,8 +1388,8 @@ function recover_primitives!(workspace, model, config)
     n_cells = length(model.domain.cells)
 
     # ghost cells take the owners' conserved state; the conversion below is pointwise
-    exchange!((rho, rhoU))
-    exchange!(rhoE)
+    exchange!(model.domain, (rho, rhoU))
+    exchange!(model.domain, rhoE)
 
     launch!(_cons_to_prim!, n_cells, U, p, T, Mach, rho, rhoU, rhoE, model.domain.cells, model.fluid)
 end
@@ -1423,17 +1401,18 @@ function interpolate_primitive_fields!(
     (; U, p, Uf, pf) = model.momentum
     (; rho) = model.fluid
     (; T, Tf) = model.energy
+    mesh = model.domain
 
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
-    interpolate!(pf, p)
-    correct_boundaries!(pf, p, boundaries.p, time, config)
-    interpolate!(Tf, T)
-    correct_boundaries!(Tf, T, boundaries.T, time, config)
+    interpolate!(mesh, Uf, U)
+    correct_boundaries!(mesh, Uf, U, boundaries.U, time, config)
+    interpolate!(mesh, pf, p)
+    correct_boundaries!(mesh, pf, p, boundaries.p, time, config)
+    interpolate!(mesh, Tf, T)
+    correct_boundaries!(mesh, Tf, T, boundaries.T, time, config)
 
-    interpolate!(rhof, rho)
+    interpolate!(mesh, rhof, rho)
 
-    flux!(mdotf, Uf)
+    flux!(mesh, mdotf, Uf)
     @. mdotf.values *= rhof.values
 end
 
@@ -1556,6 +1535,16 @@ _force_log(::Nothing) = nothing
 _force_log(forces) = NamedTuple{Tuple(forces.patches)}(Tuple(
     (iteration=Int[], pressure=Vector{Vector{Float64}}(), viscous=Vector{Vector{Float64}}())
     for _ ∈ forces.patches))
+
+# the time-step control and the force history
+checkpoint_state(s::Bound{<:Godunov}) = (; dt_control=checkpoint_state(s.dt_control), forces=_logged(s.force_log))
+function restore_state!(s::Bound{<:Godunov}, data::NamedTuple)
+    restore_state!(s.dt_control, data.dt_control)
+    isnothing(s.force_log) || restore_history!(s.force_log, data.forces)
+    nothing
+end
+_logged(::Nothing) = nothing
+_logged(log) = History(log)
 
 _log_forces!(::Nothing, forces, iteration, time, model, config) = nothing
 function _log_forces!(log, forces, iteration, time, model, config)

@@ -46,27 +46,7 @@ struct PFOAMWriter
     flip::BitVector             # per written face
     n_internal::Int
     flux::Base.RefValue{Any}    # face flux attached by the solver, written as phi
-    dt::Base.RefValue{Any}      # time-step array attached by the solver, written to uniform/time
-end
-
-_foam_header(class, location, object; binary=true) = """
-FoamFile
-{
-    version     2.0;
-    format      $(binary ? "binary" : "ascii");$(binary ? "\n    arch        \"LSB;label=32;scalar=64\";" : "")
-    class       $class;
-    location    "$location";
-    object      $object;
-}
-"""
-
-# OpenFOAM's binary list: count, then the raw little-endian values between parentheses
-function _bin_list(io, v::AbstractVector)
-    println(io)
-    println(io, length(v))
-    write(io, '(')
-    write(io, v)
-    write(io, ')')
+    clock::Base.RefValue{Any}   # the run's clock, whose dt is written to uniform/time
 end
 
 _label(x) = x <= typemax(Int32) ? Int32(x) : error("OpenFOAM binary output uses 32-bit labels; $x does not fit")
@@ -91,6 +71,15 @@ function _written_faces(dmesh, faces)
     order, flip, length(internal), nb
 end
 
+# points: only nodes referenced by faces (ghost-cell far-side nodes stay unwritten)
+function _written_nodes(faces, face_nodes, n)
+    used = falses(n)
+    for face ∈ faces, j ∈ face.nodes_range
+        used[face_nodes[j]] = true
+    end
+    used
+end
+
 function initialise_writer(format::OpenFOAM, dmesh::DistributedMesh)
     mesh = dmesh.mesh
     mesh isa Mesh3 || error("The OpenFOAM format can only be used for 3D simulations. Use `output=VTK()` instead.")
@@ -109,11 +98,7 @@ function initialise_writer(format::OpenFOAM, dmesh::DistributedMesh)
     order, flip, ni, nb = _written_faces(dmesh, faces)
     internal = view(order, 1:ni)
 
-    # points: only nodes referenced by faces (ghost-cell far-side nodes stay unwritten)
-    used = falses(length(nodes))
-    for face ∈ faces, j ∈ face.nodes_range
-        used[face_nodes[j]] = true
-    end
+    used = _written_nodes(faces, face_nodes, length(nodes))
     n2c = cumsum(used)
     open(joinpath(polyMeshDir, "points"), "w") do io
         write(io, _foam_header("vectorField", "constant/polyMesh", "points"))
@@ -190,16 +175,13 @@ function initialise_writer(format::OpenFOAM, dmesh::DistributedMesh)
     PFOAMWriter(dir, order, flip, ni, Ref{Any}(nothing), Ref{Any}(nothing))
 end
 
-attach_state!(w::PFOAMWriter, mdotf, dt) = (w.flux[] = mdotf; w.dt[] = dt; nothing)
+attach_state!(w::PFOAMWriter, mdotf, clock; units=nothing) = (w.flux[] = (; field=mdotf, units); w.clock[] = clock; nothing)
 
-# NEW SECTION: writer dispatch (unified: solver bodies call initialise_writer/save_output)
+# NEW SECTION: writer dispatch (the driver's Output calls initialise_writer/write_results)
 
-# VTK has no decomposed writer: the sentinel lets write_interval=-1 runs proceed and makes any write
-# an error rather than silence (the solver bodies only skip a `nothing` writer)
-struct NoDistributedWriter end
-initialise_writer(::VTK, ::DistributedMesh) = NoDistributedWriter()
-write_results(iteration, time, ::DistributedMesh, ::NoDistributedWriter, args...; kwargs...) =
-    error("VTK has no decomposed writer; use output=OpenFOAM() (3D meshes) or write_interval=-1")
+# VTK in a distributed run: binary pieces of the owned cells and a .pvtu, whatever `binary` says
+initialise_writer(::VTK, dm::DistributedMesh) =
+    VTKBinaryWriter(dm.mesh, dm.partition.n_owned; rank=dm.partition.rank, parts=dm.partition.nranks)
 
 # NEW SECTION: field output
 
@@ -222,14 +204,25 @@ function write_results(iteration::TI, time, dmesh::DistributedMesh, w::PFOAMWrit
     backend = _get_backend(mesh)
     boundaries_cpu = get_data(mesh.boundaries, backend)
 
-    for (label, field) ∈ args
+    cells, points = IOFormats.by_location(args)
+    if !isempty(points)
+        used = _written_nodes(get_data(mesh.faces, backend), get_data(mesh.face_nodes, backend), length(mesh.nodes))
+        procs = ["procBoundary$(rank)to$(pp.neighbour)" for pp ∈ dmesh.procs]
+        for a ∈ points
+            label = a[1]
+            IOFormats.point_field(joinpath(timedirpath, label), label, IOFormats.node_values(a[2])[used], timedir, IOFormats._written_units(a),
+                [b.name for b ∈ boundaries_cpu]; binary=true, processors=procs)
+        end
+    end
+    for a ∈ cells
+        label, field = a[1], a[2]
         isscalar = field isa ScalarField
         isscalar || field isa VectorField || throw("""
         Input data should be a ScalarField or VectorField e.g. ("U", U)
         """)
         open(joinpath(timedirpath, label), "w") do io
             write(io, _foam_header(isscalar ? "volScalarField" : "volVectorField", "$timedir", label))
-            write(io, IOFormats._foam_dimensions(label, first.(args)))
+            write(io, IOFormats._foam_dimensions(IOFormats._written_units(a)))
             write(io, "internalField   nonuniform List<$(isscalar ? "scalar" : "vector")>")
             _bin_list(io, _host_values(field, backend)[1:n_owned])
             println(io, ";")
@@ -254,14 +247,12 @@ function write_results(iteration::TI, time, dmesh::DistributedMesh, w::PFOAMWrit
     end
     suffix == "" && return nothing # post-processed fields: phi and time were written with the fields
     w.flux[] === nothing || _write_phi(joinpath(timedirpath, "phi"), timedir, dmesh, w, backend)
-    w.dt[] === nothing || _write_uniform_time(timedirpath, timedir, iteration, time, Array(w.dt[])[1])
+    w.clock[] === nothing || _write_uniform_time(timedirpath, timedir, iteration, time, w.clock[].dt)
 end
 
-# runtime post-processing output goes to the processor directories next to the fields, with the
-# patch types the serial OpenFOAM writer gives it
-IOFormats.save_postprocessing(postprocess, iteration, time, dmesh::DistributedMesh, w::PFOAMWriter, BCs) =
-    postprocess === nothing ? nothing :
-    write_results(iteration, time, dmesh, w, BCs, IOFormats.build_args(postprocess)...; suffix="")
+# monitor fields go to the processor directories next to the fields, with the patch types the serial
+# OpenFOAM writer gives them
+IOFormats.postprocess_suffix(::PFOAMWriter) = ""
 
 # the loop position a restart resumes from, in OpenFOAM's own uniform/time dictionary
 function _write_uniform_time(timedirpath, timedir, iteration, time, dt)
@@ -276,14 +267,14 @@ end
 
 # face flux in written face order; a flipped processor face carries the opposite sign
 function _write_phi(path, timedir, dmesh, w, backend)
-    v = Float64.(copy_scalarfield_to_cpu(w.flux[].values, backend))
+    v = Float64.(copy_scalarfield_to_cpu(w.flux[].field.values, backend))
     vals = [w.flip[k] ? -v[f] : v[f] for (k, f) ∈ enumerate(w.order)]
     boundaries = get_data(dmesh.mesh.boundaries, backend)
     nb = length(dmesh.mesh.boundary_cellsID)
     rank = dmesh.partition.rank
     open(path, "w") do io
         write(io, _foam_header("surfaceScalarField", timedir, "phi"))
-        write(io, IOFormats._foam_dimensions("phi", ()))
+        write(io, IOFormats._foam_dimensions(w.flux[].units))
         write(io, "internalField   nonuniform List<scalar>")
         _bin_list(io, vals[1:w.n_internal])
         println(io, ";")
@@ -303,91 +294,54 @@ function _write_phi(path, timedir, dmesh, w, backend)
     end
 end
 
-# every `nonuniform List<...>` of an OpenFOAM binary file, in file order
-function _read_foam_lists(path, ::Type{T}) where T
-    b = read(path)
-    tag = Vector{UInt8}("nonuniform List<")
-    out = Vector{T}[]
-    i = 1
-    while (r = findnext(tag, b, i)) !== nothing
-        j = findnext(==(UInt8('>')), b, last(r)) + 1
-        while isspace(Char(b[j])); j += 1; end
-        k = j
-        while isdigit(Char(b[k])); k += 1; end
-        n = parse(Int, String(b[j:k-1]))
-        while b[k] != UInt8('('); k += 1; end
-        v = Vector{T}(undef, n)
-        copyto!(reinterpret(UInt8, v), 1, b, k + 1, n * sizeof(T))
-        push!(out, v)
-        i = k + 1 + n * sizeof(T)
-    end
-    out
-end
+# NEW SECTION: checkpoints and restart from decomposed output
 
-# NEW SECTION: restart from written results
-
-function _restart_dir(dm::DistributedMesh, restart)
-    rankdir = "processor$(dm.partition.rank)"
-    name = restart isa AbstractString ? restart : begin
-        ds = isdir(rankdir) ? readdir(rankdir) : String[]
-        i = findfirst(d -> tryparse(Float64, d) == Float64(restart), ds)
-        i === nothing ? "" : ds[i]
-    end
-    dir = joinpath(rankdir, name)
-    found = !isempty(name) && isfile(joinpath(dir, "uniform", "time"))
-    MPI.Allreduce(found, &, getfield(dm, :comm)) || error("restart: no written time $restart with " *
-        "uniform/time under processor<rank>/ in $(pwd()) on every rank; results must come from a run with output=OpenFOAM()")
-    dir
-end
+# a rank's part of a checkpoint is its local mesh, ghost cells included: whole arrays come back as written
+IOFormats.FoamLayout(dm::DistributedMesh) = IOFormats.FoamLayout(getfield(dm, :mesh))
+Driver.checkpoint_parts(dm::DistributedMesh) =
+    ("processor$(dm.partition.rank)", ["processor$r" for r ∈ 0:dm.partition.nranks-1])
+Driver.global_numbers(dm::DistributedMesh) = (cells=Array(dm.orig_cells), faces=Array(dm.orig_faces))
 
 function _read_uniform_time(path)
     txt = read(path, String)
     get(key) = parse(Float64, match(Regex("\\b$key\\s+([^;\\s]+);"), txt)[1])
-    (index=Int(get("index")), value=get("value"), deltaT=get("deltaT"))
+    (step=Int(get("index")), time=get("value"), dt=get("deltaT"))
 end
 
-# cell fields a restart restores: momentum, then every cell field of the turbulence model
-_restart_targets(model) = vcat(["U" => model.momentum.U, "p" => model.momentum.p],
-    [string(s) => getproperty(model.turbulence, s) for s ∈ propertynames(model.turbulence)
-        if getproperty(model.turbulence, s) isa Union{ScalarField,VectorField}])
-
-function Solvers.restart_fields!(dm::DistributedMesh, model, restart::Union{Real,AbstractString}, config)
-    dir = _restart_dir(dm, restart)
+# owned cell values (then ghosts exchanged) or face values in written face order, a flipped face negated
+function Driver.read_output!(dm::DistributedMesh, dir, fields; cell)
     n = dm.partition.n_owned
-    t, fields = _on_all_ranks(getfield(dm, :comm), "restart") do
-        fields = []
-        for (name, f) ∈ _restart_targets(model)
-            path = joinpath(dir, name)
-            isfile(path) || (name ∈ ("U", "p") ? error("restart: $path is missing") : continue)
-            v = _read_foam_lists(path, f isa ScalarField ? Float64 : SVector{3,Float64})[1]
-            length(v) == n || error("restart: $path holds $(length(v)) cells, this rank owns $n")
-            if f isa ScalarField
-                copyto!(view(f.values, 1:n), convert(Vector{eltype(f.values)}, v))
-            else
-                for (i, c) ∈ enumerate((f.x, f.y, f.z))
-                    copyto!(view(c.values, 1:n), eltype(c.values)[x[i] for x ∈ v])
+    comm = getfield(dm, :comm)
+    have = count(((name, _),) -> isfile(joinpath(dir, String(name))), fields)
+    counts = MPI.Allgather(have, comm)
+    allequal(counts) || error("restart: $dir holds $have of the fields, other ranks $(join(unique(counts), " or "))")
+    cell && have == 0 && error("restart: $dir holds none of the fields of this simulation")
+    read = _on_all_ranks(comm, "restart") do
+        faces = get_data(dm.mesh.faces, _get_backend(dm.mesh))
+        order, flip, _, _ = _written_faces(dm, faces)
+        filter(fields) do (name, f)
+            path = joinpath(dir, String(name))
+            isfile(path) || return false
+            if cell && f isa Union{ScalarField,VectorField}
+                v = _read_foam_lists(path, f isa ScalarField ? Float64 : SVector{3,Float64})[1]
+                length(v) == n || error("restart: $path holds $(length(v)) cells, this rank owns $n")
+                comps = f isa ScalarField ? (f.values,) : (f.x.values, f.y.values, f.z.values)
+                for (i, c) ∈ enumerate(comps)
+                    copyto!(view(c, 1:n), eltype(c)[x[i] for x ∈ v])
                 end
+                true
+            elseif !cell && f isa FaceScalarField
+                vals = reduce(vcat, _read_foam_lists(path, Float64))
+                length(vals) == length(order) || error("restart: $path holds $(length(vals)) faces, this rank has $(length(order))")
+                host = zeros(eltype(f.values), length(faces))
+                foreach(((k, i),) -> host[i] = flip[k] ? -vals[k] : vals[k], enumerate(order))
+                copyto!(f.values, host)
+                true
+            else
+                false
             end
-            push!(fields, f)
         end
-        _read_uniform_time(joinpath(dir, "uniform", "time")), fields
     end
-    foreach(exchange!, fields)
-    copyto!(config.runtime.dt, fill(eltype(config.runtime.dt)(t.deltaT), 1))
-    restart_turbulence!(model.turbulence, model, config, t.value)
-    t.index, t.value
-end
-
-function Solvers.restart_flux!(dm::DistributedMesh, mdotf, restart::Union{Real,AbstractString}, config)
-    dir = _restart_dir(dm, restart)
-    vals = reduce(vcat, _read_foam_lists(joinpath(dir, "phi"), Float64))
-    faces = get_data(dm.mesh.faces, _get_backend(dm.mesh))
-    order, flip, _, _ = _written_faces(dm, faces)
-    length(vals) == length(order) || error("restart: $(joinpath(dir, "phi")) holds $(length(vals)) faces, this rank has $(length(order))")
-    host = zeros(eltype(mdotf.values), length(faces))
-    for (k, f) ∈ enumerate(order)
-        host[f] = flip[k] ? -vals[k] : vals[k]
-    end
-    copyto!(mdotf.values, host)
-    nothing
+    cell && foreach(((_, f),) -> exchange!(dm, f), read)
+    _read_uniform_time(joinpath(dir, "uniform", "time"))
 end

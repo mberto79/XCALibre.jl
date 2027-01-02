@@ -25,6 +25,4 @@ include("Conduction.jl")
 include("PropertyModels/Cryogenic_metal_properties.jl")
 
 
-export initialise, energy!
-
 # end # end module

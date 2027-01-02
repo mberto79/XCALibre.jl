@@ -12,7 +12,7 @@ Run one with, e.g., `julia --project=<env with XCALibre> heat_decay.jl`.
 
 | Script | Solver | What it checks | Reference | Euler | CrankNicolson |
 |---|---|---|---|---|---|
-| `heat_decay.jl` | `laplace!` | Time operator on a scalar; also `CrankNicolson(0.9)` (off-centred, first order) | exact semi-discrete solution 1 + cos(πx)exp(λₕt) | 1.0 | 2.0 |
+| `heat_decay.jl` | `laplace!` | Time operator on a scalar; also `CrankNicolson(0.9)` (off-centred, first order) and `BDF2` (order 2) | exact semi-discrete solution 1 + cos(πx)exp(λₕt) | 1.0 | 2.0 |
 | `shear_wave_piso.jl` | `piso!` | PISO stage structure (predictor, correctors) | exact semi-discrete solution sin(2πy)exp(λₕνt) | 1.0 | 2.0 |
 | `shear_wave_les.jl` | `piso!`, `LES{Smagorinsky}` | time level of the eddy viscosity | CN at Δt/16 | 1.0 | 2.1 |
 | `oscillating_wall.jl` | `piso!` | time-dependent boundary values (`DirichletFunction`) | CN at Δt/16 | 1.0 | 2.0 |
@@ -32,7 +32,7 @@ Orders are those of the finest pairs of time steps. Notes:
   not decrease with Δt (amplitude and phase of the wave are off by an amount independent of Δt).
 
 Variable time-step patterns need an internal post-processing hook to prescribe the steps;
-`test/unit/Discretise/test_crank_nicolson.jl` covers them.
+`test/gate/time.jl` covers them.
 
 `heat_decay.jl` is run by the test suite (`test/cases/test_transient_verification_examples.jl`);
-the shear wave of `shear_wave_piso.jl` is tested in `test/unit/Discretise/test_crank_nicolson.jl`.
+the shear wave of `shear_wave_piso.jl` is tested in `test/gate/time.jl`.

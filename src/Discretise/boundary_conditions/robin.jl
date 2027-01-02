@@ -13,7 +13,7 @@ Adapt.@adapt_structure RobinValue
 Robin (mixed) boundary condition `a·φ + b·∇φ·n = value` for scalar fields. `a=1, b=0` recovers `Dirichlet` and `a=0, b=1` recovers `Neumann`. Not supported by the density-based (Godunov) solver (`run!` throws an `ArgumentError`).
 
 # Inputs
-- `ID` Name of the boundary given as a symbol (e.g. :inlet). Internally it gets replaced with the boundary index ID
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `a` coefficient of the boundary value (default 1)
 - `b` coefficient of the face normal gradient (default 0)
 - `value` right-hand side of the constraint (default 0)
@@ -21,16 +21,14 @@ Robin (mixed) boundary condition `a·φ + b·∇φ·n = value` for scalar fields
 # Example
     Robin(:wall, a=1.0, b=0.5, value=10.0)
 """
-struct Robin{I,V,R<:UnitRange} <: AbstractBoundary
-    ID::I
+struct Robin{P,V} <: AbstractBoundary
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure Robin
 
 Robin(name::Symbol; a=1.0, b=0.0, value=0.0) = begin
     iszero(a) && iszero(b) && throw(ArgumentError("Robin(:$name): `a` and `b` cannot both be zero"))
-    Robin(name, RobinValue(promote(a, b, value)...), 0:0)
+    Robin(name, RobinValue(promote(a, b, value)...))
 end
 
 adapt_value(value::RobinValue, mesh) = begin
@@ -39,46 +37,5 @@ adapt_value(value::RobinValue, mesh) = begin
 end
 
 # φf = (value·δ + b·φP)/(a·δ + b), so ∇φ·n = (value - a·φP)/(a·δ + b)
-@define_boundary Robin Laplacian{Linear} ScalarField begin
-    J = term.flux[fID]
-    area, delta = faces.area[fID], faces.delta[fID]
-    (; a, b, value) = bc.value
-    coeff = J*area/(a*delta + b)
-    ap = term.sign*(-coeff*a)
-    bp = term.sign*(-coeff*value)
-    ap, bp
-end
 
-@define_boundary Robin Divergence{Linear} ScalarField begin
-    delta = faces.delta[fID]
-    (; a, b, value) = bc.value
-    ap = term.sign*(term.flux[fID])/(a*delta + b)
-    ap*b, -ap*value*delta
-end
-
-@define_boundary Robin Divergence{Upwind} ScalarField begin
-    delta = faces.delta[fID]
-    (; a, b, value) = bc.value
-    ap = term.sign*(term.flux[fID])/(a*delta + b)
-    ap*b, -ap*value*delta
-end
-
-@define_boundary Robin Divergence{LUST} ScalarField begin
-    delta = faces.delta[fID]
-    (; a, b, value) = bc.value
-    ap = term.sign*(term.flux[fID])/(a*delta + b)
-    ap*b, -ap*value*delta
-end
-
-# Bounded = upwind boundary with -Sp(div phi): subtract ap from the diagonal
-@define_boundary Robin Divergence{BoundedUpwind} ScalarField begin
-    delta = faces.delta[fID]
-    (; a, b, value) = bc.value
-    ap = term.sign*(term.flux[fID])
-    apf = ap/(a*delta + b)
-    apf*b - ap, -apf*value*delta
-end
-
-@define_boundary Robin Si ScalarField begin
-    0.0, 0.0
-end
+@inline boundary_law(bc::Robin, face, data, step) = Mixed(bc.value.a, bc.value.b, bc.value.value)

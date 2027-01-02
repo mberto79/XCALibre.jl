@@ -11,6 +11,9 @@ abstract type TimeStepLimit end
 # Courant number a criterion is held to under AdaptiveTimeStepping
 target_courant(::CourantCriterion, mode) = mode.maxCo
 
+contract(::Type{<:CourantCriterion}) = (required=(courant_rate!,), optional=(target_courant,))
+contract(::Type{<:TimeStepLimit}) = (required=(max_time_step,), optional=())
+
 # Mode (runtime.mode): update_dt!(ctrl, mode, model, config, iteration) sets, with
 # set_time_step!, the dt of `iteration` from the Courant numbers of ctrl
 
@@ -65,8 +68,8 @@ end
 
 # NEW SECTION: time-step control
 
-# The host copy `dt` is the global time step (the time increment under LocalTimeStepping), so
-# solvers never read `runtime.dt` from the device; `rate` holds the cell time steps under LTS.
+# `dt` is the global time step (the time increment under LocalTimeStepping); `rate` holds the cell
+# time steps under LTS.
 mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
     const criteria::C
     const limits::L
@@ -80,13 +83,15 @@ mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
 end
 
 # explicit=true: dt is never held above the stability limit by minShrink, and LTS is allowed;
-# monitor=false: no Courant numbers under fixed dt (nothing to adapt, nothing reported)
-function TimeStepControl(criteria::Tuple, model, config; limits::Tuple=(), explicit::Bool=false, monitor::Bool=true)
+# monitor=false: no Courant numbers under fixed dt (nothing to adapt, nothing reported);
+# dt: the current step, the clock's in a simulation (a rebound run continues it)
+function TimeStepControl(criteria::Tuple, model, config; limits::Tuple=(), explicit::Bool=false, monitor::Bool=true,
+        dt=host_dt(config.runtime, value_type(model.domain)))
     (; runtime, hardware) = config
     _check_mode(runtime.mode, criteria, limits, explicit)
     TF = value_type(model.domain)
     rate = KernelAbstractions.zeros(hardware.backend, TF, length(model.domain.cells))
-    dt = TF(Array(runtime.dt)[1]) # the only device-to-host copy of dt
+    dt = TF(dt)
     zs = map(_ -> zero(TF), criteria)
     ctrl = TimeStepControl(criteria, limits, runtime.mode, explicit, monitor, rate, dt, zs, zs)
     _limit_dt!(ctrl, model, config)
@@ -101,7 +106,20 @@ function _check_mode(::LocalTimeStepping, criteria, limits, explicit)
     return nothing
 end
 
+# the step and the Courant numbers it was set from are carried to the next step
+checkpoint_state(c::TimeStepControl) = (; c.dt, c.max_rate, c.courant)
+function restore_state!(c::TimeStepControl, data::NamedTuple)
+    c.dt, c.max_rate, c.courant = data.dt, data.max_rate, data.courant
+    nothing
+end
+
 time_step(ctrl::TimeStepControl) = ctrl.dt
+
+# the step `dt` (the controller's by default) taken from the clock's time: an adaptive step lands on the clock's
+# landing time; ctrl.dt stays the controller's, so the steps after it are not held back by maxGrow
+landed_step(ctrl::TimeStepControl, clock, dt=ctrl.dt) = _landed_step(ctrl.mode, dt, clock)
+_landed_step(::AdaptiveTimeStepping, dt, clock) = landed(dt, clock)
+_landed_step(mode, dt, clock) = dt
 courant_numbers(ctrl::TimeStepControl) = ctrl.courant
 
 # step of the explicit update: per cell under LocalTimeStepping, else the global dt
@@ -149,12 +167,11 @@ function update_dt!(ctrl, a::LocalTimeStepping, model, config, iteration)
     return nothing
 end
 
-# runtime.dt, read by the Time terms, in a run whose algorithm sets the time itself;
+# the step of the implicit Time terms in a run whose algorithm sets the time itself (the clock's dt);
 # under LocalTimeStepping the turbulence step (min, mean or max of the cell steps)
-terms_dt!(runtime, ctrl, mesh) = terms_dt!(runtime, ctrl, ctrl.mode, mesh)
-terms_dt!(runtime, ctrl, mode, mesh) = (runtime.dt .= ctrl.dt; nothing)
-terms_dt!(runtime, ctrl, a::LocalTimeStepping, mesh) =
-    (runtime.dt .= _reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh); nothing)
+terms_dt(ctrl, mesh) = _terms_dt(ctrl, ctrl.mode, mesh)
+_terms_dt(ctrl, mode, mesh) = ctrl.dt
+_terms_dt(ctrl, a::LocalTimeStepping, mesh) = typeof(ctrl.dt)(_reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh))
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
 _reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(_owned(dt_cell, mesh)), mesh)
@@ -172,10 +189,49 @@ function _limit_dt!(ctrl, limits::Tuple, model, config)
     return nothing
 end
 
-set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing) # runtime.dt is set by begin_step! or terms_dt!
+set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing)
 
-# host value of runtime.dt for set-up code that runs before a TimeStepControl exists
-host_dt(runtime, TF) = TF(Array(runtime.dt)[1])
+# the first time step of `runtime` (or that of the restart it read)
+host_dt(runtime, TF) = TF(runtime.dt[1])
+
+# NEW SECTION: the control of a transient algorithm, built by the driver at bind
+
+"""
+    courant_criteria(solver)
+
+The Courant criteria a transient algorithm holds its step to, on the bound algorithm (a criterion may
+read its fields). Default `(ConvectiveCo(),)`; `VOFPISO` adds `InterfaceCo`.
+"""
+courant_criteria(solver::Bound) = (ConvectiveCo(),)
+
+"""
+    time_step_limits(solver)
+
+The `TimeStepLimit`s of a transient algorithm itself (the film's capillary limit); a model limits the
+step with `max_dt`. Default none.
+"""
+time_step_limits(solver::Bound) = ()
+
+# explicit time integration: the step is never held above the stability limit, and LocalTimeStepping is allowed
+explicit(::Type{<:AbstractAlgorithm}) = false
+
+# the step limit of a model with a `max_dt` method
+struct ModelLimit{M} <: TimeStepLimit
+    model::M
+end
+max_time_step(l::ModelLimit, args...) = max_dt(l.model)
+
+function Driver.time_step_control(s::Bound{<:AbstractAlgorithm})
+    limits = (time_step_limits(s)..., map(ModelLimit, reduce((a, m) -> (a..., step_limits(m)...), s.models; init=()))...)
+    A = typeof(s.params)
+    TimeStepControl(courant_criteria(s), s.region.models, s.region.numerics; limits, explicit=explicit(A),
+        monitor=!explicit(A), dt=s.region.clock.dt)
+end
+
+step_dt(s::Bound{<:AbstractAlgorithm}) = _step_dt(s.dt_control, s.region.clock)
+_step_dt(::Nothing, clock) = nothing
+_step_dt(c::TimeStepControl, clock) = landed_step(c, clock)
+courant_criteria(::Bound{ModelLoop}) = () # a standalone PDE has no velocity; its models' max_dt limit the step
 
 # NEW SECTION: steady runs
 

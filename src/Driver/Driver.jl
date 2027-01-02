@@ -9,19 +9,33 @@ import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework: _scheme_instance
-using XCALibre.Discretise: SteadyState, Euler, CrankNicolson
+import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
+using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
+    allocate, Lagged, registry_name, BinaryState, History, restore_history!, MissingMethodError
+using XCALibre.Discretise: begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, BDF2, LinearExtrapolation, predicted, predictor,
+    previous_levels
 using XCALibre.Solve
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, domain
+using XCALibre.Simulate: mesh, domain, old, predict!, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
+using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
+    read_foam_field, write_foam_mesh, _foam_header, _bin_list, write_json
+import TOML
+import DataAPI: describe # one function with DataFrames' describe
+using KernelAbstractions
 
 export run!
 
 include("Driver_0_contract.jl")
+include("Driver_1_levels.jl")
 include("Driver_2_log.jl")
 include("Driver_3_run.jl")
 include("Driver_4_report.jl")
 include("Driver_5_mesh_change.jl")
+include("Driver_6_monitors.jl")
+include("Driver_7_snapshot.jl")
+include("Driver_8_checkpoint.jl")
+include("Driver_9_describe.jl")
 
 end

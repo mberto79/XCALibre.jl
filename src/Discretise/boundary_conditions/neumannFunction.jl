@@ -1,12 +1,12 @@
 export NeumannFunction
 
 """
-    NeumannFunction(ID, value) <: AbstractNeumann
+    NeumannFunction(patch, value) <: AbstractNeumann
 
 Neumann boundary condition with a face-normal gradient given by a user-provided function.
 
 # Input
-- `ID` Name of the boundary given as a symbol (e.g. :outlet). Internally it gets replaced with the boundary index ID
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `value` Function, or struct subtyping `XCALibreUserFunctor`, that gives the face-normal gradient
 
 # Function requirements
@@ -32,83 +32,11 @@ same results as `Neumann(ID, g)`.
     # vector: prescribed normal derivative of each velocity component
     U_bc = NeumannFunction(:top, (x, t, i) -> SVector(0.1, 0.0, 0.0))
 """
-struct NeumannFunction{I,V,R<:UnitRange} <: AbstractNeumann
-    ID::I
+struct NeumannFunction{P,V} <: AbstractNeumann
+    patch::P
     value::V
-    IDs_range::R
 end
-Adapt.@adapt_structure NeumannFunction
 
 # face-normal gradient g of patch face `fID` (local index `i`) at `time`
-@inline _neumann_gradient(bc::NeumannFunction, faces, fID, time, i) =
-    bc.value(faces.centre[fID], time, i)
-@inline _neumann_gradient(bc::NeumannFunction, faces, fID, time, i, component) =
-    bc.value(faces.centre[fID], time, i)[component.value]
 
-# Laplacian: the boundary flux Γ g A is known, so it goes to the source with no diagonal part
-@define_boundary NeumannFunction Laplacian{Linear} VectorField begin
-    J = term.flux[fID]
-    g = _neumann_gradient(bc, faces, fID, time, i, component)
-    0.0, -term.sign*J*faces.area[fID]*g
-end
-
-@define_boundary NeumannFunction Laplacian{Linear} begin
-    J = term.flux[fID]
-    g = _neumann_gradient(bc, faces, fID, time, i)
-    0.0, -term.sign*J*faces.area[fID]*g
-end
-
-# Convection: face value φ_P + g δ, implicit in φ_P and explicit in g δ
-@define_boundary NeumannFunction Divergence{Linear} VectorField begin
-    ap = term.sign*(term.flux[fID])
-    g = _neumann_gradient(bc, faces, fID, time, i, component)
-    ap, -g*ap*faces.delta[fID]
-end
-
-@define_boundary NeumannFunction Divergence{Upwind} VectorField begin
-    ap = term.sign*(term.flux[fID])
-    g = _neumann_gradient(bc, faces, fID, time, i, component)
-    ap, -g*ap*faces.delta[fID]
-end
-
-@define_boundary NeumannFunction Divergence{LUST} VectorField begin
-    ap = term.sign*(term.flux[fID])
-    g = _neumann_gradient(bc, faces, fID, time, i, component)
-    ap, -g*ap*faces.delta[fID]
-end
-
-# Bounded = upwind boundary with -Sp(div phi): subtract ap from the diagonal
-@define_boundary NeumannFunction Divergence{BoundedUpwind} VectorField begin
-    ap = term.sign*(term.flux[fID])
-    g = _neumann_gradient(bc, faces, fID, time, i, component)
-    0.0, -g*ap*faces.delta[fID]
-end
-
-@define_boundary NeumannFunction Divergence{Linear} begin
-    ap = term.sign*(term.flux[fID])
-    g = _neumann_gradient(bc, faces, fID, time, i)
-    ap, -g*ap*faces.delta[fID]
-end
-
-@define_boundary NeumannFunction Divergence{Upwind} begin
-    ap = term.sign*(term.flux[fID])
-    g = _neumann_gradient(bc, faces, fID, time, i)
-    ap, -g*ap*faces.delta[fID]
-end
-
-@define_boundary NeumannFunction Divergence{LUST} begin
-    ap = term.sign*(term.flux[fID])
-    g = _neumann_gradient(bc, faces, fID, time, i)
-    ap, -g*ap*faces.delta[fID]
-end
-
-# Bounded = upwind boundary with -Sp(div phi): subtract ap from the diagonal
-@define_boundary NeumannFunction Divergence{BoundedUpwind} begin
-    ap = term.sign*(term.flux[fID])
-    g = _neumann_gradient(bc, faces, fID, time, i)
-    0.0, -g*ap*faces.delta[fID]
-end
-
-@define_boundary NeumannFunction Si begin
-    0.0, 0.0
-end
+@inline boundary_law(bc::NeumannFunction, face, data, step) = Gradient(bc.value(face.centre, step.time, face.patch_index))

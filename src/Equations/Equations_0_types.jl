@@ -42,24 +42,14 @@ the other equations of the same kind.
 """
 struct Own end
 
-# explicit part of a ViscousStress term, added to the sources as Source(work, sign)
-struct StressPart{W,M,C,G,B,S}
-    work::W
-    mu::M
-    cell::C
-    grad::G
-    bcs::B
-    explicit::Bool
-    sign::S
-end
-Adapt.@adapt_structure StressPart
-
 """
     SolveStats
 
 Statistics of one linear solve (one component of a vector unknown):
 
 - `initial_residual`: the scaled residual `Σ|b - Ax₀| / Σ|a_P x₀|` before the solve;
+- `final_residual`: the same residual of the solution, evaluated once after the solve so the two compare (not the
+  linear solver's stopping norm);
 - `iterations`: iterations of the linear solver (0 when `x₀` already met the tolerances);
 - `converged`: whether the linear solver met its tolerances (`atol`, `rtol` of the solver settings);
 - `seconds`: host time of the solve (of the whole `solve!` call for a vector unknown, the same for each
@@ -67,11 +57,12 @@ Statistics of one linear solve (one component of a vector unknown):
 """
 struct SolveStats{F<:Real}
     initial_residual::F
+    final_residual::F
     iterations::Int
     converged::Bool
     seconds::Float64
 end
-SolveStats{F}() where F = SolveStats{F}(F(NaN), 0, false, 0.0)
+SolveStats{F}() where F = SolveStats{F}(F(NaN), F(NaN), 0, false, 0.0)
 
 # run-time state of a bound equation; the only mutable part
 mutable struct EquationState{N,F}
@@ -96,12 +87,16 @@ struct DivDescription{F,R}
     flux::F
     result::R
 end
+struct NodeDescription{F,B}
+    field::F
+    buffer::B
+end
 
 """
     Bindings(; region, schemes, boundaries, fields)
     Bindings(; mesh, schemes, boundaries, fields, clock=Clock(F))
 
-Binds the `grad`, `face` and `div` descriptions of a solver and its models with `bind!`. `fields`
+Binds the `grad`, `face`, `node` and `div` descriptions of a solver and its models with `bind!`. `fields`
 names the cell fields (`(; U, p)`); a field takes the schemes and boundary conditions of the same
 name in `schemes` and `boundaries`. Identical requests bind to one object: two gradients are
 identical when they name the same field, gradient scheme and limiter (`NoLimiter()` for a raw
@@ -121,3 +116,6 @@ end
 Bindings(; region=nothing, mesh=region_mesh(region), schemes, boundaries, fields::NamedTuple,
     clock=region_clock(region, mesh)) =
     Bindings((; region, mesh, clock), schemes, boundaries, fields, IdDict{Tuple,AbstractField}())
+# the bindings of a region: its fields, schemes and boundary conditions, one store shared by its algorithm and models
+Bindings(r::Region, fields=r.fields) = Bindings((; region=r, mesh=region_mesh(r), clock=r.clock), r.numerics.schemes,
+    r.numerics.boundaries, fields, r.bound)

@@ -1,8 +1,7 @@
 export solve!, assemble!, relax_matrix!, linsolve!, relax!, bound!
-export nonorthogonal_face_correction, nonorthogonal_flux
 
 # the config the internal assembly and boundary kernels still take
-_config(e::Equation) = (; hardware=launch_config(e.unknown).hardware, runtime=e.runtime)
+_config(e::Equation) = (; hardware=launch_config(e.unknown).hardware)
 
 Base.:-(g::Grad) = Source(g, -1)
 
@@ -11,10 +10,10 @@ Base.:-(g::Grad) = Source(g, -1)
     solve!(eqn, source; reference=nothing)
 
 Assembles and solves the bound equation `eqn` in this order: (pre-solve copies),
-assembly, boundary conditions, reference value, non-orthogonal correction, matrix relaxation, cell
-constraints, preconditioner, linear solve; then the bounds and limits of the unknown. A pressure
-equation bound with `correctors = n` runs the sequence `n + 1` times; with a `Corrected()` Laplacian
-each pass adds the non-orthogonal correction from its gradient, refreshed before the pass. A vector unknown is solved component by component.
+assembly (with the explicit face fluxes of its terms), boundary conditions, reference value, matrix
+relaxation, cell constraints, preconditioner, linear solve; then the bounds and limits of the unknown. A
+pressure equation bound with `correctors = n` runs the sequence `n + 1` times, refreshing its gradient before
+each pass. A vector unknown is solved component by component.
 
 `source` is an extra explicit source of this solve of a vector unknown only, added at assembly and
 removed from the right-hand side after the last component: `solve!(U_eqn, -∇p)`. `reference` anchors cell 1
@@ -42,30 +41,28 @@ end
 
 # one linear solve, kept in the history: a pressure equation with correctors makes several
 function _pass!(e, extra, reference)
-    t0 = time_ns()
+    t0 = device_time(e.unknown)
     config = _config(e)
     _corrector_pass!(e)
     _assemble!(e, extra)
-    apply_boundary_conditions!(e.eqn, e.bcs, nothing, e.clock.time, config)
+    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, e.clock.time, config)
     setReference!(e.seam, reference, 1, config)
-    isnothing(e.correction) || nonorthogonal_face_correction(e.eqn, e.grad,
-        find_term(Laplacian, e).flux, config; correction=e.correction)
     _relax_matrix!(e, e.unknown, nothing)
-    isnothing(e.constraint) || e.constraint(e.eqn)
+    cell_constraints!(e.eqn, e.bcs, e.mesh)
     _update_preconditioner!(e)
-    stats = _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, config), t0)
+    stats = _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing, config), e, t0)
     _keep!(e.state, (stats,))
     stats
 end
 
 function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
-    t0 = time_ns()
+    t0 = device_time(e.unknown)
     U = e.unknown
-    _stress!(e.stress, e)
     _assemble!(e, extra)
     results = _finish_components(e.seam, e, _components!(e, U, Val(_mesh_dim(e.mesh))))
     foreach(s -> _remove_source!(e, s), extra)
-    stats = map(r -> _stats(r, t0), results)
+    seconds = device_time(U) - t0
+    stats = map(r -> SolveStats(r..., seconds), results)
     _keep!(e.state, stats)
     stats
 end
@@ -73,7 +70,7 @@ end
 function _component!(e, φ, dir, first)
     config = _config(e)
     update_equation!(e.eqn, config)
-    apply_boundary_conditions!(e.eqn, e.bcs, dir, e.clock.time, config)
+    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, dir, e.clock.time, config)
     _relax_matrix!(e, φ, dir)
     first && _update_preconditioner!(e)
     _component_solve!(e.seam, e, φ, dir)
@@ -83,9 +80,9 @@ end
 _components!(e, U, ::Val{2}) = (_component!(e, U.x, XDir(), true), _component!(e, U.y, YDir(), false))
 _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.z, ZDir(), false))
 
-# (residual, iterations, converged) of each component; distributed seams (extended in Distribute)
-# return local residual sums, reduced with one exchange and one all-reduce for all components
-_component_solve!(seam, e, φ, dir) = solve_system!(seam, e.setup, φ, dir, _config(e))
+# (initial, final residual, iterations, converged) of each component; distributed seams (extended in
+# Distribute) return local residual sums, reduced with one all-reduce for all components
+_component_solve!(seam, e, φ, dir) = solve_system!(e.mesh, seam, e.setup, φ, dir, _config(e))
 _finish_components(seam, e, results) = results
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)
@@ -101,7 +98,8 @@ Assembles the terms and sources of the bound equation `eqn` into its matrix and 
 assemble!(e::Equation) = _assemble!(e, ())
 function _assemble!(e, extra)
     foreach(grad!, e.gradients)
-    discretise!(e.eqn, e.old, _config(e); rho_prev=e.rho_old, time=e.clock.time, extra)
+    cell_sources!(e.eqn.model.sources, e.bcs, e.mesh)
+    discretise!(e.mesh, e.eqn, e.old, _config(e); rho_prev=e.rho_old, e.clock, extra)
 end
 
 """
@@ -124,9 +122,9 @@ _relax_matrix!(::Union{Explicit,Nothing}, e, φ, dir) = nothing
 Solves the assembled scalar equation `eqn` with its solver settings and returns its `SolveStats`.
 """
 function linsolve!(e::Equation{<:AbstractScalarField})
-    t0 = time_ns()
+    t0 = device_time(e.unknown)
     _update_preconditioner!(e)
-    _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, _config(e)), t0)
+    _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing, _config(e)), e, t0)
 end
 
 """
@@ -144,7 +142,7 @@ function relax!(e::Equation; final=false)
     e.state.relaxable || throw(ArgumentError(
         "relax!($(e.name)): no solve! since the last relax! (or none yet); the pre-solve copy is stale"))
     α = final ? oftype(e.setup.relax, e.final_relax) : e.setup.relax
-    isone(α) || relax!(e.unknown, e.presolve, α)
+    isone(α) || relax!(e.mesh, e.unknown, e.presolve, α)
     e.state.relaxable = false
     nothing
 end
@@ -162,15 +160,8 @@ function _corrector_pass!(e::Equation)
     nothing
 end
 
-_stress!(::Nothing, e) = nothing
-# once per step (spec 6.1): later outer passes reuse the explicit part
-function _stress!(s::StressPart, e)
-    s.explicit && first_pass(e.clock) || return nothing
-    transpose_stress!(s.work, s.mu, s.grad, s.bcs, e.clock.time, _config(e); cell_mueff=s.cell)
-end
-
 _apply_bounds!(::Nothing, e) = nothing
-_apply_bounds!(::NeighbourAverage, e) = bound!(e.unknown, e.eqn.equation.Fx, _config(e))
+_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, e.eqn.equation.Fx)
 
 _limit!(::Nothing, phi) = nothing
 _limit!((lo, hi), phi) = clamp!(phi.values, lo, hi)
@@ -192,27 +183,25 @@ end
 end
 
 _keep!(s::EquationState, stats) = (s.stats = stats; s.logged && push!(s.history, stats); nothing)
-_stats((res, iterations, converged), t0) = SolveStats(res, iterations, converged, (time_ns() - t0)/1e9)
+_stats(result, e, t0) = SolveStats(result..., device_time(e.unknown) - t0)
 
 # NEW SECTION: bounds
 
 """
-    bound!(field, work, mesh, config)
+    bound!(mesh, field, work=similar(field.values))
 
-Replaces negative values of `field` by the average of the positive values of their neighbours
+Replaces negative values of `field` on `mesh` by the average of the positive values of their neighbours
 (read from a copy in `work`), then exchanges ghost cells.
 """
-bound!(field, config) = bound!(field, similar(field.values), config)
-
-function bound!(field, work, config)
-    (; values, mesh) = field
+function bound!(mesh, field, work=similar(field.values))
+    (; values) = field
     (; cells, cell_neighbours) = mesh
     # Jacobi update: every cell reads its neighbours from the unbounded copy in `work`,
     # so the result does not depend on the order in which cells are bounded.
     copyto!(work, values)
     launch!(_bound!, length(values), values, work, cells, cell_neighbours)
     # a ghost cell sees only part of its neighbours, so it takes its owner's bounded value
-    exchange!(field)
+    exchange!(mesh, field)
 end
 
 @kernel function _bound!(values, unbounded, cells, cell_neighbours)
@@ -239,61 +228,5 @@ end
             ),
             mzero
         )
-    end
-end
-
-# NEW SECTION: non-orthogonal correction
-
-# floor on the projection of dPN onto the face normal: past it the correction is clamped,
-# trading the exact face gradient for a bounded explicit source
-const MIN_PROJECTED_DELTA_RATIO = 0.05
-
-# explicit non-orthogonal part of the Laplacian flux of an interior face: coefficient·A·(∇φ)_f⋅(n - e/(n⋅e))
-@inline function nonorthogonal_flux(face, cells, grad, coefficient)
-    (; ownerCells, area, normal, weight) = face
-    cID1, cID2 = ownerCells
-    gradi = weight*grad[cID1] + (one(weight) - weight)*grad[cID2]
-    dPN = cells[cID2].centre - cells[cID1].centre
-    projected_delta = max(dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
-    coefficient*area*(gradi⋅(normal - dPN/projected_delta))
-end
-
-@inline store_face_correction!(::Nothing, fID, value) = nothing
-
-@inline function store_face_correction!(correction, fID, value)
-    @inbounds correction[fID] = value
-    nothing
-end
-
-function nonorthogonal_face_correction(eqn, grad, flux, config; correction=nothing)
-    mesh = grad.mesh
-    (; faces, cells, cell_faces, cell_nsign) = mesh
-
-    (; b) = eqn.equation
-
-    # each cell sums the corrections of its internal faces (no atomics): the sum is the same
-    # whatever the thread count, and each face's correction is evaluated alike from both cells
-    launch!(_nonorthogonal_face_correction, length(cells),
-        b, correction, grad, flux, faces, cells, cell_faces, cell_nsign)
-end
-
-@kernel function _nonorthogonal_face_correction(
-    b, correction, grad, flux, faces, cells, cell_faces, cell_nsign)
-    i = @index(Global)
-    @inbounds begin
-        source = zero(eltype(b))
-        for fi ∈ cells.faces_range[i]
-            fID = cell_faces[fi]
-            face = faces[fID]
-            face_correction = nonorthogonal_flux(face, cells, grad, flux[fID])
-
-            if face.ownerCells[1] == i
-                store_face_correction!(correction, fID, face_correction)
-                source += face_correction
-            else
-                source -= face_correction
-            end
-        end
-        b[i] += source
     end
 end

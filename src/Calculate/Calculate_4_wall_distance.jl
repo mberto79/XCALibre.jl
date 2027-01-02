@@ -40,21 +40,20 @@ Compute the wall distance `model.turbulence.y` to the patches named in `walls` w
 conditions of `y`.
 """
 wall_distance!(model, walls, config; method::AbstractWallDistance=MeshWave()) =
-    wall_distance!(method, model, walls, config)
+    wall_distance!(method, model.turbulence.y, model.domain, walls, config)
 
 # config with the boundary conditions of y attached (used downstream, e.g. by the output writer)
 function wall_distance_config(mesh, walls, config)
     (; solvers, schemes, runtime, hardware, postprocess) = config
     BCs = wall_distance_BCs(mesh, walls, config)
-    wallBCs = assign(region=mesh, (y = [BCs...],))
-    updated_boundaries = (; config.boundaries..., y = wallBCs.y)
+    updated_boundaries = (; config.boundaries..., y = Tuple(bind_patches(BCs, mesh)))
     Configuration(
         schemes=schemes, solvers=solvers, runtime=runtime,
         hardware=hardware, postprocess=postprocess, boundaries=updated_boundaries
         )
 end
 
-# wall_distance!(::Poisson, ...) solves a bound Equation: it is defined in Equations
+# wall_distance!(::Poisson, y, mesh, ...) solves a bound Equation: it is defined in Equations
 
 function normal_distance!(y, phi, phiGrad)
     launch!(_normal_distance!, length(phi.values), y, phi, phiGrad)
@@ -91,7 +90,7 @@ function empty_boundary_names(boundaries_cpu, boundaries)
     for field_BCs ∈ boundaries
         for BC ∈ field_BCs
             if typeof(BC) <: Empty
-                push!(empty_names, boundaries_cpu[BC.ID].name)
+                push!(empty_names, boundaries_cpu[patch_index(BC)].name)
             end
         end
     end
@@ -103,8 +102,8 @@ function warn_omitted_velocity_walls(boundaries_cpu, boundaries, wall_names)
 
     omitted = Symbol[]
     for BC ∈ boundaries.U
-        if typeof(BC) <: Union{Wall,RotatingWall}
-            name = boundaries_cpu[BC.ID].name
+        if iswall(BC)
+            name = boundaries_cpu[patch_index(BC)].name
             name ∈ wall_names || push!(omitted, name)
         end
     end
@@ -123,24 +122,22 @@ end
     y.values[i] = max(-gradMag + sqrt(radicand), zero(gradMag))
 end
 
-function wall_distance!(::MeshWave, model, walls, config)
-    mesh = model.domain
+function wall_distance!(::MeshWave, y, mesh, walls, config)
     is_report_rank(mesh) && @info "Calculating wall distance (MeshWave)..."
-    (; y) = model.turbulence
     new_config = wall_distance_config(mesh, walls, config)
 
     origin = VectorField(mesh)
     y_new = ScalarField(mesh)
     origin_new = VectorField(mesh)
     seed_wall_points!(y, origin, mesh, walls)
-    exchange!((y, origin))
+    exchange!(mesh, (y, origin))
 
     sweeps = 0
     changed = true
     while changed
         sweeps += 1
-        wall_point_sweep!(y_new, origin_new, y, origin, config)
-        exchange!((y_new, origin_new))
+        wall_point_sweep!(mesh, y_new, origin_new, y, origin)
+        exchange!(mesh, (y_new, origin_new))
         changed = global_any(!same_values(y, y_new) || !same_values(origin, origin_new), mesh)
         copyto!(y.values, y_new.values)
         copyto!(origin.x.values, origin_new.x.values)
@@ -230,8 +227,8 @@ remote_wall_faces(mesh, wall_faces) = Tuple{eltype(mesh.node_coords),Vector{elty
 
 # One Jacobi sweep: each cell keeps the closest of its own and its face neighbours' wall points.
 # Reads only the previous state, so the result does not depend on cell order or partitioning.
-function wall_point_sweep!(y_new, origin_new, y, origin, config)
-    (; cell_centre, cell_faces_range, cell_neighbours) = y.mesh
+function wall_point_sweep!(mesh, y_new, origin_new, y, origin)
+    (; cell_centre, cell_faces_range, cell_neighbours) = mesh
     foreach_cell(y_new) do i
         c = cell_centre[i]
         d = y[i]

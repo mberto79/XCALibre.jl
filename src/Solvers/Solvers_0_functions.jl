@@ -63,7 +63,7 @@ volumes(mesh) = [mesh.cells[i].volume for i ∈ eachindex(mesh.cells)]
 
 # INVERSE DIAGONAL CALCULATION
 
-# SIMPLEC (simple!, csimple!): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
+# SIMPLEC (SIMPLE, CSIMPLE): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
 # like rD = V/a_P; rows whose sum is not clearly positive keep rD; ghosts stale until the exchange
 function consistent_inverse_diagonal!(rDt, rD, U_eqn::Equation)
     (; A, diag_nz) = U_eqn.eqn.equation
@@ -177,7 +177,7 @@ function ddt_coefficients!(mesh, d::Equations.DdtCorrection, rD, rDf, BCs, clock
     _old_momentum!(w.y.values, rD, a, r, map(U -> U.y.values, d.U0), dt)
     _old_momentum!(w.z.values, rD, a, r, map(U -> U.z.values, d.U0), dt)
     interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, BCs, clock.time, launch_config(wf))
+    correct_boundaries!(mesh, wf, w, BCs, clock.time)
     flux!(mesh, phiw, wf)
     old_pressure_flux!(mesh, d.pold, d, rD, rDf, BCs, clock.time)
 end
@@ -199,7 +199,7 @@ function old_pressure_flux!(mesh, op, d, rD, rDf, BCs, time)
     @. w.y.values = rD.values*g.y.values
     @. w.z.values = rD.values*g.z.values
     interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, BCs, time, launch_config(wf))
+    correct_boundaries!(mesh, wf, w, BCs, time)
     flux!(mesh, op.phi, wf)
     compact_pressure_flux!(mesh, op.phi, op.dp, g, rDf, BCs, op.laplacian)
 end
@@ -395,43 +395,13 @@ end
     end
 end
 
-## GLOBAL REDUCTION SEAMS
-
-# global_max seam: serial = identity, Distribute = MPI.Allreduce(max)
-global_max(v, mesh) = v
-
-# NEW SECTION: run continuation
-# first-iteration flux of a new binding: the previous run!'s flux when U and p are untouched since, else built from U
-function first_flux!(flux, momentum, mesh)
-    continues_run(momentum, mesh) || flux()
-    nothing
-end
-
-# a run!(model, config) continuing the last one on these fields: U and p untouched since (collective)
-continues_run(momentum, mesh) = false
-function continues_run(momentum::ModelPhysics.regular, mesh)
-    (; U, p, Umdot, pmdot) = momentum
-    fresh = U.x.values == Umdot.x.values && U.y.values == Umdot.y.values &&
-        U.z.values == Umdot.z.values && p.values == pmdot.values &&
-        all(isfinite, momentum.mdotf.values)
-    !global_any(!fresh, mesh) # all ranks rebuild if any rank cannot reuse
-end
-
-store_flux!(momentum, mdotf) = nothing
-function store_flux!(momentum::ModelPhysics.regular, mdotf)
-    (; U, p, Umdot, pmdot) = momentum
-    copyto!(momentum.mdotf.values, mdotf.values)
-    copyto!(Umdot.x.values, U.x.values); copyto!(Umdot.y.values, U.y.values)
-    copyto!(Umdot.z.values, U.z.values); copyto!(pmdot.values, p.values)
-    nothing
-end
-
 # NEW SECTION: distributed support
 # Opt-in: a model without a distributed solve seam would silently solve per-rank blocks.
 distributed_ready(::Any) = false
 distributed_ready(::Nothing) = true                 # a model the case does not define
 distributed_ready(::Incompressible) = true
-distributed_ready(::Uniform) = true
+distributed_ready(::ConductingSolid) = true
+distributed_ready(::Newtonian) = true
 distributed_ready(::Isothermal) = true
 distributed_ready(::Conduction) = true
 distributed_ready(::Laminar) = true
@@ -443,7 +413,7 @@ distributed_ready(A::Type{<:AbstractAlgorithm}, m) = distributed_ready(m)
 distributed_ready(A::Type{<:AbstractAlgorithm}, d::Declared) = distributed_ready(A, d.params)
 
 function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
-    parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy)
+    parts = (flow=model.flow, material=model.material, turbulence=model.turbulence, energy=model.energy)
     Tuple("the $(nameof(typeof(params(m)))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
 end
 

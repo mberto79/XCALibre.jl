@@ -1,4 +1,4 @@
-export Simulation, start_run!, step!, finish!, run_summary
+export Simulation, Output, start_run!, step!, finish!, run_summary
 
 # NEW SECTION. Simulation
 
@@ -46,7 +46,7 @@ mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,H}
     progress::Bool
     directory::String
     state::RunState
-    options::NamedTuple # keywords of the case for setup (petsc_options, transpose_stress, forces)
+    options::NamedTuple # keywords of the case for setup (petsc_options, forces)
     due::NamedTuple # the schedules of the run (output, report, checkpoint) as their next due point
     checkpoint::Any
     restart::Any # nothing, LatestCheckpoint() or a checkpoint directory: read when the first run starts
@@ -75,8 +75,7 @@ with `region=` during it. `outer_loops` passes of the algorithm per step. `monit
 of `AbstractMonitor`s, are then set up on the region (`setup(monitor, region)`) and kept with their
 schedules. `checkpoint`, a `Checkpoint`, writes checkpoints; `restart` (`LatestCheckpoint()` or a
 checkpoint directory) continues the run from one when it starts. With output on, a `directory` holding
-the files of another run (`log.txt`, `case.json`) gives a warning unless the run restarts or
-`overwrite=true`; from 0.8.0 it is an error.
+the files of another run (`log.txt`, `case.json`) is an error unless the run restarts or `overwrite=true`.
 """
 function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;),
         transient::Bool=false, outer_loops::Integer=1, output=nothing, monitors=nothing, hardware=nothing,
@@ -87,7 +86,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     _check_support(typeof(algorithm), region, transient)
     transient && iszero(region.clock.dt) && (region.clock.dt = runtime.dt[1]) # a clock made without a step
     solver, log = _bind(region, algorithm, options, hardware, transient)
-    _warn_overwrite(region, output, directory, restart, overwrite)
+    _check_overwrite(region, output, directory, restart, overwrite)
     output = _launched(() -> _open(output, region, directory), hardware) # after setup: a refused case writes nothing
     c = region.clock
     due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c),
@@ -330,9 +329,9 @@ end
 """
     end_step!(sim)
 
-After the last outer pass of a step. Does nothing with the time schemes of this release.
+After the last outer pass of a step: the time step of the next step, from this step's Courant numbers.
 """
-end_step!(sim::Simulation) = nothing
+end_step!(sim::Simulation) = (next_time_step!(sim.algorithm); nothing)
 
 function _limit_reached(sim)
     c = sim.clock
@@ -473,8 +472,14 @@ due!(::Nothing, c) = false
 
 # NEW SECTION. Output
 
-# fields marked with `output!`, written every `every` (`nothing`: final state and `WRITE` only) into `directory`
-# under the case directory; `fields` filters them after `output_fields`. Internal until 0.8.0.
+"""
+    Output(; format=VTK(), every=nothing, fields=:default, directory="results")
+
+The field files of a simulation, `Simulation(model, config; output=Output(...))`: the fields of the parts
+in `format` (`VTK()` or `OpenFOAM()`), every `every` (`Iterations(n)`, `TimeInterval(t)`; `nothing` writes the
+final state only, and on a `WRITE` file), in `directory` under the case directory. `fields` picks some by name.
+`output=nothing` writes no field files.
+"""
 struct Output{F,L,S,W}
     format::F
     fields::L
@@ -482,7 +487,7 @@ struct Output{F,L,S,W}
     directory::String
     writer::W # made when the simulation is bound
 end
-Output(; format=VTK(), fields=:default, every, directory=".") =
+Output(; format=VTK(), fields=:default, every=nothing, directory="results") =
     Output(format, fields === :default ? fields : Tuple(fields), every, String(directory), nothing)
 
 _every(o::Output) = o.every
@@ -510,7 +515,7 @@ function write_output!(o::Output, sim)
     r = sim.region
     c = r.clock
     fields = _marked(o.fields, output_fields(sim.algorithm, r.output))
-    write_results(c.step, c.time, domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
+    write_results(c.step, output_time(sim), domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
     _write_monitor_outputs(sim, o.writer)
 end
 
@@ -521,10 +526,13 @@ function _write!(sim, flags)
     (due || flags & WRITE_REQUESTED != 0) && _write_now!(sim)
 end
 
+# the time the written files are named by; nothing names them by iteration
+output_time(sim) = sim.transient ? sim.clock.time : nothing
+
 function _write_now!(sim)
     t = _device_time(sim)
     cd(() -> write_output!(sim.output, sim), mkpath(joinpath(sim.directory, _directory(sim.output))))
-    add_to_collection!(sim.output.writer, sim.clock.step, sim.clock.time)
+    add_to_collection!(sim.output.writer, sim.clock.step, output_time(sim))
     sim.state.write_seconds = _device_time(sim) - t
     sim.state.last_write_step = sim.clock.step
 end

@@ -16,15 +16,14 @@ mesh = UNV2D_mesh(mesh_file)
 # backend = CPU(); workgroup = 1024; activate_multithread(backend)
 backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 mesh_dev = adapt(backend, mesh)
 
 
 model = Physics(
     time = Steady(),
-    solid = Solid{Uniform}(k=10.0),
-    energy = Energy{Conduction}(),
+    material = ConductingSolid(kappa =10.0, rho = 1.0, cp = 1.0),
+    energy = Conduction(),
     domain = mesh_dev
     )
 
@@ -32,9 +31,7 @@ model = Physics(
 left_wall_temp = 10.0       # 0.0
 bottom_wall_temp = 20.0     # 1.0
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         T = [     
             Dirichlet(:left_wall, left_wall_temp),
             Zerogradient(:right_wall),
@@ -42,38 +39,36 @@ BCs = assign(
             Zerogradient(:upper_wall)
         ],
     )
-)
 
 
 
-solvers = SolverSetup(
+solvers = (T = SolverSetup(
     solver      = Cg(), # Bicgstab(), Gmres()
     preconditioner = Jacobi(), # Jacobi(), #NormDiagonal(), # DILU()
     convergence = 1e-8,
     relax       = 0.8,
     rtol = 1e-4,
     atol = 1e-5
-)
+),)
 
-schemes = Schemes(laplacian = Linear)
+schemes = (T = Schemes(laplacian = Corrected()),)
 
 
 runtime = Runtime(
-    iterations=10, write_interval=10, time_step=0.1)
+    iterations=10)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (T = 100.0,))
 
 GC.gc(true)
 
-@test initialise!(model.energy.T, 100.0) === nothing
 
-residuals = run!(model, config) # keeps the default progress bar for the on/off comparison below
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup)) # keeps the default progress bar for the on/off comparison below
 
-wall_L = boundary_average(:left_wall, model.energy.T, BCs.T, config)
-wall_R = boundary_average(:right_wall, model.energy.T, BCs.T, config)
-wall_B = boundary_average(:bottom_wall, model.energy.T, BCs.T, config)
-wall_U = boundary_average(:upper_wall, model.energy.T, BCs.T, config)
+wall_L = surface_average(sim, :T, :left_wall)
+wall_R = surface_average(sim, :T, :right_wall)
+wall_B = surface_average(sim, :T, :bottom_wall)
+wall_U = surface_average(sim, :T, :upper_wall)
 
 diagonal_temp = (left_wall_temp + bottom_wall_temp) / 2.0 # const temperature at diagonal cells
 cold_average = (left_wall_temp + diagonal_temp) / 2.0 # hottest cell is at the diagonal edge, coldest cell is the cold wall edge
@@ -84,7 +79,8 @@ tolerance = diagonal_temp / 10.0
 
 @test wall_R ≈ warm_average atol=tolerance
 @test wall_U ≈ cold_average atol=tolerance
-@test all(min(left_wall_temp, bottom_wall_temp) - 1e-6 .<= model.energy.T.values .<= max(left_wall_temp, bottom_wall_temp) + 1e-6) # maximum principle
+@test all(min(left_wall_temp, bottom_wall_temp) - 1e-6 .<= sim[:T].values .<= max(left_wall_temp, bottom_wall_temp) + 1e-6) # maximum principle
 # progress output changes nothing but the display
-initialise!(model.energy.T, 100.0)
-@test run!(model, config; progress=false) == residuals
+quiet = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup,
+    progress = false, overwrite = true))
+@test quiet.log.T.initial_residual == sim.log.T.initial_residual && quiet[:T].values == sim[:T].values

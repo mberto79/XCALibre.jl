@@ -22,9 +22,7 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
@@ -43,8 +41,8 @@ model = Physics(
 )
 
 schemes = (
-    U = Schemes(divergence=Upwind, gradient=Midpoint),
-    p = Schemes(gradient=Midpoint)
+    U = Schemes(divergence=Upwind(), gradient=Midpoint()),
+    p = Schemes(gradient=Midpoint())
 )
 
 
@@ -70,24 +68,21 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=2000, time_step=1, write_interval=500)
+    iterations=2000)
 
-hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=CPU(), workgroup=4)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 # save_output(model, "WRITE_TEST")
 
 backend = CPU()
 backend = CUDABackend()
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = 32, overwrite = true))
 
 plot(; xlims=(0,1000))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")
@@ -99,12 +94,10 @@ plot!(1:length(Rp), Rp, yscale=:log10, label="p")
 using Profile, PProf
 
 GC.gc()
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
 Profile.Allocs.clear()
 Profile.Allocs.@profile sample_rate=1 begin 
-    residuals = run!(model, config)
+    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = 32, overwrite = true))
 end
 
 PProf.Allocs.pprof()

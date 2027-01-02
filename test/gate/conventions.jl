@@ -3,7 +3,7 @@
 # user runs them; components() against subtypes and describe(T) on every built-in kind. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
 include(joinpath(@__DIR__, "common.jl"))
 import XCALibre.Discretise: ConvectionScheme, face_weights, face_correction, has_correction
-import XCALibre.Solvers: ConvectiveCo
+import XCALibre.Driver: ConvectiveCo
 import InteractiveUtils
 
 const CPU_RUN = TB.name === :cpu
@@ -11,20 +11,20 @@ const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 
 # NEW SECTION: coding rules
 # old call forms and today's user API, kept on purpose until 0.8.0
-const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
+const OLD_FORMS = ("deprecations.jl",)
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
-    abstractfloat_bound = 124, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
+    abstractfloat_bound = 117, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 214,
+    hardware_argument = 184,
     mesh_read = 83, # from stage 2: no new reads
-    hardware_unpack = 10,
+    hardware_unpack = 4,
     untyped_lookup = 14,
     nested_index = 0,
     periodic = 6, # stage 12 (connections) removes the rest
-    solver_kernel = 181, # from stage 6: solvers and models as maths, zero after stage 9b
-    mesh_traversal = 64,
-    case_name = 158, # all of src/ from stage 6 step 3 (29 in solvers and models)
+    solver_kernel = 175, # from stage 6: solvers and models as maths, zero after stage 9b
+    mesh_traversal = 63,
+    case_name = 153, # all of src/ from stage 6 step 3 (29 in solvers and models)
     matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
     io_leak = 34,
     geometry_leak = 1,
@@ -116,7 +116,7 @@ end
 # NEW SECTION: test_scheme contract
 # each wrapper once on a corrected and once on a nested scheme; Bounded(QUICK) of the template is a third
 CPU_RUN && @testset "built-in schemes pass test_scheme" begin
-    for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), LimitedLinearUpwind(),
+    for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), Limited(LinearUpwind()),
              Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())),
              TVD(VanLeer()), TVD(MinMod()), TVD(Superbee()))
         test_scheme(s)
@@ -171,9 +171,9 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     QUICK = scheme_template.QUICK
     mesh = test_mesh_2d(6, 5; skew=0.2)
     config = Configuration(solvers=nothing, schemes=nothing, boundaries=nothing, hardware=Hardware(backend=CPU(), workgroup=4),
-        runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
-    BCs = assign(region=mesh, (U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
-        Zerogradient(:right), Symmetry(:top)],))
+        runtime=Runtime(iterations=1))
+    BCs = bind_patches((U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
+        Zerogradient(:right), Symmetry(:top)],), mesh)
     mdotf = FaceScalarField(mesh)
     mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
     U, gradU = VectorField(mesh), TensorField(mesh)
@@ -182,11 +182,11 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
         eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
         discretise!(mesh, eqn, U, config)
         update_equation!(eqn, config)
-        apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0, config)
+        apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
     @test matrix(QUICK()) == matrix(Upwind())
-    @test matrix(Bounded(QUICK())) == matrix(BoundedUpwind())
+    @test matrix(Bounded(QUICK())) == matrix(Bounded(Upwind()))
 end
 
 CPU_RUN && @testset "algorithm template runs" begin
@@ -209,11 +209,16 @@ CPU_RUN && @testset "PDE template runs" begin
     Base.include(pde_template, joinpath(TEMPLATES, "pde_template.jl"))
 end
 
-# three solves per pass are logged as one entry per step, with the iterations of all three
+# three solves per pass are logged as one entry per step, with the iterations of all three; the step reports the
+# initial residual of its first solve and the final residual of its last
 CPU_RUN && @testset "algorithm template logs one entry per step" begin
-    model, config = conduction_case(iterations=2)
-    sim = run!(Simulation(model, config; algorithm=algorithm_template.SweptConduction(sweeps=3)))
-    @test length(sim.log.T.solves) == 6 && sim.log.T.step == [1, 2]
+    model, config, kw = conduction_case(iterations=2)
+    sim = run!(Simulation(model, Configuration(; algorithm=algorithm_template.SweptConduction(sweeps=3), config.schemes,
+        config.solvers, config.boundaries); kw...))
+    T = sim.log.T
+    @test length(T.solves) == 6 && T.step == [1, 2]
+    @test T.initial_residual == [last(T.solves[k]).initial_residual for k ∈ (1, 4)] &&
+        T.final_residual == [last(T.solves[k]).final_residual for k ∈ (3, 6)] && T.initial_residual[1] > T.final_residual[1]
 end
 
 # NEW SECTION: components() and describe(T)

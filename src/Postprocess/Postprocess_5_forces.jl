@@ -9,8 +9,9 @@ export Forces, forces, SurfaceAverage, surface_average, PatchField
 Monitor of the force on `patch`, or on the sum of a tuple of patches: pressure force `Fp`, viscous force `Fv`
 and the moment `M` of their sum about `point`, columns `Fpx … Mz`. The pressure force integrates
 `ρ (p - p_ref)` with the owner-cell pressure; `rho` scales a kinematic pressure (incompressible runs,
-default the fluid's density) and is not applied where `p` is absolute. The viscous force is that of
-[`viscous_force`](@ref). Series `postProcessing/forces_<patch>.csv`; [`forces`](@ref) gives the same
+default the fluid's density) and is not applied where `p` is absolute. The viscous force integrates `ρ` times the
+traction of [`wall_shear_stress`](@ref): the stress the momentum equation applies at the face, the owner-cell
+gradient of `U` with the normal gradient of its condition. Series `postProcessing/forces_<patch>.csv`; [`forces`](@ref) gives the same
 numbers after the run.
 """
 struct Forces{P,R,T,X,E,S,B,N,O,W} <: AbstractMonitor
@@ -25,9 +26,11 @@ struct Forces{P,R,T,X,E,S,B,N,O,W} <: AbstractMonitor
     format::O
     state::W # the bound inputs (gradient, densities, conditions), set by setup
 end
-Forces(patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
-    stop=nothing, name=nothing, format=CSV()) =
-    Forces(_patches(patch), rho, p_ref, SVector{3}(point...), every, start, stop, name, format, nothing)
+function Forces(patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
+        stop=nothing, name=nothing, format=CSV())
+    Forces(_patches(patch), rho, p_ref, Tuple(point), every, start, stop, name, format, nothing)
+end
+units(::Type{<:Forces}) = (rho=SI.density, p_ref=SI.of(:p), point=SI.distance)
 _patches(p::Symbol) = p
 _patches(p) = Tuple(Symbol.(p))
 
@@ -49,16 +52,18 @@ The force on `patch` (or a tuple of patches) now, as [`Forces`](@ref) computes i
 function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0))
     region = _region(sim)
     p = _patches(patch)
-    (; patch=p, time=region.clock.time, _forces(_force_inputs(region, rho), region, p, p_ref, SVector{3}(point...))...)
+    rho, p_ref, point = to_si(rho, SI.density, "`rho`"), to_si(p_ref, field_units(region, :p), "`p_ref`"),
+        to_si(point, SI.distance, "`point`")
+    (; patch=p, time=region.clock.time, _forces(_force_inputs(region, rho), region, p, p_ref, point)...)
 end
 
 # today's Physics carries the fluid and turbulence models until models are bound parts
 function _force_inputs(region, rho; bound=false)
     model, config = region.models, region.numerics
     TF = value_type(mesh(region))
-    (; U, p) = model.momentum
-    kinematic = model.fluid isa AbstractIncompressible
-    rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.fluid.rho
+    (; U, p) = model.flow
+    kinematic = params(model.flow) isa AbstractIncompressible
+    rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.material.rho
     rhop = kinematic ? rhov : ConstantScalar(one(TF)) # absolute pressure is not scaled
     nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νt
     # a monitor's gradient follows the region (clock, mesh changes); a query's is made for the time now
@@ -66,7 +71,7 @@ function _force_inputs(region, rho; bound=false)
     schemes = config.schemes
     bcs = specialise(config.boundaries.U, U, mesh(region), :U)
     gradU = schemes isa NamedTuple && haskey(schemes, :U) ? Grad(U, schemes.U; bcs, at...) : Grad(U; bcs, at...)
-    (; U, p, gradU, rhop, rhov, nu=model.fluid.nu, nut, bcs, boundary_info=model.boundary_info)
+    (; U, p, gradU, rhop, rhov, nu=model.material.nu, nut, bcs, boundary_info=boundary_map(model.domain))
 end
 
 # pressure and viscous force and moment, summed over the patches
@@ -76,7 +81,7 @@ function _forces(s, region, patches, p_ref, point)
     t = TF(region.clock.time)
     F = sum(_patches_of(patches)) do patch
         bc = _patch_bc(s.bcs, boundary_index(s.boundary_info, patch))
-        _patch_force(region, patch, s, bc, TF(p_ref), SVector{3,TF}(point), t)
+        _patch_force(region, patch, s, bc, TF(p_ref), SVector{3,TF}(point...), t)
     end
     (pressure=F[SVector(1, 2, 3)], viscous=F[SVector(4, 5, 6)], moment=F[SVector(7, 8, 9)])
 end
@@ -99,8 +104,9 @@ function _patch_force(region, patch, s, bc, p_ref, x0, t)
     allreduce_sum(region, F)
 end
 
+# kinematic force per area on face fID, -ν_eff τ_b·n/μ: the momentum boundary stress
 _viscous_traction(BC, Uc, Mc, nueff, faces, fID, time) =
-    carries_shear(BC) ? _wall_traction(BC, Uc, Mc, nueff, faces, fID, time) : zero(Uc)
+    carries_shear(BC) ? -nueff*boundary_stress(BC, Uc, Mc, faces, fID, time) : zero(Uc)
 
 # NEW SECTION. Averages on patches and volumes
 
@@ -152,7 +158,7 @@ end
 
 function _set_boundary_values!((; φ, φf, bcs), region)
     interpolate!(mesh(region), φf, φ)
-    correct_boundaries!(mesh(region), φf, φ, bcs, region.clock.time, region.numerics)
+    correct_boundaries!(mesh(region), φf, φ, bcs, region.clock.time)
 end
 
 function _surface_average(s, region, patch, weight)

@@ -427,15 +427,15 @@ end
 # Mesh write output
 abstract type AbstractWriter end
 """
-    VTK(; binary=false)
+    VTK(; binary=true)
 
-VTK output: ASCII files by default; `binary=true` writes binary `.vtu` (appended raw data). Distributed runs
-always write binary, one `.vtu` piece per rank listed in a `.pvtu` file.
+VTK output: binary `.vtu` files (appended raw data) by default; `binary=false` writes ASCII (`.vtk` in 2D,
+`.vtu` in 3D). Distributed runs always write binary, one `.vtu` piece per rank listed in a `.pvtu` file.
 """
 struct VTK <: AbstractWriter
     binary::Bool
 end
-VTK(; binary::Bool=false) = VTK(binary)
+VTK(; binary::Bool=true) = VTK(binary)
 struct OpenFOAM <: AbstractWriter end
 
 # NEW SECTION: where a value lives

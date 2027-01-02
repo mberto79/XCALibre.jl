@@ -1,5 +1,5 @@
 export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue
-export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, carries_shear, foam_patch_type
+export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, foam_patch_type
 
 # NEW SECTION: responses
 
@@ -269,12 +269,19 @@ from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
     _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, patch_data(BC), (; time)), Uc, face), face.normal)
 end
 
+# the viscous stress per unit viscosity through boundary face `fID`, (M_b + dev2(M_bᵀ))·n: the Laplacian and transpose
+# parts of the momentum boundary flux
+@inline boundary_stress(BC, Uc, Mc, faces, fID, time) =
+    (Mb = boundary_gradient(BC, Uc, Mc, faces, fID, time); (Mb + dev2(Mb'))*faces.normal[fID])
+
 """
     iswall(bc)
 
 `true` for a wall: wall distance and wall functions take its patches.
 """
 iswall(bc) = false
+# the names of the wall patches of the bound conditions `bcs`
+wall_patches(bcs, mesh) = Tuple(get_boundaries(mesh.boundaries)[patch_index(bc)].name for bc ∈ bcs if iswall(bc))
 
 """
     carries_shear(bc)

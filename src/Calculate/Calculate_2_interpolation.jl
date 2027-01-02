@@ -38,14 +38,13 @@ Fills the bound face values `φf` from its cell field and boundary conditions.
 """
 function interpolate!(v::FaceView)
     _face_values!(v.mesh, v.result, v.field, Linear(), nothing, nothing)
-    boundary_values!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
+    correct_boundaries!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
     nothing
 end
 
-# the boundary faces of φf from boundary conditions, a boundary expression or (nothing) the cell values
-boundary_values!(mesh, φf, φ, ::Nothing, time) = nothing
-boundary_values!(mesh, φf, φ, bcs, time) = correct_boundaries!(mesh, φf, φ, bcs, time, launch_config(φf))
-function boundary_values!(mesh, φf, φ, b::Pointwise, time)
+# the boundary faces of φf from a boundary expression, or (nothing) the cell values
+Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) = nothing
+function Discretise.correct_boundaries!(mesh, φf, φ, b::Pointwise, time)
     foreach_face(mesh.boundary_cellsID) do f
         @inbounds φf[f] = b[f]
     end
@@ -72,7 +71,7 @@ Sets the boundary faces of `φf` from the boundary conditions of the field `φ` 
 function Discretise.correct_boundaries!(r::Region, phif, phi)
     name = findfirst(f -> f === phi, r.fields)
     isnothing(name) && throw(ArgumentError("correct_boundaries!: the field is none of the region's fields"))
-    correct_boundaries!(mesh(r), phif, phi, region_boundaries(r)[name], r.clock.time, launch_config(phif))
+    correct_boundaries!(mesh(r), phif, phi, region_boundaries(r)[name], r.clock.time)
 end
 
 ## FACE VALUES OF A CONVECTION SCHEME
@@ -99,7 +98,7 @@ end
 # the periodic boundary values are overwritten by the connections' values
 function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs, time; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)
-    correct_boundaries!(mesh, phif, phi, bcs, time, launch_config(phif))
+    correct_boundaries!(mesh, phif, phi, bcs, time)
     connection_loop!(_scheme_pair!, mesh, bcs, phif, phi, scheme, flux, grad)
 end
 

@@ -304,15 +304,11 @@ nu = 1e-3
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh
     )
 
-BCs = assign(
-    region = mesh,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -326,7 +322,6 @@ BCs = assign(
             Symmetry(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -346,22 +341,19 @@ solvers = (
 )
 
 schemes = (
-    U = Schemes(divergence = Linear),
+    U = Schemes(divergence = Linear()),
     p = Schemes()
 )
 
-runtime = Runtime(iterations = 5, write_interval = -1, time_step = 1)
-hardware = Hardware(backend = CPU(), workgroup = 1024)
+runtime = Runtime(iterations = 5)
 
 config = Configuration(
-    solvers = solvers, schemes = schemes, runtime = runtime, hardware = hardware, boundaries = BCs)
+    solvers = solvers, schemes = schemes, boundaries = BCs, initial = (U = velocity, p = 0.0))
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true))
 
-is_root() && println("final pressure residual ", residuals.p[end])
+is_root() && println("final pressure residual ", sim.log.p.initial_residual[end])
 
 # output
 
@@ -373,42 +365,38 @@ both. `bind_device!(backend)` binds the calling rank to a GPU by its position am
 its own node, so the ranks on each node take that node's devices in turn; when a node has more
 ranks than GPUs they share one and a warning says so.
 
-Output on a distributed mesh is written with `output=OpenFOAM()` in the decomposed layout; VTK has
-no decomposed writer, so a run that asks for VTK output with a positive `write_interval` stops with
-an error at its first write. Leave `write_interval=-1` when no output is needed.
-Runtime post-processing (`postprocess` in the `Configuration`) runs on distributed meshes as in
-serial. `FieldAverage`, `FieldRMS`, `ReynoldsStress` and `Qcriterion` update each rank's own cells,
-and with `output=OpenFOAM()` their fields are written to the processor directories next to `U` and
+Output on a distributed mesh is written with `output=Output(format=OpenFOAM(), every=...)` in the
+decomposed layout; VTK has no decomposed writer, so a run that asks for VTK output stops with an
+error at its first write. Give `output=nothing` when no output is needed.
+Monitors (`Simulation(...; monitors=[...])`) run on distributed meshes as in serial. `FieldAverage`, `FieldRMS`, `ReynoldsStress` and `Qcriterion` update each rank's own cells,
+and with OpenFOAM output their fields are written to the processor directories next to `U` and
 `p`. A `Probe` is sampled by the rank that owns the cell nearest to its location (the same cell as
-in serial) and rank 0 writes the probe file; the cell is found when the simulation is built, so
-`Probe(model.momentum.U; location=..., name=...)` needs no mesh (a mesh argument is accepted and unused).
-The patch force integrals [`pressure_force`](@ref) and [`viscous_force`](@ref) are distributed and
-collective: every rank must call them (after or between `run!` calls), each rank integrates the faces
-of the patch it holds and every rank returns the sum over ranks. Calling them on one rank only hangs.
+in serial) and rank 0 writes the probe file. The queries [`forces`](@ref) and
+[`surface_average`](@ref) are distributed and collective: every rank must call them (after or between
+`run!` calls), each rank integrates the faces of the patch it holds and every rank returns the sum over
+ranks. Calling them on one rank only hangs.
 
 ## Output, checkpoints and restart
 
-With `output=OpenFOAM()` every rank writes `processor<rank>/<time>/` in the working directory, in
+With `output=Output(format=OpenFOAM(), every=...)` every rank writes `processor<rank>/<time>/` in the working directory, in
 OpenFOAM's binary format: the mesh once under `constant/polyMesh`, and at each write the fields,
 the face flux `phi` and a `uniform/time` file with the iteration and time step. Open the case in
 ParaView through the `XCALibre.foam` file that rank 0 creates, or combine it with `reconstructPar`
 when the decomposition came from `decomposePar`.
 
-Every write is also a checkpoint. `write_interval` counts iterations (steady) or time steps
-(transient), and a write happens whenever the iteration number is a multiple of it. To continue a
-run, launch the same script on the same number of ranks, in the same directory, with `restart` set
-to a written iteration (steady), time (transient) or time-directory name, and `iterations` set to
-where the run should stop:
+Every write is also a restart point. To continue a run, launch the same script on the same number
+of ranks, in the same directory, with `restart` set to a written iteration (steady) or time
+(transient), and `iterations` set to where the run should stop:
 
 ```julia
-residuals = run!(model, config; output=OpenFOAM(), restart=500)   # resumes after iteration 500
+output = Output(format = OpenFOAM(), every = Iterations(500))
+sim = run!(Simulation(model, config; runtime, output, restart = 500))   # resumes after iteration 500
 ```
 
 The resumed run reads every field of the run that was written (velocity, pressure, turbulence
 fields, the face flux, and the time and time step of a transient run) and continues from the next
 iteration. Written results hold no time history, so the first step is backward Euler (the log
-says so); a steady or Euler run continues exactly as the uninterrupted one. The residual vectors it
-returns keep their initial fill for the iterations that were not run. Serial `OpenFOAM()` output is
+says so); a steady or Euler run continues exactly as the uninterrupted one. Serial `OpenFOAM()` output is
 not a restart source. For an exact restart of any run, serial or distributed, use checkpoints
 (`checkpoint=Checkpoint(...)`, `restart=LatestCheckpoint()`, see [Restarting simulations](@ref)).
 
@@ -475,7 +463,7 @@ solve. Use it for anything the list above does not cover. It overrides the mappe
 also names a type for a solver or preconditioner that has no mapping:
 
 ```julia
-run!(model, config; petsc_options="-pc_type sor -ksp_monitor")
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, petsc_options = "-pc_type sor -ksp_monitor"))
 ```
 
 To configure one equation differently, pass a named tuple keyed by the equation's label instead:
@@ -483,7 +471,7 @@ To configure one equation differently, pass a named tuple keyed by the equation'
 equation only, after `all`:
 
 ```julia
-run!(model, config; petsc_options = (all = "-log_view", U = "-pc_type asm -sub_pc_type ilu"))
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, petsc_options = (all = "-log_view", U = "-pc_type asm -sub_pc_type ilu")))
 ```
 
 PETSc also reads these options at start-up, so options that must be set before PETSc initialises,
@@ -743,10 +731,10 @@ automatically when the mesh is distributed, and your script needs nothing extra.
 Distributed today:
 
 - Steady and transient incompressible flow through the SIMPLE and PISO families.
-- The Laplace (conduction) solver, and `potential_flow!` for initialising a velocity field.
-- The explicit density-based solver for `Fluid{SupersonicFlow}` (`godunov!`), with every flux,
-  reconstruction and time-stepping scheme, global and local time stepping, `Laminar`, `KOmega` and
-  `KOmegaSST` turbulence, and the force history of `run!(...; forces=...)`. Each rank updates its
+- Heat conduction (`HeatConduction`), and `PotentialFlow()` for initialising a velocity field.
+- The explicit density-based algorithm `Godunov`, with every flux, reconstruction and
+  time-stepping scheme, global and local time stepping, `Laminar`, `KOmega` and `KOmegaSST`
+  turbulence, and the `Forces` monitor. Each rank updates its
   own cells; the conserved state and the gradients the flux needs are exchanged at every stage, and
   residuals, time steps and forces are reduced over all ranks, so a run matches the serial one to
   round-off (to the linear-solver tolerance of `k` and `omega` with a turbulence model).
@@ -757,7 +745,7 @@ Distributed today:
 Not distributed yet. These raise an error naming every missing piece, rather than silently giving a
 wrong answer: without a distributed linear-solve seam each rank would solve only its own block.
 
-- Pressure-based compressible flow (`csimple!`, `cpiso!`), multiple reference frames, the film
+- Pressure-based compressible flow (`CSIMPLE`, `CPISO`), rotating zones (`RotatingZone`), the film
   model and the multiphase solver.
 - The `KOmegaLKE` transition model and the LES models other than `WALE`.
 - Float32 with `BoomerAMG`, because the stock PETSc libraries include hypre at Float64 only.

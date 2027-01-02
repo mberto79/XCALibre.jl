@@ -1,6 +1,8 @@
 module ModelFramework
 
 using Accessors
+using Accessors: ConstructionBase
+using ScopedValues: ScopedValue, with
 using SparseArrays
 using StaticArrays
 using Adapt

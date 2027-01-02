@@ -19,9 +19,7 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
@@ -40,8 +38,8 @@ model = Physics(
 )
 
 schemes = (
-    U = Schemes(time=Euler, divergence=Upwind, gradient=Midpoint),
-    p = Schemes(time=Euler, gradient=Midpoint)
+    U = Schemes(divergence=Upwind(), gradient=Midpoint()),
+    p = Schemes(gradient=Midpoint())
 )
 
 
@@ -67,24 +65,21 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=10000, write_interval=100, time_step=0.0025)
+    iterations=10000, dt=0.0025)
 
-hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=CPU(), workgroup=4)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 # save_output(model, "WRITE_TEST")
 
 backend = CPU()
 backend = CUDABackend()
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = 32))
 
 plot(; xlims=(0,1000))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")

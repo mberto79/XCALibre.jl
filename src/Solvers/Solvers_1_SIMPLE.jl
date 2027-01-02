@@ -1,15 +1,4 @@
-export simple!, SIMPLE, SIMPLEC
-
-"""
-    simple!(model, config; output=VTK(), pref=nothing, ncorrectors=0, progress=true,
-        transpose_stress=true, consistent=false)
-
-Runs the steady incompressible case `model` with the SIMPLE algorithm (`consistent=true`: SIMPLEC),
-as `run!(model, config)` does. Returns a `NamedTuple` with the residuals `Ux`, `Uy`, `Uz` and `p` of
-each iteration.
-"""
-simple!(model, config; consistent=false, ncorrectors=0, pref=nothing, kwargs...) =
-    run!(model, config; algorithm=(consistent ? SIMPLEC : SIMPLE)(; ncorrectors, pref), kwargs...)
+export SIMPLE, SIMPLEC
 
 """
     SIMPLE(; ncorrectors=0, pref=nothing)
@@ -50,18 +39,18 @@ function incompressible_setup(algorithm, state; source=nothing)
     (; model, config) = state
     petsc_options = get(state, :petsc_options, nothing)
     (; solvers, schemes, runtime, boundaries) = config
-    (; U, p, pf) = model.momentum
+    (; U, p, pf) = model.flow
     mesh = model.domain
 
     bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
-    mdotf = model.momentum.mdotf
+    mdotf = model.flow.mdotf
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
     nueff = FaceScalarField(mesh)
     divHv = ScalarField(mesh)
 
     U_terms = Time(U) + Divergence(mdotf, U) -
-        viscous_stress(state, nueff, U, cell_nueff(model.fluid.nu, model.turbulence))
+        viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
     U_eqn = Equation(source === nothing ? U_terms == 0 : U_terms == -Source(source);
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
         bindings, petsc_options, ddt_correction=(; pressure=(p, ∇p, schemes.p.laplacian)))
@@ -80,11 +69,11 @@ function incompressible_start!(solver, Uface)
     (; model, config, U, p, mdotf, nueff, ∇p, gradU) = solver
     mesh = model.domain
     exchange!(mesh, U); exchange!(mesh, p) # prime ghosts
-    first_flux!(() -> flux!(mdotf, Uface), model.momentum, mesh)
+    flux!(mdotf, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
-    update_nueff!(nueff, model.fluid.nu, model.turbulence)
+    update_nueff!(nueff, model.material.nu, model.turbulence)
     nothing
 end
 
@@ -95,7 +84,7 @@ function setup(algorithm::SIMPLEFamily, state)
     mesh = model.domain
     (; U, p, mdotf, divHv, gradU) = base
     (; boundaries) = base.config
-    (; Uf, pf) = model.momentum
+    (; Uf, pf) = model.flow
     S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
@@ -125,7 +114,7 @@ function iterate!(solver::Bound{<:SIMPLEFamily})
 
     if last_pass(solver)
         update_models!(solver, AfterFlow())
-        update_nueff!(solver.nueff, solver.model.fluid.nu, solver.model.turbulence)
+        update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
     end
 end
 

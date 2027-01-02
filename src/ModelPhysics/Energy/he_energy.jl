@@ -2,58 +2,59 @@ export SensibleEnthalpy, InternalEnergy, TotalEnergy
 export thermo_Psi!
 
 """
-    SensibleEnthalpy(; Tref)
+    SensibleEnthalpy(; Tref, T_limits=nothing)
 
 Energy as the sensible enthalpy `he = cp (T - Tref)` of a compressible flow, with the pressure work and the
 kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived), and the face values and
-work fields its equation reads. Until 0.8.0 a case gives it as `Energy{SensibleEnthalpy}(Tref=...)`.
+work fields its equation reads. `T_limits = (Tmin, Tmax)` clamps the temperature after each energy solve.
 """
-@kwdef struct SensibleEnthalpy{T} <: AbstractEnergyModel
+struct SensibleEnthalpy{T,L} <: AbstractEnergyModel
     Tref::T
+    T_limits::L
 end
+SensibleEnthalpy(; Tref, T_limits=nothing) = SensibleEnthalpy(Tref, T_limits)
 
 """
-    InternalEnergy(; Tref)
+    InternalEnergy(; Tref, T_limits=nothing)
 
 Energy as the internal energy `he = cv (T - Tref)`, `cv = cp/γ`, with the pressure work `-p ∇·U` and no
-kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived). Until 0.8.0 a case gives it as
-`Energy{InternalEnergy}(Tref=...)`.
+kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived). `T_limits = (Tmin, Tmax)` clamps
+the temperature after each energy solve.
 """
-@kwdef struct InternalEnergy{T} <: AbstractEnergyModel
+struct InternalEnergy{T,L} <: AbstractEnergyModel
     Tref::T
+    T_limits::L
 end
+InternalEnergy(; Tref, T_limits=nothing) = InternalEnergy(Tref, T_limits)
 
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
-units(::Type{<:HeEnergy}) = (Tref=SI.temperature,)
-const _WORK = (solved=false, output=false, predicted=false)
-
-Energy{E}(; Tref) where E<:HeEnergy = (m = E(Tref); Energy{E,typeof(m)}(m))
+units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature)
 
 """
     TotalEnergy()
 
 Energy as the total energy `rhoE` of a density-based algorithm (`Godunov()`), which advances `rhoE` and
 recovers `T` through the equation of state: owns `rhoE` and `T`, both written by the algorithm, and the
-face values `Tf`. Until 0.8.0 a supersonic case gives `Energy{SensibleEnthalpy}(...)`, which means this.
+face values `Tf`.
 """
 struct TotalEnergy <: AbstractEnergyModel end
-Energy{TotalEnergy}() = Energy{TotalEnergy,TotalEnergy}(TotalEnergy())
 
-fields(::TotalEnergy) = (rhoE=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false, predicted=false),
-    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...))
+fields(::TotalEnergy) = (rhoE=work_field(ScalarField; units=SI.pressure),
+    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=work_field(FaceScalarField; units=SI.temperature))
 update!(::Bound{<:TotalEnergy}) = nothing
-_energy(::SensibleEnthalpy, ::SupersonicFlow) = TotalEnergy()
 
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
-    mueff_cell=FieldSpec(ScalarField; units=SI.dynamic_viscosity, _WORK...), hef=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
-    Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...), K=FieldSpec(ScalarField; units=SI.specific_energy, _WORK...), Kf=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
-    S_he=FieldSpec(ScalarField; units=SI.pressure*SI.frequency, _WORK...))
+    mueff_cell=work_field(ScalarField; units=SI.dynamic_viscosity), hef=work_field(FaceScalarField; units=SI.specific_energy),
+    Tf=work_field(FaceScalarField; units=SI.temperature), K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
+    S_he=work_field(ScalarField; units=SI.pressure*SI.frequency))
 dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :cp, :gamma, :Pr)
 slot(::HeEnergy) = AfterMomentum()
 
 function setup(m::HeEnergy, state)
     (; he, T, K, S_he, rho, mdotf, region) = state
     (; schemes, boundaries) = region.numerics
+    isnothing(region.numerics.solvers.he.limit) || throw(Removed08("solvers.he = SolverSetup(limit=(Tmin, Tmax))",
+        "give the temperature limits to the energy model, `$(nameof(typeof(m)))(T_limits=(Tmin, Tmax))`"))
     msh = mesh(region)
     (; cp, gamma) = state
     keff = FaceScalarField(msh)
@@ -68,7 +69,9 @@ function setup(m::HeEnergy, state)
         Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, g) - Laplacian(keff, he)
         == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi); region)
     rates = _energy_rates(m, energy_eqn.time_term, state, S_he, dKdt, region)
-    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU=bind!(region, grad(state.U)))
+    gradU = bind!(region, grad(state.U))
+    stress = bind_term(ViscousStress(state.mueff, state.U), schemes.U, region, gradU)
+    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress)
 end
 
 # the internal-energy equation has no kinetic-energy flux
@@ -102,8 +105,7 @@ function update!(m::Bound{<:HeEnergy})
     _conductivity!(params, m)
     _sources!(params, m)
     solve!(m.energy_eqn)
-    limit = region.numerics.solvers.he.limit
-    isnothing(limit) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ limit)...)
+    isnothing(params.T_limits) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ params.T_limits)...)
     T.values .= temperature.(Ref(params), he.values, cp.values, gamma.values)
 end
 
@@ -112,7 +114,7 @@ _conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gamm
 
 # h + K: kinetic-energy transport, dp/dt and the viscous work ∇·(τ·U)
 function _sources!(::SensibleEnthalpy, m)
-    (; U, rho, mdotf, mueff, he, K, Kf, mueff_cell, region, energy_eqn, divK, Phi, total_gradient, rates, gradU) = m
+    (; U, rho, mdotf, he, K, Kf, region, energy_eqn, divK, Phi, total_gradient, rates, gradU, stress) = m
     # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
     Uf = gradU.buffer
     foreach_cell(K) do i
@@ -129,7 +131,7 @@ function _sources!(::SensibleEnthalpy, m)
     time_level!(energy_eqn.time_term, he, rho, energy_eqn.clock) # c of a Crank-Nicolson step
     _kinetic_rate!(rates.K, rho, K, rates.K0)
     ddt!(rates.p)
-    viscous_work!(mesh(region), Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, region.numerics.boundaries.U, region.clock.time)
+    viscous_work!(mesh(region), Phi, stress, gradU, Uf, mdotf, region.numerics.boundaries.U, region.clock.time)
 end
 
 # e: pressure work -p ∇·U and the dissipation τ:∇U, no kinetic terms
@@ -148,21 +150,24 @@ end
 
 capacity(::SensibleEnthalpy, cp, γ) = cp
 capacity(::InternalEnergy, cp, γ) = cp/γ
-@inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - e.Tref)
+@inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - oftype(T, e.Tref)) # Tref in the field precision
 @inline temperature(e::HeEnergy, he, cp, γ) = he/capacity(e, cp, γ) + e.Tref
+# a FixedTemperature bound to the energy variable gives its face value from the model
+@inline (e::HeEnergy)(T, cp, γ) = energy(e, T, cp, γ)
+energy_variable(::HeEnergy) = :he
 # ψ = ρ/p of the ideal gas
 @inline compressibility(e::HeEnergy, he, cp, γ, R) = (c = capacity(e, cp, γ); c/(R*(he + c*e.Tref)))
 
 # ψ at the cells and at the faces (he with its boundary values)
 function thermo_Psi!(model::Physics, Psi::ScalarField)
-    (; cp, gamma, R) = model.fluid
+    (; cp, gamma, R) = model.material
     Psi.values .= compressibility.(Ref(model.energy.params), model.energy.he.values, cp.values, gamma.values, R.values)
 end
 function thermo_Psi!(model::Physics, Psif::FaceScalarField, time, config)
     (; hef, he) = model.energy
-    (; cp, gamma, R) = model.fluid
+    (; cp, gamma, R) = model.material
     interpolate!(model.domain, hef, he)
-    correct_boundaries!(model.domain, hef, he, config.boundaries.he, time, config)
+    correct_boundaries!(model.domain, hef, he, config.boundaries.he, time)
     Psif.values .= compressibility.(Ref(model.energy.params), hef.values, cp.values, gamma.values, R.values)
 end
 

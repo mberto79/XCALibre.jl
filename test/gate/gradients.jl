@@ -20,7 +20,7 @@ function gradient(tb, mesh, init, bc; scheme=LeastSquares(), limiter=NoLimiter()
     m = backend_mesh(tb, mesh)
     phi = init(0.0, 0.0, 0.0) isa Number ? ScalarField(m) : VectorField(m)
     initialise!(m, phi, init)
-    bcs = assign(region=m, (phi=patch_bcs(mesh, bc),)).phi
+    bcs = bind_patches((phi=patch_bcs(mesh, bc),), m).phi
     r = Grad(phi; mesh=m, scheme, bcs)
     g = Grad(phi; mesh=m, scheme, limiter, bcs, raw=r) # limits a copy of r
     set === nothing ? (grad!(r); grad!(g)) : (initialise!(m, r.result, set); initialise!(m, g.result, set); limit!(g)) # set: by hand
@@ -93,7 +93,7 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
             m = backend_mesh(tb, QUAD)
             a, b, gh = ScalarField(m), ScalarField(m), FaceScalarField(m)
             initialise!(m, a, lin2d); initialise!(m, b, wave); fill!(gh.values, 0.3)
-            bcs(f) = assign(region=m, (phi=patch_bcs(QUAD, n -> DirichletFunction(n, f)),)).phi
+            bcs(f) = bind_patches((phi=patch_bcs(QUAD, n -> DirichletFunction(n, f)),), m).phi
             ∇a = Grad(a; mesh=m, scheme=LeastSquares(), bcs=bcs(lin2d_face))
             ∇b = Grad(b; mesh=m, scheme=LeastSquares(), bcs=bcs(wave_face))
             Ψ = Grad(FaceJump(∇a) + 2.0*(gh*FaceJump(∇b)); mesh=m, scheme=LeastSquares(), bcs=())
@@ -139,7 +139,7 @@ linear_factors(mesh, limiter) = [l ⋅ SLOPE/(SLOPE ⋅ SLOPE) for l ∈ factors
     m = backend_mesh(TB, LQUAD)
     phi = ScalarField(m)
     initialise!(m, phi, ramp)
-    bcs = assign(region=m, (phi=patch_bcs(LQUAD, Zerogradient),)).phi
+    bcs = bind_patches((phi=patch_bcs(LQUAD, Zerogradient),), m).phi
     raw = Grad(phi; mesh=m, bcs)
     lim = Grad(phi; mesh=m, limiter=MFaceBased(), bcs, raw)
     alone = Grad(phi; mesh=m, limiter=MFaceBased(), bcs)
@@ -209,40 +209,5 @@ end
         _, lx = factors(LTRI, stepf, limiter)
         _, ly = factors(LTRI, swave, limiter)
         @test all(i -> gU[i][1, :] ≈ lx[i] && gU[i][2, :] ≈ ly[i], eachindex(lx))
-    end
-end
-
-# NEW SECTION: deprecated forms (host API until 0.8.0)
-if TB.name === :cpu
-    @testset "old gradient, limiter and divergence forms" begin
-        mesh = test_mesh_2d(6, 5; skew=0.2, jitter=0.1)
-        config = Configuration(solvers=nothing, schemes=nothing, boundaries=nothing,
-            hardware=Hardware(backend=CPU(), workgroup=4), runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
-        BCs = assign(region=mesh, (phi=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Dirichlet(:top, 0.0)],))
-        phi = ScalarField(mesh)
-        phi.values .= [sin(3c[1]) + c[2]^2 for c ∈ mesh.cell_centre]
-        phif, d_old = FaceScalarField(mesh), ScalarField(mesh)
-        XCALibre.ModelPhysics.remember_mesh!(mesh, (phi, phif, d_old)) # as the Physics constructor does
-        for S ∈ (Gauss, LeastSquares)
-            old = Grad{S}(phi)
-            grad!(old, FaceScalarField(mesh), phi, BCs.phi, 0.0, config)
-            limit_gradient!(FaceBased(mesh), old, phi, config)
-            new = Grad(phi; mesh, scheme=S(), limiter=FaceBased(), bcs=BCs.phi)
-            grad!(new)
-            @test old.result.x.values == new.result.x.values && old.result.y.values == new.result.y.values
-            @test limit_gradient!(nothing, old, phi, config) === nothing
-        end
-        interpolate!(mesh, phif, phi)
-        old = Grad{Gauss}(phif)
-        grad!(old, phif, config)
-        new = Grad(phi; mesh, bcs=Prefilled(), buffer=phif)
-        grad!(new)
-        @test old.result.x.values == new.result.x.values
-        psif = FaceScalarField(mesh)
-        psif.values .= mesh.face_area
-        div!(d_old, psif, config)
-        d_new = Div(psif; mesh)
-        div!(d_new)
-        @test d_old.values == d_new.result.values
     end
 end

@@ -18,6 +18,7 @@ struct Wall{P,V} <: AbstractPhysicalConstraint
     patch::P
     value::V
 end
+units(::Type{<:Wall}) = (value=SI.of_field,)
 
 Wall(name::Symbol) = Wall(name, 0)
 

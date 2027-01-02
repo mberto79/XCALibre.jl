@@ -4,17 +4,15 @@ export KOmegaLKE
 # dynamics using OpenFOAM, Royal Aeronautical Society, General Aviation Conference, 2015 (and Medina et al. 2018)
 
 """
-    KOmegaLKE(; Tu, walls, wall_distance=MeshWave(), C1=0.02974, C2=59.79, C3=1.191, C4=1.65e-13, Cmu=0.09,
+    KOmegaLKE(; Tu, wall_distance=MeshWave(), C1=0.02974, C2=59.79, C3=1.191, C4=1.65e-13, Cmu=0.09,
         Comega1=0.52, Comega2=0.0708, Ccrit=76500, CSS=1.45, Cv=0.43, sigma_k=0.5, sigma_d=0.125, sigma_kl=0.0125,
         sigma_omega=0.5)
 
 k-ω laminar kinetic energy transition model for the free-stream turbulence intensity `Tu`. Owns `k`, `omega`, `kl`
-(solved), `nut`, `nutf` and the wall distance `y` to the patches `walls`. Until 0.8.0 a case gives it as
-`RANS{KOmegaLKE}(Tu=0.01, walls=(:wall,))`.
+(solved), `nut`, `nutf` and the wall distance `y` to the wall patches of `U`.
 """
-@kwdef struct KOmegaLKE{T,W,D} <: AbstractRANSModel
+@kwdef struct KOmegaLKE{T,D} <: AbstractRANSModel
     Tu::T
-    walls::W
     wall_distance::D = MeshWave()
     C1::T = 0.02974
     C2::T = 59.79
@@ -32,17 +30,14 @@ k-ω laminar kinetic energy transition model for the free-stream turbulence inte
     sigma_omega::T = 0.5
 end
 
-RANS{KOmegaLKE}(; Tu, walls, wall_distance::AbstractWallDistance=MeshWave()) =
-    RANS{KOmegaLKE}(KOmegaLKE(; Tu=float(Tu), walls, wall_distance))
-
 fields(::KOmegaLKE) = (
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
     omega = FieldSpec(ScalarField; units=SI.frequency, bounds=NeighbourAverage()),
     kl = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
     nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
-    kf = FieldSpec(FaceScalarField; units=SI.specific_energy, solved=false, output=false, predicted=false),
-    omegaf = FieldSpec(FaceScalarField; units=SI.frequency, solved=false, output=false, predicted=false),
-    klf = FieldSpec(FaceScalarField; units=SI.specific_energy, solved=false, output=false, predicted=false),
+    kf = work_field(FaceScalarField; units=SI.specific_energy),
+    omegaf = work_field(FaceScalarField; units=SI.frequency),
+    klf = work_field(FaceScalarField; units=SI.specific_energy),
     nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false, output=false),
     y = FieldSpec(ScalarField; units=SI.distance, solved=false, predicted=false),
 )
@@ -90,7 +85,8 @@ function setup(model::KOmegaLKE, state)
         region, relaxation=Implicit())
     ω_eqn = Equation(Time(omega) + Divergence(mdotf, omega) - Laplacian(νω.result, omega) + Si(Dω, omega)
         - Si(CD, omega) == Source(Pω); region, relaxation=Implicit())
-    on_geometry!(region, () -> wall_distance!(model.wall_distance, y, m, model.walls, region.numerics))
+    on_geometry!(region, () -> wall_distance!(model.wall_distance, y, m, wall_patches(region.numerics.boundaries.U, m),
+        region.numerics))
     (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, ∇k, ∇ω, ∇U,
         nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end

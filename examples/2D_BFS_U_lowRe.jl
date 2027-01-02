@@ -10,9 +10,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 nu = 1e-3
@@ -25,15 +24,12 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu, rho = 1.25),
-    turbulence = RANS{KOmega}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu, rho = 1.25),
+    turbulence = KOmega(),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -65,13 +61,12 @@ BCs = assign(
             Dirichlet(:top, 0.0)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(gradient=Midpoint, time=Euler),
-    p = Schemes(gradient=Midpoint),
-    k = Schemes(gradient=Midpoint, time=Euler),
-    omega = Schemes(gradient=Midpoint, time=Euler)
+    U = Schemes(gradient=Midpoint()),
+    p = Schemes(gradient=Midpoint()),
+    k = Schemes(gradient=Midpoint()),
+    omega = Schemes(gradient=Midpoint())
 )
 
 solvers = (
@@ -102,22 +97,16 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=1000, write_interval=10, time_step=0.01)
+    iterations=1000, dt=0.01)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet), time = Euler())
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
-initialise!(model.turbulence.k, k_inlet)
-initialise!(model.turbulence.omega, ω_inlet)
-initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
-residuals = run!(model, config) # 36.90k allocs
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup)) # 36.90k allocs
 
-Reff = stress_tensor(model.momentum.U, nu, model.turbulence.nut, config)
-Fp = pressure_force(:wall, model, config)
-Fv = viscous_force(:wall, model, config)
+Fp = forces(sim, :wall).pressure
+Fv = forces(sim, :wall).viscous
 

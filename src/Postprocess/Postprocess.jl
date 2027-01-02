@@ -13,15 +13,16 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Calculate
 using XCALibre.Discretise
-using XCALibre.Discretise: boundary_gradient
+using XCALibre.Discretise: boundary_stress
 using XCALibre.ModelPhysics
 using XCALibre.Solve
 using XCALibre.Simulate
 using XCALibre.Simulate: Clock, restart_data!, restart_field, shared_field, mesh, patch_values, patch_sum, allreduce_sum, _weights
 import XCALibre.Simulate: surface_integral
 using XCALibre.Driver
-using XCALibre.ModelFramework: FieldSpec, Like, SI
-import XCALibre.Driver: setup, fields, update!, row, outputs, checkpoint_state, restore_state!, series_file, accumulates
+using XCALibre.ModelFramework: FieldSpec, Like, SI, params, to_si, InSI, Removed08
+import XCALibre.ModelFramework: units
+import XCALibre.Driver: setup, fields, update!, row, outputs, checkpoint_state, restore_state!, accumulates
 
 include("Postprocess_functions.jl")
 include("Postprocess_0_field_average.jl")

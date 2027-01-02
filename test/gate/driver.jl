@@ -1,5 +1,5 @@
 # Driver: step!/run! equivalence, step!(sim; dt), continuation and stops (every rank on one iteration) on every backend;
-# run!(model, config) twice and re-initialised fields (CPU, MPI); region, divergence, contract, log
+# region, divergence, contract, log
 # files, WRITE, schedules, mesh changes and SIGINT on the CPU. Fingerprints check continuation for every cell.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
@@ -8,13 +8,15 @@ using XCALibre.Driver: MissingMethodError, Region, _interrupt!
 
 const HEAT_SOLVER = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-8, atol=1e-12)
 
-# conduction of cases.jl, 20 steps of 0.1 s unless runtime says otherwise
-function heat(tb; transient=true, runtime...)
+# conduction of cases.jl, 20 steps of 0.1 s unless runtime says otherwise; `every` writes VTK files
+function heat(tb; transient=true, every=nothing, runtime...)
     model, c, _ = conduction(tb; iterations=1, transient)
-    # a new Configuration: its constructor moves the runtime to the device
-    model, Configuration(solvers=HEAT_SOLVER, schemes=c.schemes, hardware=c.hardware, boundaries=c.boundaries,
-        runtime=Runtime(; iterations=20, write_interval=-1, time_step=transient ? 0.1 : 1, runtime...))
+    config = Configuration(solvers=(T=HEAT_SOLVER,), schemes=c.schemes, boundaries=c.boundaries, initial=c.initial)
+    model, config, (runtime=Runtime(; iterations=20, dt=transient ? 0.1 : nothing, runtime...),
+        output=every === nothing ? nothing : Output(format=VTK(), every=Iterations(every)))
 end
+with_boundaries(c; extra...) = Configuration(; c.algorithm, c.schemes, c.solvers, boundaries=(; c.boundaries..., extra...),
+    c.initial, c.time)
 
 rank() = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
 last_rank() = is_distributed(TB) ? D.MPI.Comm_size(TB.comm) - 1 : 0
@@ -22,75 +24,56 @@ barrier() = is_distributed(TB) && D.MPI.Barrier(TB.comm)
 same_everywhere(x) = !is_distributed(TB) || allequal(D.MPI.Allgather(x, TB.comm))
 # one directory for every rank: STOP files and decomposed output
 shared_dir() = is_distributed(TB) ? D.MPI.bcast(rank() == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
-temperature(tb, model) = host_cells(tb, model.domain, model.energy.T)
-flow_state(model) = (host_cells(TB, model.domain, model.momentum.U), gather_cells(TB, model.domain, model.momentum.p.values))
+temperature(tb, sim) = host_cells(tb, sim.region.domain, sim[:T])
 region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
 
 # NEW SECTION: run!, step! and continuation
 @testset "step! by step equals run!; a second run! continues" begin
-    model, config = heat(TB)
-    sim = run!(Simulation(model, config))
+    sim = run!(bound(heat(TB)))
     # the solves stop at rtol 1e-8
-    ref = on_backend(tb -> tb === TB ? temperature(TB, model) : (mc = heat(tb); run!(Simulation(mc...)); temperature(tb, mc[1]));
-        rtol=1e-6)
+    ref = on_backend(tb -> tb === TB ? temperature(TB, sim) : temperature(tb, run!(bound(heat(tb)))); rtol=1e-6)
     @test sim.status === :max_iterations && sim.clock.step == sim.clock.taken == 20 && sim.clock.time ≈ 2.0
-    @test length(sim.log.T.initial_residual) == 20 && sim[:T] === model.energy.T
+    @test length(sim.log.T.initial_residual) == 20
     s = run_summary(sim)
     @test s.status === :max_iterations && s.iterations == 20 && haskey(s.residuals, :T)
     TB.name === :cpu || @test_throws MeshChangeError update_geometry!(sim) # device or distributed mesh
 
     # configured with another Δt: step!(sim; dt) sets the step
-    model, config = heat(TB; time_step=0.05)
-    sim = start_run!(Simulation(model, config))
+    sim = start_run!(bound(heat(TB; dt=0.05)))
     while sim.status === :running
         step!(sim; dt=0.1)
     end
     finish!(sim)
-    @test sim.clock.time ≈ 2.0 && temperature(TB, model) == ref
+    @test sim.clock.time ≈ 2.0 && temperature(TB, sim) == ref
 
-    model, config = heat(TB)
-    sim = start_run!(Simulation(model, config))
+    sim = start_run!(bound(heat(TB)))
     step!(sim); step!(sim); finish!(sim)
     run!(sim)
-    @test sim.clock.step == 20 && length(sim.log.T.initial_residual) == 20 && temperature(TB, model) == ref
+    @test sim.clock.step == 20 && length(sim.log.T.initial_residual) == 20 && temperature(TB, sim) == ref
     run!(sim)
     @test sim.clock.step == 20 && sim.status === :max_iterations
-end
 
-# the face flux stays on the model between run!(model, config) calls; on MPI this is psimple's continuation
-if TB.name !== :cuda
-    @testset "run!(model, config) twice retraces one run; re-initialised fields start afresh" begin
-        n = 4
-        m1, c1, _ = incompressible(TB; iterations=2n)
-        r1 = run!(m1, c1; progress=false)
-        m2, c2, _ = incompressible(TB; iterations=n)
-        run!(m2, c2; progress=false)
-        r2 = run!(m2, c2; progress=false)
-        @test flow_state(m2) == flow_state(m1)
-        @test all(isequal(r1[k][n+1:2n], r2[k]) for k ∈ keys(r2))
-        m3, c3, _ = incompressible(TB; iterations=n)
-        r3 = run!(m3, c3; progress=false)
-        initialise!(m2.momentum.U, [U_IN, 0.0, 0.0])
-        initialise!(m2.momentum.p, 0.0)
-        r4 = run!(m2, c2; progress=false)
-        @test flow_state(m2) == flow_state(m3) && isequal(r3, r4)
-    end
+    # a new case starts from the fields of a finished one
+    model, config, kw = heat(TB)
+    (; algorithm, schemes, solvers, boundaries, time) = config
+    next = Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time, initial=FromSimulation(sim)); kw...)
+    @test temperature(TB, next) == ref
 end
 
 # NEW SECTION: stops
 @testset "stops end every rank on the same iteration" begin
     cd(shared_dir()) do
-        sim = run!(Simulation(heat(TB; transient=false, iterations=200)...))
+        sim = run!(bound(heat(TB; transient=false, iterations=200)))
         @test sim.status === :converged && sim.clock.step < 200 && same_everywhere(sim.clock.step)
         @test sim.log.T.initial_residual[end] <= sim.log.T.tolerance
 
-        sim = run!(Simulation(heat(TB; stop_at=WallTime(seconds=0))...))
+        sim = run!(bound(heat(TB; stop_at=WallTime(seconds=0))))
         @test sim.status === :stopped && same_everywhere(sim.clock.step)
 
-        sim = run!(Simulation(heat(TB; end_time=0.55)...))
+        sim = run!(bound(heat(TB; end_time=0.55)))
         @test sim.status === :max_iterations && sim.clock.step == 6
 
-        sim = start_run!(Simulation(heat(TB)...))
+        sim = start_run!(bound(heat(TB)))
         step!(sim)
         rank() == 0 && touch("STOP")
         barrier()
@@ -99,7 +82,7 @@ end
         barrier()
         @test sim.status === :stopped && sim.clock.step == 2 && same_everywhere(sim.clock.step) && !isfile("STOP")
 
-        sim = start_run!(Simulation(heat(TB)...))
+        sim = start_run!(bound(heat(TB)))
         step!(sim)
         rank() == last_rank() && _interrupt!(sim)
         step!(sim)
@@ -107,11 +90,11 @@ end
         @test sim.status === :interrupted && sim.clock.step == 2 && same_everywhere(sim.clock.step)
 
         if TB.name === :cpu
-            run!(Simulation(heat(TB; iterations=3, write_interval=10)...; output=VTK()))
+            run!(bound(heat(TB; iterations=3, every=10)))
             @test occursin("status max_iterations", read("log.txt", String)) && countlines("residuals.csv") == 4
             # WRITE writes now and leaves the schedule (every 4 steps); the final state follows
             cd(mktempdir()) do
-                sim = start_run!(Simulation(heat(TB; iterations=6, write_interval=4)...; output=VTK()))
+                sim = start_run!(bound(heat(TB; iterations=6, every=4)))
                 step!(sim)
                 touch("WRITE")
                 sim.state.last_poll = -Inf # polled at most every 2 s
@@ -119,7 +102,7 @@ end
                     step!(sim)
                 end
                 finish!(sim)
-                @test !isfile("WRITE") && filter(endswith(".vtk"), readdir()) == ["time_2.vtk", "time_4.vtk", "time_6.vtk"]
+                @test !isfile("WRITE") && filter(endswith(".vtu"), readdir("results")) == ["time_0.2.vtu", "time_0.4.vtu", "time_0.6.vtu"]
             end
         end
     end
@@ -184,31 +167,21 @@ if TB.name === :cpu
     end
 
     @testset "Output writes the marked fields it names, on its schedule" begin
-        model, config, _ = incompressible(TB; iterations=2)
-        region = Region(:main, model.domain, Clock(), (;), config, model)
-        XCALibre.Simulate.output!(region, :U, model.momentum.U)
-        XCALibre.Simulate.output!(region, :p, model.momentum.p)
+        model, config, kw = incompressible(TB; iterations=2)
         cd(mktempdir()) do
-            output = XCALibre.Driver.Output(fields=(:p,), every=Iterations(1))
-            run!(Simulation(region, SIMPLE(); runtime=config.runtime, output))
-            txt = read("iteration_1.vtk", String)
-            @test isfile("iteration_2.vtk") && occursin("SCALARS p", txt) && !occursin("VECTORS U", txt)
+            output = Output(format=VTK(binary=false), fields=(:p,), every=Iterations(1))
+            run!(Simulation(model, config; kw..., output))
+            txt = read("results/iteration_1.vtk", String)
+            @test isfile("results/iteration_2.vtk") && occursin("SCALARS p", txt) && !occursin("VECTORS U", txt)
         end
-        # polar SIMPLE_MRF output replaces the marked fields, as before 0.7.4
-        model, config, kw = mrf(TB; iterations=1)
-        sim = Simulation(model, config; kw...)
-        extra = [sim.region.output; :k => model.momentum.p]
-        @test first.(XCALibre.Driver.output_fields(sim.algorithm, extra)) == [:U, :Up, :p, :mask]
     end
 
     @testset "the registry holds the dimensions every output field is written with" begin
         units(sim, n) = field_units(sim.region, n)
-        model, config, _ = incompressible(TB; iterations=1, turbulence=RANS{KOmega}())
-        sim = Simulation(model, config)
+        sim = bound(incompressible(TB; iterations=1, turbulence=KOmega()))
         @test (units(sim, :U), units(sim, :p), units(sim, :mdotf), units(sim, :k), units(sim, :nut)) ==
             (SI.velocity, SI.kinematic_pressure, SI.volume_flux, SI.specific_energy, SI.kinematic_viscosity)
-        model, config, _ = compressible(TB; iterations=1)
-        sim = Simulation(model, config)
+        sim = bound(compressible(TB; iterations=1))
         @test (units(sim, :p), units(sim, :mdotf), units(sim, :T), units(sim, :rho)) == (SI.pressure, SI.mass_flux, SI.temperature, SI.density)
     end
 
@@ -219,20 +192,16 @@ if TB.name === :cpu
         @test !XCALibre.Driver.diverged(log, Diverged(growth=1e4, window=2))
     end
     @testset "BC prepare! at start-up and on every outer pass" begin
-        model, c, _ = incompressible(TB; iterations=3, transient=true)
-        probe = assign(region=model.domain, (probe=[PrepareCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)],))
-        config = Configuration(solvers=c.solvers, schemes=c.schemes, runtime=c.runtime, hardware=c.hardware,
-            boundaries=merge(c.boundaries, probe))
-        sim = run!(Simulation(model, config; outer_loops=2))
+        model, c, kw = incompressible(TB; iterations=3, transient=true, outer_loops=2)
+        config = with_boundaries(c; probe=[PrepareCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)])
+        sim = run!(Simulation(model, config; kw...))
         @test all(bc -> all(==(1 + 3*2), bc.patch.data.n), sim.region.numerics.boundaries.probe)
     end
 
     @testset "BC begin_step! and its state through a snapshot" begin
-        model, c, _ = incompressible(TB; iterations=4, transient=true)
-        probe = assign(region=model.domain, (probe=[StepCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)],))
-        config = Configuration(solvers=c.solvers, schemes=c.schemes, runtime=c.runtime, hardware=c.hardware,
-            boundaries=merge(c.boundaries, probe))
-        sim = start_run!(Simulation(model, config))
+        model, c, kw = incompressible(TB; iterations=4, transient=true)
+        config = with_boundaries(c; probe=[StepCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)])
+        sim = start_run!(Simulation(model, config; kw...))
         steps() = unique(reduce(vcat, (Array(patch_data(bc).n) for bc ∈ sim.region.numerics.boundaries.probe)))
         step!(step!(sim))
         s = snapshot(sim)
@@ -246,26 +215,21 @@ if TB.name === :cpu
     @testset "algorithm contract" begin
         mesh = test_mesh_2d(4, 4)
         region() = Region(:main, mesh, Clock(), (;), nothing)
-        runtime = Runtime(iterations=4, write_interval=-1, time_step=1)
+        runtime = Runtime(iterations=4)
         @test_throws MissingMethodError XCALibre.Driver.built_on(Counter)
         @test_throws ArgumentError Simulation(region(), OnePass(); runtime, outer_loops=2)
         @test_throws MissingMethodError run!(Simulation(region(), NoIterate(); runtime))
-        # a built-in algorithm binds from a region with no options
-        model, config, _ = incompressible(TB; iterations=1)
-        @test Simulation(Region(:main, model.domain, Clock(), (;), config, model), SIMPLE(); runtime=config.runtime) isa Simulation
         # time schemes checked at bind: Crank-Nicolson and BDF2 only where the algorithm declares them; a steady run takes
         # SteadyState only
-        bind(A; transient=true) = Simulation(Region(:main, model.domain, Clock(), (;), config, model), A; runtime=config.runtime, transient)
-        for s ∈ (CrankNicolson, BDF2)
-            model, config, _ = incompressible(TB; iterations=1, transient=true, time_scheme=s)
-            @test XCALibre.Driver.supports(PISO, s()) && !XCALibre.Driver.supports(SIMPLE, s())
-            @test bind(PISO()) isa Simulation
-            @test_throws ArgumentError bind(SIMPLE())
-            @test_throws ArgumentError bind(PISO(); transient=false)
+        bind(algorithm; transient=true, time_scheme) = bound(incompressible(TB; iterations=1, transient, time_scheme, algorithm))
+        for s ∈ (CrankNicolson(), BDF2())
+            @test XCALibre.Driver.supports(PISO, s) && !XCALibre.Driver.supports(SIMPLE, s)
+            @test bind(PISO(); time_scheme=s) isa Simulation
+            @test_throws ArgumentError bind(SIMPLE(); time_scheme=s)
+            @test_throws ArgumentError bind(PISO(); transient=false, time_scheme=s)
         end
-        model, config, _ = incompressible(TB; iterations=1, transient=true, time_scheme=Euler)
-        @test bind(PISO()).clock.dt == config.runtime.dt[1] # a clock made without a step takes the runtime's
-        @test_throws ArgumentError bind(SIMPLE(); transient=false)
+        @test bind(PISO(); time_scheme=Euler()).clock.dt == 2e-4
+        @test_throws ArgumentError bind(SIMPLE(); transient=false, time_scheme=Euler())
         # residuals of an algorithm that solves no equation are logged and tested by Converged()
         sim = run!(Simulation(region(), Counter(); runtime))
         @test sim.algorithm.n[] == 4 && sim.log.balance.initial_residual == [1.0, 1/2, 1/3, 1/4]
@@ -274,37 +238,34 @@ if TB.name === :cpu
         dir = mktempdir()
         out = Recorder(String[])
         sim = run!(Simulation(region(), NaNAt2(); directory=dir, output=out,
-            runtime=Runtime(iterations=5, write_interval=10, time_step=1)))
+            runtime=Runtime(iterations=5)))
         @test sim.status === :non_finite && sim.clock.step == 2
         @test sim.log.non_finite.name === :balance && sim.log.non_finite.step == 2
         @test realpath.(out.dirs) == [realpath(joinpath(dir, "failed"))]
         @test occursin("non-finite residual of balance", read(joinpath(dir, "log.txt"), String))
     end
 
-    @testset "a 2D mesh solves and logs no z component; run!(model, config) keeps today's zero" begin
-        model, config, _ = incompressible(TB; iterations=2, transient=true)
-        sim = run!(Simulation(model, config))
+    @testset "a 2D mesh solves and logs no z component" begin
+        sim = run!(bound(incompressible(TB; iterations=2, transient=true)))
         @test haskey(sim.log, :Uy) && !haskey(sim.log, :Uz)
-        model, config, _ = incompressible(TB; iterations=2, transient=true)
-        @test run!(model, config; progress=false).Uz == zeros(2)
     end
 
-    @testset "the first iteration reads the face ν_t of the initial cells: $name" for (name, case, turbulence, kw) ∈ (
-            ("SIMPLE without the transpose stress", incompressible, RANS{KOmega}(), (; transpose_stress=false)),
-            ("godunov!", godunov, RANS{KOmegaSST}(walls=(:bottom,)), (;)))
-        model, config, _ = case(TB; iterations=1, turbulence)
-        finish!(start_run!(Simulation(model, config; kw...)))
-        nut = model.turbulence.nut.values[1]
-        @test all(≈(nut), model.turbulence.nutf.values[length(model.domain.boundary_cellsID)+1:end])
+    @testset "the first iteration reads the face ν_t of the initial cells: $name" for (name, case, turbulence) ∈ (
+            ("SIMPLE", incompressible, KOmega()),
+            ("Godunov", godunov, KOmegaSST()))
+        sim = finish!(start_run!(bound(case(TB; iterations=1, turbulence))))
+        nut = Array(sim[:nut].values)[1]
+        @test all(≈(nut), Array(sim[:nutf].values)[length(sim.region.domain.boundary_cellsID)+1:end])
     end
 
     # the face ν_t is primed at the clock time, which a time-dependent ν_t condition reads
     @testset "face ν_t primed at the clock time" begin
-        model, config, _ = incompressible(TB; iterations=1, turbulence=RANS{KOmega}())
+        model, c, kw = incompressible(TB; iterations=1, turbulence=KOmega())
         nut = [DirichletFunction(:left, (c, t, i) -> 2t), Extrapolated(:right), Dirichlet(:bottom, 0.0), Symmetry(:top)]
-        bcs = assign(region=model.domain, (; nut))
-        XCALibre.Solvers.prime_face_nut!(model, bcs, 1.5, config)
-        @test all(==(3.0), Array(model.turbulence.nutf.values)[collect(patch_faces(bcs.nut[1]))])
+        sim = Simulation(model, with_boundaries(c; nut); kw...)
+        bcs = sim.region.numerics.boundaries
+        XCALibre.Solvers.prime_face_nut!(sim.region.models, bcs, 1.5, sim.region.numerics)
+        @test all(==(3.0), Array(sim[:nutf].values)[collect(patch_faces(bcs.nut[1]))])
     end
 
     # NEW SECTION: mesh changes (serial host meshes only)
@@ -359,16 +320,16 @@ if TB.name === :cpu
 
     # between runs the next run starts afresh: as a new simulation from the fields after one step
     @testset "rebind! and update_geometry! between runs" begin
-        flow(n) = incompressible(TB; iterations=n)[1:2]
-        stepped() = (sim = start_run!(Simulation(flow(3)...)); step!(sim); finish!(sim))
-        @test_throws ArgumentError rebind!(start_run!(Simulation(flow(3)...)), flow(3)[1].domain)
-        @test_throws MeshChangeError rebind!(Simulation(flow(3)...), flow(3)[1].domain)
-        sim = Simulation(flow(3)...)
+        flow(n) = bound(incompressible(TB; iterations=n))
+        stepped() = (sim = start_run!(flow(3)); step!(sim); finish!(sim))
+        sim = flow(3)
+        @test_throws ArgumentError rebind!(start_run!(flow(3)), sim.region.domain)
+        @test_throws MeshChangeError rebind!(flow(3), sim.region.domain)
         @test_throws MeshChangeError rebind!(sim, sim.region.domain, identity)
-        fresh = let (model, config) = flow(2), ref = stepped()
-            foreach((a, b) -> copyto!(a.values, b.values), (model.momentum.U.x, model.momentum.U.y, model.momentum.U.z,
-                model.momentum.p), (ref[:U].x, ref[:U].y, ref[:U].z, ref[:p]))
-            region_fields(run!(Simulation(model, config)))[(:U, :p)]
+        fresh = let sim = flow(2), ref = stepped()
+            foreach((a, b) -> copyto!(a.values, b.values), (sim[:U].x, sim[:U].y, sim[:U].z, sim[:p]),
+                (ref[:U].x, ref[:U].y, ref[:U].z, ref[:p]))
+            region_fields(run!(sim))[(:U, :p)]
         end
         @testset "$name" for (name, change!) ∈ (("rebind!", s -> rebind!(s, s.region.domain)), ("update_geometry!", update_geometry!))
             sim = change!(stepped())
@@ -381,8 +342,8 @@ if TB.name === :cpu
     Sys.iswindows() || @testset "SIGINT ends the run cleanly" begin
         child = """
         using XCALibre
-        model, config = XCALibre.Testing.conduction_case(iterations=10^8)
-        sim = start_run!(Simulation(model, config))
+        model, config, kw = XCALibre.Testing.conduction_case(iterations=10^8)
+        sim = start_run!(Simulation(model, config; kw...))
         step!(sim)
         touch("ready")
         try
@@ -412,5 +373,100 @@ if TB.name === :cpu
             status, step = split(read("status", String))
             @test status == "interrupted" && parse(Int, step) > 1
         end
+    end
+end
+
+# NEW SECTION: units (host only: inputs are converted at bind)
+using Unitful # outside the `if`: its macro must exist when the block is parsed
+using XCALibre.ModelFramework: to_si, UNIT_BIND, UnitBind, warn_mixed_temperatures, with
+if TB.name === :cpu
+
+    # each kind of input: the quantity becomes its SI value; a wrong dimension is an error that names the input
+    sample(x, t, i) = SVector(U_IN, 0.0, 0.0)
+    unv = pkgdir(XCALibre, "examples/0_GRIDS/trig.unv")
+    @testset "units: $kind" for (kind, good, si, bad, named) ∈ (
+            ("scalar", () -> to_si(Newtonian(nu=15u"mm^2/s"), nothing, "the material").nu, 1.5e-5,
+                () -> to_si(Newtonian(nu=1u"Pa*s"), nothing, "the material"), "the material `nu` is given in Pa s, " *
+                "which is not a unit of m^2*s^-1 (a quantity per unit mass: divide by the density)"),
+            ("vector", () -> to_si(Dirichlet(:left, [36, 0, 0]u"km/hr"), SI.velocity, "U").value, [10.0, 0, 0],
+                () -> to_si(Dirichlet(:left, [36, 0, 0]u"km"), SI.velocity, "U"), "U `value`"),
+            ("vector mixing quantities and numbers", () -> to_si(Box([0, 0, 0]u"mm", [1, 2, 3]u"mm"; inside=1u"m/s"),
+                SI.velocity, "U").hi, [1e-3, 2e-3, 3e-3], () -> to_si(Dirichlet(:left, [1u"m/s", 0, 0]), SI.velocity, "U"),
+                "U `value` mixes quantities and bare numbers"),
+            ("function", () -> to_si(DirichletFunction(:left, sample), SI.velocity, "U").value, sample,
+                () -> to_si(DirichletFunction(:left, (x, t, i) -> SVector(1, 0, 0)u"m/s"), SI.velocity, "U"),
+                "U `value` is a function that returns quantities"),
+            ("temperature", () -> to_si(SensibleEnthalpy(Tref=25u"°C"), nothing, "the energy").Tref, 298.15,
+                () -> to_si(FixedTemperature(:left, 1u"W"), SI.specific_energy, "he"), "he `value`"),
+            ("temperature difference", () -> to_si(Sutherland(mu_ref=1u"Pa*s", T_ref=0u"°C", S=110u"K"), nothing, "mu").T_ref,
+                273.15, () -> to_si(Sutherland(mu_ref=1u"Pa*s", T_ref=0u"°C", S=110u"°C"), nothing, "mu"),
+                "mu `S` is a difference"),
+            ("Robin, the units of `a` shared", () -> to_si(Robin(:left; a=10u"W/m^2/K", b=50u"W/m/K",
+                value=3u"kW/m^2"), SI.temperature, "T").value.value, 3000.0, () -> to_si(Robin(:left; a=10u"W/m^2/K",
+                b=50u"W/m^2/K", value=3u"kW/m^2"), SI.temperature, "T"), "T `value` `b` is given in"),
+            ("mesh unit", () -> UNV2D_mesh(unv; unit=u"mm").node_coords, UNV2D_mesh(unv; scale=0.001).node_coords,
+                () -> UNV2D_mesh(unv; unit=u"s"), "not a length"))
+        @test good() == si
+        @test_throws named bad()
+    end
+
+    @testset "units: strict refuses a bare number, absolute temperatures warn when mixed" begin
+        with(UNIT_BIND => UnitBind(true)) do
+            @test to_si(0, SI.velocity, "U") == 0
+            @test_throws "strict_units: give T with units" to_si(0, SI.temperature, "T")
+        end
+        @test_logs (:warn, r"bare ones are read as K: b") with(UNIT_BIND => UnitBind()) do
+            to_si(300u"K", SI.temperature, "a"), to_si(300, SI.temperature, "b")
+            warn_mixed_temperatures()
+        end
+    end
+
+    # the same case given with units and in bare SI numbers; strict_units refuses the bare one
+    @testset "units: a case with and without units is the same" begin
+        _, config, _ = incompressible(TB; iterations=2, transient=true)
+        schemes = map(s -> Schemes(SteadyState(), s.divergence, s.laplacian, s.gradient, s.limiter), config.schemes)
+        # unit values whose SI value is exactly the bare one
+        function channel(units; kw...)
+            v(quantity, bare) = units ? quantity : bare
+            physics = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=v(10u"mm^2/s", 1e-5)),
+                domain=backend_mesh(TB, channel_mesh()))
+            boundaries = (U=[Dirichlet(:left, v([50, 0, 0]u"cm/s", [0.5, 0, 0])), Extrapolated(:right), Wall(:bottom),
+                    Symmetry(:top)], p=[Extrapolated(:left), Dirichlet(:right, v(0u"m^2/s^2", 0)), Wall(:bottom), Symmetry(:top)])
+            initial = (U=Box(v([0, 0, 0]u"mm", [0, 0, 0]), v([30, 20, 1]u"mm", [0.03, 0.02, 0.001]);
+                inside=v([20, 0, 0]u"cm/s", [0.2, 0, 0])),)
+            sim = Simulation(physics, Configuration(; schemes, config.solvers, boundaries, initial);
+                runtime=Runtime(iterations=2, dt=v(0.2u"ms", 2e-4)), output=nothing, kw...)
+            cd(() -> run!(sim), mktempdir())
+        end
+        a, b = channel(true; strict_units=true), channel(false)
+        @test all(n -> host_cells(TB, a.region.domain, a[n]) == host_cells(TB, b.region.domain, b[n]), (:U, :p))
+        @test_throws "strict_units: give the material `nu` with units" channel(false; strict_units=true)
+    end
+end
+
+# NEW SECTION: 0.7 forms (host only)
+if TB.name === :cpu
+    @testset "each removed 0.7 form names its replacement" begin
+        for (name, (old, new)) ∈ pairs(XCALibre.REMOVED_08)
+            f = getfield(XCALibre, name)
+            call = f isa UnionAll ? () -> f{Nothing}() : () -> f()
+            @test_throws XCALibre.Removed08(old, new) call()
+        end
+        model, config, kw = cavity_case()
+        @test_throws XCALibre.Removed08 run!(model, config)
+        @test_throws "give `flow` and `material`" Physics(; time=Steady(), fluid=nothing, domain=model.domain)
+        @test_throws "Simulation(model, config; runtime" Simulation(model, Configuration(; config.schemes, config.solvers,
+            config.boundaries, runtime=kw.runtime); kw...)
+        @test_throws "adapt(backend, mesh)" Simulation(model, Configuration(; config.schemes, config.solvers,
+            config.boundaries, hardware=:cpu); kw...)
+        @test_throws "give the run settings" Simulation(model, config)
+        @test_throws "monitors=" Configuration(; config.schemes, config.solvers, config.boundaries, postprocess=())
+        @test_throws "`cAlpha` to `VOFPISO`" VOF(sigma=0.07, cAlpha=1.0, gravity=[0, -9.81, 0])
+        @test_throws XCALibre.Removed08 Probe(:U, model.domain; location=[0.5, 0.5, 0.0], name="p")
+        @test_throws XCALibre.Removed08 FieldAverage(VectorField(model.domain))
+        @test_throws XCALibre.Removed08 Schemes(laplacian=Linear())
+        @test_throws XCALibre.Removed08 Schemes(limiter=nothing)
+        @test_throws "rotating zones" Simulation(model, Configuration(; algorithm=SIMPLE_MRF(), config.schemes, config.solvers,
+            config.boundaries); kw...)
     end
 end

@@ -1,7 +1,7 @@
 # NEW SECTION. Time scheme of a region
 
-_time_schemes(s::Schemes) = (_scheme_instance(s.time),)
-_time_schemes(schemes) = Tuple(_scheme_instance(s.time) for s ∈ values(schemes) if s isa Schemes)
+_time_schemes(s::Schemes) = (s.time,)
+_time_schemes(schemes) = Tuple(s.time for s ∈ values(schemes) if s isa Schemes)
 
 # one scheme per region, the one of every field with a time term (checked at bind); until 7c read from Schemes(time=...)
 function time_scheme(numerics, transient)

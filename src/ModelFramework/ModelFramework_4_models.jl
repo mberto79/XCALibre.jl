@@ -1,4 +1,4 @@
-export AbstractModel, FieldSpec, ScalarSpec, PatchFieldSpec, Bound, SI, Like
+export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si
 export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
@@ -19,6 +19,7 @@ Dimension(m, l, t, θ=0) = Dimension((m, l, t, θ, 0, 0, 0))
 const dimensionless = Dimension(0, 0, 0)
 const distance = Dimension(0, 1, 0)
 const frequency = Dimension(0, 0, -1)
+const time = Dimension(0, 0, 1)
 const velocity = Dimension(0, 1, -1)
 const temperature = Dimension(0, 0, 0, 1)
 const density = Dimension(1, -3, 0)
@@ -31,27 +32,136 @@ const specific_heat = Dimension(0, 2, -2, -1)
 const conductivity = Dimension(1, 1, -3, -1)
 const volume_flux = Dimension(0, 3, -1)
 const mass_flux = Dimension(1, 0, -1)
+const surface_tension = Dimension(1, 0, -2)
+const heat_flux = Dimension(1, 0, -3)
+const acceleration = Dimension(0, 1, -2)
+
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
+Base.:/(a::Dimension, b::Dimension) = Dimension(a.exponents .- b.exponents)
+const symbols = ("kg", "m", "s", "K", "mol", "A", "cd")
+Base.show(io::IO, d::Dimension) = print(io, d == dimensionless ? "-" :
+    join((e == 1 ? s : "$s^$e" for (s, e) ∈ zip(symbols, d.exponents) if e != 0), "*"))
+
+# a difference of `dimension` (a temperature difference): no affine units (°C, °F)
+struct Difference
+    dimension::Dimension
+end
+const temperature_difference = Difference(temperature)
+# the dimension a value is measured in, also of a difference
+dimension(d) = d
+dimension(d::Difference) = d.dimension
+
+# the dimension of field `name` (of the field a boundary or initial value is given for when `nothing`) times `factor`
+struct OfField
+    factor::Dimension
+    name::Union{Nothing,Symbol}
+end
+const of_field = OfField(dimensionless, nothing)
+of(name::Symbol) = OfField(dimensionless, name)
+Base.:/(f::OfField, d::Dimension) = OfField(f.factor/d, f.name)
+end
+
+# NEW SECTION: inputs in SI
+
+# the bind of one simulation: `strict_units`, the dimension of each field by name, and the absolute temperatures
+# given, name => with units, for the warning when some have units and others not
+struct UnitBind
+    strict::Bool
+    fields::Dict{Symbol,SI.Dimension}
+    temperatures::Vector{Pair{String,Bool}}
+end
+UnitBind(strict=false) = UnitBind(strict, Dict{Symbol,SI.Dimension}(), Pair{String,Bool}[])
+const UNIT_BIND = ScopedValue(UnitBind())
+# outside a bind nothing is logged
+log_temperature(name, with_units) = (b = UNIT_BIND[]; b === UNIT_BIND.default || push!(b.temperatures, name => with_units); nothing)
+
+# a default in SI, which `strict_units` does not ask units of
+struct InSI{T}
+    value::T
+end
+# a number wherever one is read before bind (an equation's runtime, a condition bound to a mesh)
+(::Type{T})(x::InSI) where T<:Real = T(x.value)
+Base.convert(::Type{T}, x::InSI) where T<:Number = convert(T, x.value)
+
+# true for a Unitful quantity with units (XCALibreUnitfulExt)
+has_units(x) = false
+has_units(x::Union{Tuple,AbstractArray}) = any(has_units, x)
+has_units(x::AbstractArray{<:Real}) = false
+# the SI dimension of a quantity (XCALibreUnitfulExt), `nothing` for a bare number
+si_dimension(x) = nothing
+
+"""
+    to_si(x, dimension, name)
+
+`x` in SI: a bare number is SI already; a quantity (`using Unitful`) is checked against `dimension` and converted
+to SI in `Float64`, element-wise in a vector; an object converts each parameter its type declares in `units`; a
+mismatch is an error that names the input `name`. `dimension` is an `SI.Dimension`, `SI.Difference` or `nothing`
+(none declared: a quantity is an error). A simulation converts every input when it binds.
+"""
+to_si(x, d, name) = _walk(x, d, name)
+function to_si(x::Real, d, name)
+    absolute = d == SI.temperature
+    absolute && log_temperature(name, false)
+    D = SI.dimension(d)
+    # zero is zero in any unit but an absolute temperature
+    UNIT_BIND[].strict && D isa SI.Dimension && D != SI.dimensionless && (!iszero(x) || absolute) &&
+        throw(ArgumentError("strict_units: give $name with units, in $D (e.g. `$x*u\"$D\"`)"))
+    x
+end
+function to_si(x::Union{Tuple,AbstractArray}, d, name)
+    has_units(x) && !all(has_units, x) && throw(ArgumentError(
+        "$name mixes quantities and bare numbers: give every component with units, e.g. `[10, 0, 0]u\"m/s\"`"))
+    map(v -> to_si(v, d, name), x)
+end
+to_si(x::AbstractArray{<:Real}, d, name) = (foreach(v -> to_si(v, d, name), x); x)
+to_si(x::NamedTuple, d, name) = map(v -> to_si(v, d, name), x)
+to_si(x::InSI, d, name) = x.value
+
+_resolved(d, field) = d
+_resolved(f::SI.OfField, field) = (D = f.name === nothing ? field : get(UNIT_BIND[].fields, f.name, nothing);
+    D === nothing ? nothing : D*f.factor)
+
+# the parameters a type declares in its dimension (`SI.of_field`: `field`), the others searched for objects that declare
+function _walk(obj::T, field, name) where T
+    isstructtype(T) && all(i -> isdefined(obj, i), 1:fieldcount(T)) || return obj
+    declared = units(T)
+    values = map(fieldnames(T)) do n
+        v = getfield(obj, n)
+        haskey(declared, n) ? to_si(v, _resolved(declared[n], field), "$name `$n`") : _nested(v, field, "$name `$n`")
+    end
+    all(i -> values[i] === getfield(obj, i), eachindex(values)) ? obj : ConstructionBase.constructorof(T)(values...)
+end
+_nested(v, field, name) = has_units(v) ? throw(ArgumentError("$name takes no units")) :
+    isempty(units(typeof(v))) ? v : to_si(v, field, name)
+_nested(v::Union{Tuple,NamedTuple}, field, name) = map(x -> _nested(x, field, name), v)
+
+# warns when some absolute temperatures were given with units and others as bare numbers (read as K)
+function warn_mixed_temperatures()
+    t = UNIT_BIND[].temperatures
+    any(last, t) && !all(last, t) && @warn "temperatures given both with and without units: the bare ones are read as K: " *
+        join((n for (n, u) ∈ t if !u), ", ")
 end
 
 """
-    units(::Type{<:AbstractModel})
+    units(::Type)
 
-The dimensions of a model's parameters by name (`units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, ...)`);
-a parameter not listed is dimensionless. Default none.
+The dimensions of the parameters of a model, boundary condition or other input by name
+(`units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, ...)`), which `to_si` converts quantities to when the
+simulation binds; `SI.of_field` is the dimension of the field a value is given for, `SI.of(:p)` that of field `p`,
+`SI.temperature_difference` a temperature difference. A parameter not listed takes no units. Default none.
 """
 units(::Type) = (;)
 
 # NEW SECTION: declarations of what a component owns (the registry kinds)
 
 """
-    FieldSpec(F; solved=true, bounds=nothing, output=true, predicted=true, units=nothing)
+    FieldSpec(F; solved=true, bounds=nothing, output, predicted=true, units=nothing)
 
 Declares a field a model or algorithm owns, in `fields(model)`: `F` is its type (`ScalarField`,
 `VectorField`, `FaceScalarField`, ...), and so its location; `solved=false` for a field derived from
-the solved ones (`nut`); `bounds` as the `bounds` of its equation; `output=false` keeps it out of the
-results; `predicted=false` saves the prediction of a field recomputed before it is read (a gradient
+the solved ones (`nut`); `bounds` as the `bounds` of its equation; `output` whether it is written with the
+results, by default a field of cell or node values but not a constant or a face field; `predicted=false` saves the prediction of a field recomputed before it is read (a gradient
 buffer); `units`, the SI dimensions written with it. The simulation allocates the field at bind.
 """
 struct FieldSpec{F,B,U}
@@ -61,8 +171,19 @@ struct FieldSpec{F,B,U}
     predicted::Bool
     units::U
 end
-FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=true, predicted::Bool=true, units=nothing) =
+FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=writable(F), predicted::Bool=true, units=nothing) =
     FieldSpec{F,typeof(bounds),typeof(units)}(solved, bounds, output, predicted, units)
+# written with the results by default: the fields of cell or node values; a constant or a face field is not
+writable(F::Type) = true
+writable(::Type{<:Union{ConstantScalar,FaceScalarField,FaceVectorField}}) = false
+
+"""
+    work_field(F; units=nothing)
+
+A field a component computes and reads itself (a property, a face value, a work array): not solved, not
+written, not predicted.
+"""
+work_field(F::Type; units=nothing) = FieldSpec(F; units, solved=false, output=false, predicted=false)
 
 """
     Like{name}
@@ -248,6 +369,7 @@ function params(model, ::Type{T}) where T
     typeof(model).name.wrapper((_convert(T, getfield(model, f)) for f ∈ fieldnames(typeof(model)))...)
 end
 _convert(::Type{T}, x::AbstractFloat) where T = T(x) # integers (counts, flags) stay as they are
+_convert(::Type{T}, x::SVector{N,<:AbstractFloat}) where {T,N} = SVector{N,T}(x)
 _convert(::Type{T}, x::Union{Tuple,NamedTuple}) where T = map(v -> _convert(T, v), x)
 _convert(::Type{T}, m::AbstractModel) where T = params(m, T)
 _convert(::Type{T}, x) where T = _coefficients(x) ? params(x, T) : x # a law's coefficients (Sutherland) too
@@ -260,12 +382,25 @@ struct Declared{M,F<:NamedTuple}
     params::M
     fields::F
 end
-Adapt.@adapt_structure Declared
+Adapt.adapt_structure(to, d::Declared) = Declared(adapt(to, getfield(d, :params)), adapt(to, getfield(d, :fields)))
+to_si(d::Declared, D, name) = d # allocated from SI parameters
 # the parameter struct of a model a case declared through `Physics(...)`
 params(d::Declared) = d.params
 params(m) = m
-Declared(model, mesh) = (m = params(model, value_type(mesh)); Declared(m, map(s -> allocate(s, mesh), fields(m))))
-Base.getproperty(d::Declared, s::Symbol) = s === :params ? getfield(d, :params) : getproperty(getfield(d, :fields), s)
+Declared(model, mesh) = (m = params(model, value_type(mesh)); c = constants(m);
+    Declared(m, NamedTuple{keys(fields(m))}(map((n, s) -> _allocate(s, mesh, c, n), keys(fields(m)), values(fields(m))))))
+_allocate(s, mesh, c, n) = allocate(s, mesh)
+_allocate(::FieldSpec{ConstantScalar}, mesh, c, n) =
+    haskey(c, n) ? ConstantScalar(value_type(mesh)(c[n])) : allocate(FieldSpec(ConstantScalar), mesh)
+
+"""
+    constants(component)
+
+The values of the constant fields (`FieldSpec(ConstantScalar)`) a component declares, by name: a material's
+`nu = 1e-5`. A constant it does not list is zero. Default none.
+"""
+constants(component) = (;)
+@inline Base.getproperty(d::Declared, s::Symbol) = s === :params ? getfield(d, :params) : getproperty(getfield(d, :fields), s)
 Base.hasproperty(d::Declared, s::Symbol) = s === :params || haskey(getfield(d, :fields), s)
 Base.propertynames(d::Declared) = (:params, keys(getfield(d, :fields))...)
 Base.show(io::IO, d::Declared) = show(io, d.params)

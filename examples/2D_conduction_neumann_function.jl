@@ -7,14 +7,13 @@ grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 mesh_file = joinpath(grids_dir, "laplace_2d_mesh.unv")
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
-hardware = Hardware(backend=backend, workgroup=workgroup)
+backend = CPU(); workgroup = 1024
 mesh_dev = adapt(backend, mesh)
 
 model = Physics(
     time = Steady(),
-    solid = Solid{Uniform}(k=10.0),
-    energy = Energy{Conduction}(),
+    material = ConductingSolid(kappa =10.0, rho = 1.0, cp = 1.0),
+    energy = Conduction(),
     domain = mesh_dev
 )
 
@@ -22,9 +21,7 @@ model = Physics(
 H = maximum(c -> c[2], mesh.cells.centre)
 right_wall_gradient(x, t, i) = -50.0*sin(pi*x[2]/H)
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         T = [
             Dirichlet(:left_wall, 0.0),
             NeumannFunction(:right_wall, right_wall_gradient),
@@ -32,23 +29,22 @@ BCs = assign(
             Zerogradient(:upper_wall)
         ],
     )
-)
 
-solvers = SolverSetup(
+solvers = (T = SolverSetup(
     solver         = Cg(),
     preconditioner = Jacobi(),
     convergence    = 1e-8,
     relax          = 0.8,
     rtol           = 1e-4,
     atol           = 1e-5
-)
+),)
 
-schemes = Schemes(laplacian = Linear)
+schemes = (T = Schemes(laplacian = Corrected()),)
 
-runtime = Runtime(iterations=20, write_interval=20, time_step=1)
+runtime = Runtime(iterations=20)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs)
 
 GC.gc(true)
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(20)), workgroup = workgroup))

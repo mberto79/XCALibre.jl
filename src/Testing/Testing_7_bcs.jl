@@ -48,7 +48,7 @@ _finite(::Nothing) = true
 function _bc_checks(bc, vector, user, schemes, TF)
     mesh = test_mesh_2d(4, 4; skew=0.2, float_type=TF)
     φ = vector ? VectorField(mesh) : ScalarField(mesh)
-    raw = assign(region=mesh, (φ=[n === bc.patch ? bc : Zerogradient(n) for n ∈ BC_PATCHES],))
+    raw = Discretise.bind_patches((φ=[n === bc.patch ? bc : Zerogradient(n) for n ∈ BC_PATCHES],), mesh)
     bcs = specialise(bind_data(raw, merge(_bc_fields(mesh, TF), user), mesh).φ, φ, mesh, :φ)
     b = bcs[findfirst(==(bc.patch), BC_PATCHES)]
     data, step = patch_data(b), (; time=zero(TF))
@@ -116,7 +116,7 @@ end
 function _assemble(mesh, s, mdotf, sp, φ::ScalarField, bcs, clock)
     eqn = (_terms(s, mdotf, sp, φ) == Source(ConstantScalar(zero(eltype(φ.values))))) → ScalarEquation(mesh, bcs)
     discretise!(mesh, eqn, φ, BC_HOST; clock)
-    apply_boundary_conditions!(mesh, eqn, bcs, nothing, clock.time, BC_HOST)
+    apply_boundary_conditions!(mesh, eqn, bcs, nothing, clock.time)
     [_rows(_A(eqn), eqn.equation.b, φ.values)]
 end
 
@@ -125,7 +125,7 @@ function _assemble(mesh, s, mdotf, sp, U::VectorField, bcs, clock)
     discretise!(mesh, eqn, U, BC_HOST; clock)
     map(((XDir(), :bx, U.x), (YDir(), :by, U.y), (ZDir(), :bz, U.z))) do (dir, b, c)
         update_equation!(eqn, BC_HOST)
-        apply_boundary_conditions!(mesh, eqn, bcs, dir, clock.time, BC_HOST)
+        apply_boundary_conditions!(mesh, eqn, bcs, dir, clock.time)
         _rows(_A(eqn), getproperty(eqn.equation, b), c.values)
     end
 end

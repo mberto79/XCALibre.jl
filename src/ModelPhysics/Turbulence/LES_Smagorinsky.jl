@@ -3,14 +3,11 @@ export Smagorinsky
 """
     Smagorinsky(; C=0.15)
 
-Smagorinsky LES model: `nut = (CΔ)²|S|√2`. Owns `nut` and `nutf` (derived). Until 0.8.0 a case gives it as
-`LES{Smagorinsky}(C=0.15)`.
+Smagorinsky LES model: `nut = (CΔ)²|S|√2`. Owns `nut` and `nutf` (derived).
 """
 @kwdef struct Smagorinsky{T} <: AbstractLESModel
     C::T = 0.15
 end
-
-LES{Smagorinsky}(; C=0.15) = LES{Smagorinsky}(Smagorinsky(C))
 
 fields(::Smagorinsky) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false))
 

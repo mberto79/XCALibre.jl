@@ -1,53 +1,33 @@
-export simple_MRF!
+export SIMPLE_MRF
 
 """
-    simple_MRF!(model, config; output=VTK(), pref=nothing, ncorrectors=0, progress=true)
+    SIMPLE_MRF(; ncorrectors=0, pref=nothing)
 
-SIMPLE algorithm for incompressible flow with multiple reference frames (`Incompressible_MRF` fluid).
-
-# Input arguments
-
-- `model` reference to a `Physics` model defined by the user.
-- `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
-- `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC (default = `nothing`)
-- `ncorrectors` number of non-orthogonality correction loops (default = `0`)
-- `transpose_stress` include the explicit viscous stress ∇·(ν_eff dev2((∇U)ᵀ)) in the momentum equation (default = `true`)
-
-# Output
-
-This function returns a `NamedTuple` for accessing the residuals (e.g. `residuals.Ux`) with the following entries:
-
-- `Ux` Vector of x-velocity residuals for each iteration.
-- `Uy` Vector of y-velocity residuals for each iteration.
-- `Uz` Vector of z-velocity residuals for each iteration.
-- `p` Vector of pressure residuals for each iteration.
-
+SIMPLE for incompressible flow with multiple reference frames: the `RotatingZone` sources of `U` add the
+rotating-frame source and flux. `ncorrectors` non-orthogonal corrections; `pref` fixes the pressure level.
 """
-simple_MRF!(model, config; ncorrectors=0, pref=nothing, inner_loops=0, kwargs...) =
-    run!(model, config; algorithm=SIMPLE_MRF(; ncorrectors, pref), kwargs...)
-
-# SIMPLE with the rotating-frame source and flux of today's Incompressible_MRF fluid
 @kwdef struct SIMPLE_MRF{P} <: AbstractAlgorithm
     ncorrectors::Int = 0
     pref::P = nothing
 end
 
 built_on(::Type{<:SIMPLE_MRF}) = :flow
-accepts(::Type{<:SIMPLE_MRF}, fluid) = fluid isa Incompressible_MRF
+accepts(::Type{<:SIMPLE_MRF}, flow) = flow isa Incompressible
 slots(::Type{<:SIMPLE_MRF}) = (BeforeFlow(), AfterFlow())
-default_algorithm(::Incompressible_MRF, ::Steady) = SIMPLE_MRF()
+default_algorithm(::Tuple{RotatingZone,Vararg{RotatingZone}}, ::Steady) = SIMPLE_MRF()
 
 function setup(algorithm::SIMPLE_MRF, state)
     (; model, config) = state
     check_steady_runtime(model, config.runtime)
+    isempty(get(model.sources, :U, ())) && throw(ArgumentError(
+        "SIMPLE_MRF() solves a case with rotating zones: give them as `sources = (U = RotatingZone(:zone; ...),)`"))
     mesh = model.domain
-    on_geometry!(state.region, () -> zone_masks!(model.fluid.refFrames, mesh, config.hardware))
+    on_geometry!(state.region, () -> zone_masks!(model.sources.U[1], mesh, config.hardware))
     omegaU = VectorField(mesh)
     base = incompressible_setup(algorithm, state; source=omegaU)
     (; U, gradU) = base
     (; boundaries) = base.config
-    (; Uf) = model.momentum
+    (; Uf) = model.flow
     S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
@@ -61,7 +41,7 @@ start!(solver::Bound{<:SIMPLE_MRF}) = incompressible_start!(solver, solver.Uface
 
 function iterate!(solver::Bound{<:SIMPLE_MRF})
     (; model, config, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, omegaU, Hvface) = solver
-    (; refFrames) = model.fluid
+    refFrames = model.sources.U[1]
 
     update_models!(solver, BeforeFlow())
     update_mrf_sources!(omegaU, U, refFrames)
@@ -79,15 +59,15 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
-    update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
+    update_nueff!(solver.nueff, model.material.nu, model.turbulence)
 end
 
 # polar output replaces the fields: U, the velocity in the cylindrical frame of the first zone, p and the zone mask
 function output_fields(solver::Bound{<:SIMPLE_MRF}, fields)
-    (; refFrames) = solver.model.fluid
+    refFrames = solver.model.sources.U[1]
     refFrames.polar || return fields
     (; x0, rotaxis) = refFrames.zones[1]
-    (; U, p) = solver.model.momentum
+    (; U, p) = solver.model.flow
     mesh = solver.model.domain
     Up = VectorField(mesh)
     launch!(_polar_velocity!, length(mesh.cells), Up, U, mesh.cells, x0, rotaxis)

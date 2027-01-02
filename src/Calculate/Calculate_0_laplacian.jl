@@ -2,7 +2,7 @@ export surface_gradient!
 
 function surface_gradient!(mesh, gradf, phif, phi, BCs, time, config)
     interpolate!(mesh, phif, phi)
-    correct_boundaries!(mesh, phif, phi, BCs, time, config)
+    correct_boundaries!(mesh, phif, phi, BCs, time)
     n_bfaces = length(mesh.boundary_cellsID)
     launch!(_surface_gradient!, length(mesh.faces), gradf, phif, phi, mesh.faces, mesh.boundary_cellsID, n_bfaces)
 end

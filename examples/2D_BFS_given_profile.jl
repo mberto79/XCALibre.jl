@@ -23,9 +23,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 mesh_dev = adapt(backend, mesh)
 
@@ -35,15 +34,11 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             DirichletFunction(:inlet, inflow),
             # Dirichlet(:inlet, velocity),
@@ -62,10 +57,9 @@ BCs = assign(
             # Symmetry(:top, 0.0)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence = Linear),
+    U = Schemes(divergence = Linear()),
     # U = Schemes(divergence = Upwind),
     p = Schemes()
 )
@@ -91,15 +85,13 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=2000, time_step=1, write_interval=100)
+    iterations=2000)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config) # 9.39k allocs in 184 iterations
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs in 184 iterations
 

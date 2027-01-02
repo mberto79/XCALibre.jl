@@ -11,12 +11,12 @@ and `lift` over `q = ½ ρ Uref² Aref`, and its moment about `point` around `dr
 `rho` is the reference density, by default the fluid's in an incompressible run (give it in a compressible
 one). Series `postProcessing/coefficients_<patch>.csv`.
 """
-struct ForceCoefficients{F,T,D,E,S,B,O} <: AbstractMonitor
+struct ForceCoefficients{F,U,A,L,R,D,E,S,B,O} <: AbstractMonitor
     forces::F
-    Uref::T
-    Aref::T
-    lref::T
-    rho::Union{Nothing,Float64}
+    Uref::U
+    Aref::A
+    lref::L
+    rho::R
     drag::D
     lift::D
     every::E
@@ -25,17 +25,18 @@ struct ForceCoefficients{F,T,D,E,S,B,O} <: AbstractMonitor
     name::String
     format::O
 end
-function ForceCoefficients(patch; Uref, Aref, lref=1.0, rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0),
+function ForceCoefficients(patch; Uref, Aref, lref=InSI(1.0), rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0),
         drag=SVector(1.0, 0.0, 0.0), lift=SVector(0.0, 1.0, 0.0), every=Iterations(1), start=nothing, stop=nothing,
         name=nothing, format=CSV())
     f = Forces(patch; rho, p_ref, point)
     n = something(name, "coefficients_" * join(_patches_of(f.patch), '_'))
-    ForceCoefficients(f, promote(Float64(Uref), Float64(Aref), Float64(lref))..., rho === nothing ? nothing : Float64(rho),
-        SVector{3,Float64}(drag...), SVector{3,Float64}(lift...), every, start, stop, String(n), format)
+    ForceCoefficients(f, Uref, Aref, lref, nothing, SVector{3,Float64}(drag...), SVector{3,Float64}(lift...), every, start, stop, String(n), format)
 end
 
+units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref=SI.distance)
+
 function setup(m::ForceCoefficients, region)
-    rho = something(m.rho, region.models.fluid isa AbstractIncompressible ? Float64(region.models.fluid.rho[1]) :
+    rho = something(m.forces.rho, params(region.models.flow) isa AbstractIncompressible ? Float64(region.models.material.rho[1]) :
         throw(ArgumentError("ForceCoefficients: give rho, the reference density, in a compressible run")))
     ForceCoefficients(setup(m.forces, region), m.Uref, m.Aref, m.lref, rho, m.drag, m.lift, m.every, m.start, m.stop,
         m.name, m.format)
@@ -56,7 +57,7 @@ end
 
 Monitor of the minimum, area-weighted mean and maximum `y⁺ = δ u_τ / ν` on the wall `patch`: `δ` the distance
 from the wall face to its cell centre, `u_τ = √|τ_w|` from the tangential part of the viscous stress of
-[`viscous_force`](@ref). Columns `min`, `mean`, `max`; series `postProcessing/yplus_<patch>.csv`.
+[`wall_shear_stress`](@ref). Columns `min`, `mean`, `max`; series `postProcessing/yplus_<patch>.csv`.
 """
 struct YPlus{E,S,B,N,O,W} <: AbstractMonitor
     patch::Symbol
@@ -73,17 +74,10 @@ setup(m::YPlus, region) = YPlus(m.patch, m.every, m.start, m.stop, m.name, m.for
 update!(::YPlus, region) = nothing
 function row(m::YPlus, region)
     s = m.state
-    grad!(s.gradU)
-    (; U, nu, nut) = s
-    gradU = s.gradU.result
-    bc = _patch_bc(s.bcs, boundary_index(s.boundary_info, m.patch))
-    t = value_type(mesh(region))(region.clock.time)
-    yplus = PatchField(region, m.patch, (fID, d) -> begin
-        cID = d.owner[fID]
-        n = d.faces.normal[fID]
-        τ = _viscous_traction(bc, U[cID], gradU[cID], nu[cID] + nut[fID], d.faces, fID, t)
-        d.faces.delta[fID]*sqrt(norm(τ - (τ ⋅ n)*n))/nu[cID]
-    end)
+    τ = _traction(s, region, m.patch, _patch_bc(s.bcs, boundary_index(s.boundary_info, m.patch)))
+    τf, i0, nu = τ.values, first(τ.faces) - 1, s.nu
+    yplus = PatchField(region, m.patch, (fID, d) -> (t = τf[fID - i0]; n = d.faces.normal[fID];
+        d.faces.delta[fID]*sqrt(norm(t - (t ⋅ n)*n))/nu[d.owner[fID]]))
     (min=_extreme(region, min, yplus.values), mean=surface_average(yplus), max=_extreme(region, max, yplus.values))
 end
 
@@ -96,7 +90,7 @@ _neutral(::typeof(max), T) = typemin(T)
     Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
 
 Monitor of the maximum and volume-weighted mean cell Courant number `|U| Δt / Δx`, with `Δx = V^(1/d)` (the
-convective criterion of `AdaptiveTimeStepping`). Columns `max`, `mean`; series `postProcessing/courant.csv`.
+convective criterion of `Adaptive` time steps). Columns `max`, `mean`; series `postProcessing/courant.csv`.
 """
 struct Courant{E,S,B,N,O} <: AbstractMonitor
     every::E
@@ -176,10 +170,10 @@ of `U` and `p`; with [`Forces`](@ref), the control-volume thrust. In an incompre
 pressure are kinematic and are scaled by `rho` (default the fluid's). Columns `x`, `y`, `z`; series
 `postProcessing/momentumflux_<patch>.csv`.
 """
-struct MomentumFlux{T,E,S,B,N,O,W} <: AbstractMonitor
+struct MomentumFlux{T,R,E,S,B,N,O,W} <: AbstractMonitor
     patch::Symbol
     p_ref::T
-    rho::Union{Nothing,Float64}
+    rho::R
     every::E
     start::S
     stop::B
@@ -188,10 +182,11 @@ struct MomentumFlux{T,E,S,B,N,O,W} <: AbstractMonitor
     state::W
 end
 MomentumFlux(patch::Symbol; p_ref=0.0, rho=nothing, every=Iterations(1), start=nothing, stop=nothing, name=nothing,
-    format=CSV()) = MomentumFlux(patch, p_ref, rho === nothing ? nothing : Float64(rho), every, start, stop, name, format, nothing)
+    format=CSV()) = MomentumFlux(patch, p_ref, rho, every, start, stop, name, format, nothing)
+units(::Type{<:MomentumFlux}) = (p_ref=SI.of(:p), rho=SI.density)
 function setup(m::MomentumFlux, region)
-    kinematic = region.models.fluid isa AbstractIncompressible
-    rho = kinematic ? something(m.rho, Float64(region.models.fluid.rho[1])) : 1.0
+    kinematic = params(region.models.flow) isa AbstractIncompressible
+    rho = kinematic ? something(m.rho, Float64(region.models.material.rho[1])) : 1.0
     MomentumFlux(m.patch, m.p_ref, rho, m.every, m.start, m.stop, m.name, m.format,
         (U=_boundary_values(region, :U), p=_boundary_values(region, :p)))
 end

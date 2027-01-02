@@ -166,7 +166,7 @@ function _old_levels(term, region, name, old, rho_old)
 end
 
 _clock(region, mesh, runtime) = region_clock(region, mesh)
-_clock(::Nothing, mesh, runtime::Runtime) = Clock(value_type(mesh); dt=runtime.dt[1])
+_clock(::Nothing, mesh, runtime::Runtime) = Clock(value_type(mesh); dt=to_si(runtime, nothing, "`runtime`").dt[1])
 
 # the unknown is the field of every term
 function _unknown(model, name)
@@ -202,6 +202,11 @@ end
 _flux(f, mesh) = f
 _flux(::One, mesh) = ConstantScalar(one(_get_int(mesh)))
 
+# `t` bound as an equation on `region` binds it, ∇φ the cell gradient of its unknown: for a model that evaluates the
+# face fluxes of a term of another model's equation (the work of the momentum stress)
+bind_term(t::Operator, schemes, region, ∇φ) =
+    _bind_term(t, schemes, (; region, mesh=region_mesh(region), clock=region.clock, ∇φ, correction=nothing))
+
 _lower(::Unbound{Time}, flux, phi, schemes, b) = Time{schemes.time}(flux, phi)
 function _lower(u::Unbound{Laplacian}, flux, phi, schemes, b)
     s = something(u.scheme, schemes.laplacian)
@@ -213,8 +218,7 @@ function _lower(u::Unbound{Divergence}, flux, phi, schemes, b)
 end
 # the implicit Laplacian on μ with the explicit rest ∇·(μ dev2(∇Uᵀ)) and the non-orthogonal correction as face fluxes
 function _lower(u::Unbound{ViscousStress}, flux, phi, schemes, b)
-    (; cell, explicit) = u.scheme
-    stress = explicit ? (TransposeStress(b.∇φ, something(cell, declared_view(b.region, flux), Some(nothing))),) : ()
+    stress = (TransposeStress(b.∇φ, something(u.scheme.cell, declared_view(b.region, flux), Some(nothing))),)
     Operator(flux, phi, 1, Laplacian{Linear}(), (_nonorthogonal(schemes.laplacian, b.∇φ, nothing)..., stress...))
 end
 
@@ -228,8 +232,7 @@ _orthogonal(t, schemes) = _diffusion(t, schemes) isa Orthogonal
 
 _reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{Divergence}}, schemes) =
     !isempty(requires(something(t.type.scheme, schemes.divergence)))
-_reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}, schemes) =
-    t.type.scheme.explicit || _diffusion(t, schemes) isa Corrected
+_reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}, schemes) = true
 _reads_gradient(t, schemes) = _diffusion(t, schemes) isa Corrected
 
 # the cell gradient of the unknown its terms read and those the equation refreshes before each assembly: the

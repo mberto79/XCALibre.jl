@@ -16,10 +16,10 @@ slots(::Type{<:SweptConduction}) = (AfterFlow(),) # where the region's models ar
 function setup(::SweptConduction, state)
     (; model, config) = state                   # the case's Physics and Configuration
     (; T) = model.energy
-    (; rhocp, rDf) = model.solid
+    (; rhocp, rDf) = model.material
     T_eqn = Equation(Time(rhocp, T) - Laplacian(rDf, T) == 0;
-        name=:T, region=state.region, bcs=config.boundaries.T, schemes=config.schemes,
-        solver=config.solvers, runtime=config.runtime)
+        name=:T, region=state.region, bcs=config.boundaries.T, schemes=config.schemes.T,
+        solver=config.solvers.T, runtime=config.runtime)
     (; T_eqn)
 end
 
@@ -37,5 +37,4 @@ end
 # bind, run, step-by-step equals run!, with one and two outer passes per time step
 test_algorithm(SweptConduction(), () -> conduction_case(transient=true); outer_loops=(1, 2))
 
-# in a case: run!(model, config; algorithm=SweptConduction(sweeps=3)), or
-# sim = Simulation(model, config; algorithm=SweptConduction()); run!(sim); sim.log.T
+# in a case: sim = Simulation(model, Configuration(; algorithm=SweptConduction(sweeps=3), ...); runtime); run!(sim); sim.log.T

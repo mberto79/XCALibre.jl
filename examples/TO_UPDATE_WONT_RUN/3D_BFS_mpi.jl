@@ -13,8 +13,6 @@ mesh_dist = distribute(dir=joinpath(pwd(), "parts"), key=(mesh_file, 0.001)) do
 end
 
 backend = CPU(); workgroup = AutoTune()
-activate_multithread(backend)
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 # Inlet conditions
 velocity = [0.5, 0.0, 0.0]
@@ -24,15 +22,11 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dist
     )
 
-BCs = assign(
-    region=mesh_dist,
-    (
+BCs = (
         U = [
                 Dirichlet(:inlet, velocity),
                 Zerogradient(:outlet),
@@ -48,7 +42,6 @@ BCs = assign(
                 Extrapolated(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -71,19 +64,17 @@ solvers = (
 gradScheme = Gauss
 divScheme = Upwind
 schemes = (
-    U = Schemes(time=SteadyState, divergence=divScheme, gradient=gradScheme),
-    p = Schemes(time=SteadyState, gradient=gradScheme)
+    U = Schemes(divergence=divScheme, gradient=gradScheme),
+    p = Schemes(gradient=gradScheme)
 )
 
-runtime = Runtime(iterations=100, write_interval=100, time_step=1)
+runtime = Runtime(iterations=100)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-t = @elapsed residuals = run!(model, config, output=OpenFOAM())
+t = @elapsed sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup))
 
-is_root() && println("done in ", t, " s: final residuals Ux=", residuals.Ux[end],
-    " Uy=", residuals.Uy[end], " Uz=", residuals.Uz[end], " p=", residuals.p[end])
+is_root() && println("done in ", t, " s: final residuals Ux=", sim.log.Ux.initial_residual[end],
+    " Uy=", sim.log.Uy.initial_residual[end], " Uz=", sim.log.Uz.initial_residual[end], " p=", sim.log.p.initial_residual[end])

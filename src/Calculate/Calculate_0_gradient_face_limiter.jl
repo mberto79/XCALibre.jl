@@ -10,7 +10,7 @@ export FaceBased
 Face-based gradient limiter (cf. OpenFOAM faceLimitedGrad), selected with `Schemes(limiter=FaceBased())`.
 """
 struct FaceBased <: GradientLimiter end
-FaceBased(mesh::AbstractMesh) = FaceBased()
+FaceBased(::AbstractMesh) = throw(Removed08("FaceBased(mesh)", "give `FaceBased()`: limiters take no mesh"))
 
 limiter_work(::FaceBased, mesh) = allocate(_get_backend(mesh), value_type(mesh), length(mesh.cells))
 

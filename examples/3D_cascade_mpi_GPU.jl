@@ -11,8 +11,7 @@ end
 
 backend = CUDABackend(); workgroup = 32
 bind_device!(backend) # ranks pick/share the local GPU(s)
-hardware = Hardware(backend=backend, workgroup=workgroup)
-periodic = construct_periodic(mesh_dist, backend, :top, :bottom)
+periodic = (Periodic(:top, :bottom),)
 mesh_dev = adapt(backend, mesh_dist)
 
 velocity = [0.25, 0.0, 0.0]
@@ -21,15 +20,11 @@ noSlip = [0.0, 0.0, 0.0]
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu=nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu=nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -45,11 +40,10 @@ BCs = assign(
             periodic...
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Linear, gradient=Gauss),
-    p = Schemes(gradient=Gauss)
+    U = Schemes(divergence=Linear(), gradient=Gauss()),
+    p = Schemes(gradient=Gauss())
 )
 
 solvers = (
@@ -69,17 +63,15 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=500, time_step=1, write_interval=100)
+runtime = Runtime(iterations=500)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config, output=OpenFOAM())
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup))
 
-is_root() && println("done: final residuals Ux=", residuals.Ux[end],
-    " Uy=", residuals.Uy[end], " p=", residuals.p[end])
+is_root() && println("done: final residuals Ux=", sim.log.Ux.initial_residual[end],
+    " Uy=", sim.log.Uy.initial_residual[end], " p=", sim.log.p.initial_residual[end])

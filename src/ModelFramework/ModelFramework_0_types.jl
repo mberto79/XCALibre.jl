@@ -71,11 +71,12 @@ Time{T}(phi) where T = Operator(
 Laplacian{T}(flux, phi) where T =
     T isa Type ? Operator(flux, phi, 1, Laplacian{T}()) : Laplacian(T, flux, phi)
 
+# the time scheme of a Time{T} kind, given as a type or an instance
 _scheme_instance(T::Type) = T()
 _scheme_instance(s) = s
 
-Divergence{T}(flux, phi) where T = Divergence(_scheme_instance(T), flux, phi)
-Divergence{T}(flux, phi, grad) where T = Divergence(_scheme_instance(T), flux, phi, grad)
+Divergence{T}(flux, phi, args...) where T = throw(Removed08("Divergence{$T}(flux, phi)",
+    "give the scheme instance, `Divergence(flux, phi; scheme=$T())` in an `Equation`, or `Divergence($T(), flux, phi)`"))
 
 Divergence(scheme, flux, phi) = Operator(flux, phi, 1, Divergence(scheme))
 
@@ -136,9 +137,7 @@ flux evaluated at every assembly from the cell gradient of `U` (on boundary face
 each boundary law).
 """
 struct ViscousStress end
-ViscousStress(mu, U) = _viscous_stress(mu, U, nothing, true)
-# `cell`: cell view of μ for interior faces; `explicit=false` leaves out the explicit part (a solver's transpose_stress=false)
-_viscous_stress(mu, U, cell, explicit) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell, explicit)))
+ViscousStress(mu, U) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell=nothing)))
 
 # SOURCES
 
@@ -220,6 +219,14 @@ Adapt.@adapt_structure ScalarEquation
 
 # Catch all function for fields that do not extend matrix
 # a required contract function a component does not define
+# a 0.7 user form removed in 0.8: the error names its replacement (docs/src/migration_0.8.md)
+struct Removed08 <: Exception
+    old::String
+    new::String
+end
+Base.showerror(io::IO, e::Removed08) =
+    print(io, e.old, " was removed in XCALibre 0.8: ", e.new, ". See docs/src/migration_0.8.md")
+
 struct MissingMethodError <: Exception
     f::Symbol
     T::Type

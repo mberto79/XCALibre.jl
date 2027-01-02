@@ -1,21 +1,10 @@
-export laplace!, HeatConduction
-
-"""
-    laplace!(model, config; output=VTK(), progress=true, petsc_options="")
-
-Solves the heat conduction equation of `energy = Energy{Conduction}()` on `model.domain`, steady
-or transient, as `run!(model, config)` does. With a `NonUniform` solid, `k` and `cp` are recomputed
-every iteration.
-
-Returns a `NamedTuple` with `T`, the temperature residual of each iteration.
-"""
-laplace!(model, config; kwargs...) = run!(model, config; kwargs...)
+export HeatConduction
 
 """
     HeatConduction()
 
 Algorithm for heat conduction, `ρ cₚ ∂T/∂t = ∇·(k∇T)`, built on `energy = Conduction()`: one solve
-of `T` per iteration; a `NonUniform` solid updates `k` and `cₚ` after it.
+of `T` per iteration; a `ConductingSolid` whose `cp` or `kappa` is a law of `T` updates them after it.
 """
 struct HeatConduction <: AbstractAlgorithm end
 
@@ -31,18 +20,17 @@ function setup(::HeatConduction, state)
     check_steady_runtime(model, config.runtime)
     (; solvers, schemes, runtime, boundaries) = config
     (; T, Tf) = model.energy
-    (; rhocp, rDf) = model.solid
+    (; rhocp, rDf) = model.material
     source_field = ScalarField(model.domain)
     T_eqn = Equation(
         Time(rhocp, T) - Laplacian(rDf, T) == -Source(source_field);
-        name=:T, region=state.region, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=nothing,
+        name=:T, region=state.region, bcs=boundaries.T, schemes=schemes.T, solver=solvers.T, runtime, relaxation=nothing,
         petsc_options)
     interpolate!(model.domain, Tf, T)
     (; T_eqn, model)
 end
 
 slots(::Type{HeatConduction}) = (AfterFlow(),)
-courant_criteria(::Bound{<:HeatConduction}) = () # no velocity: its models' max_dt limit the step
 start!(solver::Bound{<:HeatConduction}) = (exchange!(solver.region, solver.model.energy.T); foreach(derived!, solver.models))
 
 function iterate!(solver::Bound{<:HeatConduction})

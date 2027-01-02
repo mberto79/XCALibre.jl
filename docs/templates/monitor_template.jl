@@ -38,4 +38,4 @@ restore_state!(m::PeakTracker, data) = (m.peak[] = data.peak; nothing)
 # binds, fires on its schedule, row and state round trip
 test_monitor(PeakTracker(:p; every=Iterations(2)), () -> cavity_case(transient=true, iterations=6))
 
-# in a case: Configuration(...; postprocess=[PeakTracker(:p; every=Iterations(10))])
+# in a case: Simulation(model, config; runtime, monitors=(PeakTracker(:p; every=Iterations(10)),))

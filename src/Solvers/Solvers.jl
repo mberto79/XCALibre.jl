@@ -21,20 +21,19 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, derived!, max_dt, step_limits, params
-import XCALibre.ModelFramework: contract
+import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
 using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,
     ddt_weights, OldSum, BoundaryFace, boundary_flux
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
-using XCALibre.Solve: MinDt, MeanDt, MaxDt
 using XCALibre.Calculate
 using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!,
     check_shift_perpendicular
 using XCALibre.Equations
 using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity
-using XCALibre.ModelFramework: _viscous_stress
 using XCALibre.ModelPhysics
+using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames
@@ -46,9 +45,12 @@ import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes
     update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
     unready_models, output_fields, checkpoint_state, restore_state!
 using XCALibre.Driver: first_pass, last_pass
+import XCALibre.Driver: courant_criteria, time_step_limits, explicit, courant_rate!, face_flux, cell_weight, target_courant,
+    max_time_step
+using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepControl, ConvectiveCo, update_time_step!,
+    landed_step, cell_time_step, terms_dt, courant_numbers, check_steady_runtime
 
 include("Solvers_0_functions.jl")
-include("Solvers_0_time_step.jl")
 include("Solvers_0_viscous_stress.jl")
 include("Solvers_1_SIMPLE-MRF.jl")
 include("Solvers_1_SIMPLE.jl")
@@ -59,7 +61,10 @@ include("Solvers_2_CPISO.jl")
 include("Solvers_4_Godunov.jl")
 include("Solvers_5_Multiphase.jl")
 include("Solvers_6_potential_flow.jl")
-include("Solvers_3_solver_dispatch.jl")
 include("Solvers_1_FilmModel.jl")
+
+# the reference pressure of the pressure-based algorithms, in the units of the pressure each solves
+units(::Type{<:Union{SIMPLE,SIMPLEC,SIMPLE_MRF,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
+units(::Type{<:VOFPISO}) = (pref=SI.of(:p_rgh),)
 
 end

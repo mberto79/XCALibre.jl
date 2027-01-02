@@ -8,7 +8,7 @@ gradient is corrected along the face direction just enough to keep the extrapola
 neighbour values.
 """
 struct MFaceBased <: GradientLimiter end
-MFaceBased(mesh::AbstractMesh) = MFaceBased()
+MFaceBased(::AbstractMesh) = throw(Removed08("MFaceBased(mesh)", "give `MFaceBased()`: limiters take no mesh"))
 
 function limit!(lim::MFaceBased, ∇φ, φ, work)
     (; cells, faces, cell_faces, cell_neighbours) = ∇φ.mesh

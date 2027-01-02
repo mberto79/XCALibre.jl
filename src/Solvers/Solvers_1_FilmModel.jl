@@ -1,9 +1,6 @@
-export filmModel!, FilmPISO
+export FilmPISO
 
-filmModel!(model, config; inner_loops=2, kwargs...) =
-    run!(model, config; algorithm=FilmPISO(; inner_loops), kwargs...)
-
-# film thickness and velocity of today's EFM momentum, coupled by `inner_loops` correctors per step
+# film thickness and velocity of an EFM flow, coupled by `inner_loops` correctors per step
 @kwdef struct FilmPISO <: AbstractAlgorithm
     inner_loops::Int = 2
 end
@@ -20,8 +17,9 @@ output_fields(solver::Bound{<:FilmPISO}, fields) = [fields; :w => solver.w]
 function setup(::FilmPISO, state)
     (; model, config) = state
     (; solvers, schemes, boundaries, runtime) = config
-    (; U, h, Uf, hf, coeffs) = model.momentum
-    (; rho, nu) = model.fluid
+    (; U, h, Uf, hf) = model.flow
+    coeffs = params(model.flow)
+    (; rho, nu) = model.material
     mesh = model.domain
     TF = value_type(mesh)
     backend = config.hardware.backend
@@ -94,8 +92,7 @@ function setup(::FilmPISO, state)
     ]
     internal_BCs = (w = Tuple(bind_patches(wetting_BCs, mesh)),)
     ∇w = Grad(w; region=state.region, scheme=schemes.h.gradient, bcs=internal_BCs.w, buffer=wf)
-    wetting_mode = hasproperty(coeffs, :wetting_mode) ? efm_wetting_mode(coeffs.wetting_mode) : efm_wetting_mode()
-    courant = zeros(TF, runtime.iterations)
+    wetting_mode = coeffs.wetting_mode
 
     # the time-step limits read the initial film state
     time = state.region.clock.time
@@ -104,7 +101,7 @@ function setup(::FilmPISO, state)
     update_capillary_face_wetting!(mesh, wcf, w, wf, config)
     Pg = zero(TF) # Test Pg term set to zero, as the gradient is found this value doesn't matter
     update_film_pressure_fields!(mesh, Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
-        boundaries.h, rho.values[1], coeffs.σ, gNormalf, time, config)
+        boundaries.h, rho.values[1], coeffs.sigma, gNormalf, time, config)
     update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
         boundaries.U, boundaries.h, time, config, phif_U, profile_factor)
     # the end of a step computes them for the next (start! only for the first)
@@ -115,7 +112,7 @@ function setup(::FilmPISO, state)
         filmVelocityFlux, Df, surfaceFluxDiv, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
-        wetting_mode, courant, Pg, capillaryDtFaces)
+        wetting_mode, Pg, capillaryDtFaces)
 end
 courant_criteria(s::Bound{<:FilmPISO}) = (ConvectiveCo(), FilmCo(s.phif, s.hf, s.coeffs.h_crit))
 time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(s.capillaryDtFaces, s.hf, s.wf, s.rho.values[1], s.coeffs),)
@@ -136,7 +133,7 @@ function iterate!(solver::Bound{<:FilmPISO})
         filmVelocityFlux, Df, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
-        wetting_mode, Pg, dt_control) = solver
+        wetting_mode, Pg) = solver
     (; inner_loops) = solver.params
     mesh = model.domain
     (; boundaries) = config
@@ -181,7 +178,7 @@ function iterate!(solver::Bound{<:FilmPISO})
 
         update_film_pressure_fields!(mesh, Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
             boundaries.h, rho.values[1],
-            coeffs.σ, gNormalf, time, config
+            coeffs.sigma, gNormalf, time, config
         )
         getDf!(Df, rDf, hf, wcf, gNormalf, config)
         zero_film_correction_flux!(Df, boundaries.U, config)
@@ -225,8 +222,6 @@ function iterate!(solver::Bound{<:FilmPISO})
     )
 
     update_models!(solver, AfterFlow())
-    update_time_step!(dt_control, model, config, clock.step + 1) # dt of the next step
-    clock.step <= length(solver.courant) && (solver.courant[clock.step] = maximum(courant_numbers(dt_control)))
     nothing
 end
 
@@ -350,7 +345,7 @@ function update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, 
     scaledFlux, scale
 )
     interpolate!(mesh, Uf, U)
-    correct_boundaries!(mesh, Uf, U, UBCs, time, config)
+    correct_boundaries!(mesh, Uf, U, UBCs, time)
     flux!(mesh, mdotf, Uf)
     apply_film_boundary_flux_policy!(mdotf, hBCs, config)
     apply_wetted_velocity_flux!(mesh, filmVelocityFlux, mdotf, w, wf, config)
@@ -396,7 +391,7 @@ end
 function update_film_force_sources!(
     Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent, coeffs, rho, config
 )
-    contact_line_scale = coeffs.β * coeffs.σ / rho * (1 - cosd(coeffs.θm))
+    contact_line_scale = coeffs.beta * coeffs.sigma / rho * (1 - cosd(coeffs.theta_m))
     launch!(_update_film_force_sources!, length(h),
         Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent,
         contact_line_scale, rho, coeffs.h_crit
@@ -419,12 +414,7 @@ end
     end
 end
 
-function update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, time, config)
-    update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, efm_wetting_mode(), time, config)
-end
-
 function update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, wetting_mode, time, config)
-    wetting_mode = efm_wetting_mode(wetting_mode)
     ndrange = length(w)
     if wetting_mode === Val(:allwet)
         launch!(_set_wetting_field!, ndrange, w, one(h_crit))
@@ -435,30 +425,8 @@ function update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, wetting_mode, time
     end
 
     interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, wBCs, time, config)
+    correct_boundaries!(mesh, wf, w, wBCs, time)
     clamp_face_wetting!(wf, config)
-end
-
-function efm_wetting_mode(::Val{mode}) where mode
-    efm_wetting_mode(mode)
-end
-
-function efm_wetting_mode(mode::Symbol)
-    efm_wetting_mode(String(mode))
-end
-
-function efm_wetting_mode(mode::AbstractString="smooth")
-    normalized = lowercase(strip(mode))
-
-    if normalized == "hard"
-        return Val(:hard)
-    elseif normalized == "smooth" || normalized == "smoothed"
-        return Val(:smooth)
-    elseif normalized == "allwet"
-        return Val(:allwet)
-    end
-
-    throw(ArgumentError("wetting_mode must be \"hard\", \"smooth\", \"smoothed\", or \"allwet\"; got $(repr(mode))"))
 end
 
 @kernel function _set_wetting_field!(w, value)
@@ -800,7 +768,7 @@ struct CapillaryLimit{F,H,W,R,C} <: TimeStepLimit
 end
 
 function max_time_step(l::CapillaryLimit, model, config)
-    (; σ, h_crit, capillary_dt) = l.coeffs
+    (; h_crit, capillary_dt) = l.coeffs; σ = l.coeffs.sigma
     TF = eltype(l.dt_faces)
     σ > 0 || return TF(Inf)
     dt_wave = capillary_time_step!(l.dt_faces, model.domain, l.hf, l.wf, l.rho, σ, h_crit, config)

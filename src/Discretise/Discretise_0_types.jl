@@ -3,9 +3,9 @@ export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, Gradi
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export patch_index, patch_faces
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind, TVD
+export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD
 export FluxLimiter, VanLeer, MinMod, Superbee
-export Bounded, BoundedUpwind, bounded, unwrap
+export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
 export SteadyState, Euler, CrankNicolson, BDF2
 export Gauss, Midpoint, LeastSquares
@@ -153,27 +153,17 @@ struct Limited{S<:ConvectionScheme} <: ConvectionScheme
     scheme::S
 end
 
-"""
-    LimitedLinearUpwind
-
-`Limited(LinearUpwind())`: the `LinearUpwind` correction kept between the upwind and downwind values.
-"""
-const LimitedLinearUpwind = Limited{LinearUpwind}
-LimitedLinearUpwind() = Limited(LinearUpwind())
-
 @doc raw"""
     Bounded(scheme::ConvectionScheme)
 
 The convection scheme `scheme` minus ``\phi_P \sum_f \dot{m}_f``, the continuity error of the face
 fluxes times the cell value, added to the diagonal. Face values
 are those of `scheme`. Meant for steady runs, where the fluxes satisfy continuity only at
-convergence. `Bounded(Upwind())` is `BoundedUpwind()`.
+convergence.
 """
 struct Bounded{S<:ConvectionScheme} <: ConvectionScheme
     scheme::S
 end
-const BoundedUpwind = Bounded{Upwind}
-BoundedUpwind() = Bounded(Upwind())
 Limited(b::Bounded) = Bounded(Limited(b.scheme))
 
 @doc raw"""
@@ -206,7 +196,8 @@ struct Orthogonal <: DiffusionScheme end
 
 Laplacian scheme with explicit non-orthogonal correction, `Γ_f (∇φ)_f⋅k_f A_f` on interior faces (`k_f` the
 part of the face normal not along the cell-centre vector), added at every assembly from the cell gradient of the
-unknown. `ncorrectors` in `run!` adds pressure passes that converge the correction within the solve.
+unknown. `ncorrectors` of the algorithm (`SIMPLE(ncorrectors=n)`, ...) adds pressure passes that converge the correction
+within the solve.
 """
 struct Corrected <: DiffusionScheme end
 
@@ -223,7 +214,7 @@ struct NoLimiter <: GradientLimiter end
 @doc raw"""
     LeastSquares <: GradientScheme
 
-Gradient scheme, selected with `Schemes(gradient=LeastSquares)`. The gradient of a cell is the
+Gradient scheme, selected with `Schemes(gradient=LeastSquares())`. The gradient of a cell is the
 weighted least-squares fit ``\min \sum_f w_f (\phi_f - \phi_P - \nabla\phi\cdot\mathbf{d}_f)^2``
 over its faces, with ``\mathbf{d}_f`` the vector from the cell centre to the neighbour centre
 (internal faces) or to the face centre (boundary faces, which use the boundary value) and
@@ -235,19 +226,14 @@ struct LeastSquares <: GradientScheme end
 struct SteadyState <: TimeScheme end
 struct Euler <: TimeScheme end
 """
-    CrankNicolson(ψ=1)
+    CrankNicolson()
 
-Crank-Nicolson time scheme in trapezoidal form, with every other term of the equation at tⁿ⁺¹:
-the Time term is the time derivative at tⁿ⁺¹, ddtⁿ⁺¹ = (1 + ψ)(xⁿ⁺¹ - xⁿ)/Δt - ψ ddtⁿ, where
-ddtⁿ is kept from the previous step. `ψ = 1` is the second-order trapezoidal rule, `ψ = 0` is
-backward Euler, and values in between damp the oscillations the trapezoidal rule leaves
-undamped. `CrankNicolson` without arguments is `CrankNicolson(1)`. The first time step of a run
-is a backward-Euler step.
+Crank-Nicolson time scheme in trapezoidal form, second order, with every other term of the equation at
+tⁿ⁺¹: the Time term is the time derivative at tⁿ⁺¹, ddtⁿ⁺¹ = 2(xⁿ⁺¹ - xⁿ)/Δt - ddtⁿ, where ddtⁿ is kept
+from the previous step. The first time step of a run is a backward-Euler step. `BDF2()` damps what it
+leaves undamped.
 """
-struct CrankNicolson <: TimeScheme
-    ψ::Float64
-end
-CrankNicolson() = CrankNicolson(1.0)
+struct CrankNicolson <: TimeScheme end
 
 """
     BDF2()
@@ -291,7 +277,7 @@ end
 BoundPatch(index, faces) = BoundPatch(index, faces, nothing, nothing)
 Adapt.@adapt_structure BoundPatch
 _bound(bc, p::BoundPatch) = p
-_bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh; pass it through `assign`"))
+_bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh: give it in `Configuration(boundaries=...)`, which `Simulation` binds"))
 
 """
     patch_index(bc)
@@ -304,9 +290,6 @@ patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
 # the data the law and hooks of a bound BC read; `nothing` for a BC without dependencies or storage
 patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
 @doc (@doc patch_index) patch_faces
-# bc.ID and bc.IDs_range of today's scripts, until 0.8.0
-Base.getproperty(bc::AbstractBoundary, s::Symbol) =
-    s === :IDs_range ? patch_faces(bc) : s === :ID ? patch_index(bc) : getfield(bc, s)
 
 # a connection pairs the faces of two patches (periodic.jl); stage 12 moves the pairs to the mesh
 connection(bc) = nothing # (faces, partner faces, transform) on the patch that owns the pairs

@@ -8,7 +8,6 @@ mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
 backend   = CPU()
 workgroup = workgroupsize(mesh)
-hardware  = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev  = adapt(backend, mesh)
 
 # ── freestream conditions at M=1.2 ─────────────────────────────────────────
@@ -30,17 +29,15 @@ noflow   = [0.0,   0.0, 0.0]
 function make_model(mesh_dev)
     Physics(
         time      = Transient(),
-        fluid     = Fluid{SupersonicFlow}(nu=nu, cp=cp, gamma=gamma, Pr=Pr),
-        turbulence = LES{Smagorinsky}(),
-        energy    = Energy{SensibleEnthalpy}(Tref=0.0),
+        flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
+        turbulence = Smagorinsky(),
+        energy    = TotalEnergy(),
         domain    = mesh_dev
     )
 end
 
 function make_bcs(mesh_dev; slip=Slip)
-    assign(
-        region=mesh_dev,
-        (
+    (
             U = [
                 Dirichlet(:inlet,    velocity),
                 Zerogradient(:outlet),
@@ -70,47 +67,34 @@ function make_bcs(mesh_dev; slip=Slip)
                 Symmetry(:bottom)
             ]
         )
-    )
 end
 
 solvers = (rho = (convergence = 1e-15,),)
+initial = (U = velocity, p = p_inf, T = T_inf)
+fields_schemes(gradient) = (U = Schemes(; gradient), p = Schemes(; gradient), T = Schemes(; gradient))
+
+# a monitor series in postProcessing: one NamedTuple of its columns per row
+function series(name)
+    lines = readlines(joinpath("postProcessing", "$name.csv"))
+    head = Tuple(Symbol.(split(lines[1], ',')))
+    [NamedTuple{head}(parse.(Float64, split(l, ','))) for l ∈ lines[2:end]]
+end
 
 # ── sub-test runner ─────────────────────────────────────────────────────────
-function run_godunov_test(flux, reconstruction, time_stepping, time_step; gradient=Gauss)
-    model = make_model(mesh_dev)
-    BCs   = make_bcs(mesh_dev)
-
-    runtime = Runtime(iterations=30, write_interval=-1, time_step=time_step)
-
-    schemes = (
-        U             = Schemes(gradient=gradient),
-        p             = Schemes(gradient=gradient),
-        T             = Schemes(gradient=gradient),
-        flux          = flux,
-        time_stepping = time_stepping,
-    )
+function run_godunov_test(flux, reconstruction, time_stepping, time_step; gradient=Gauss())
     # `nothing` leaves `reconstruction` out, which selects the default (Upwind)
-    isnothing(reconstruction) || (schemes = merge(schemes, (; reconstruction)))
-
-    config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime,
-        hardware=hardware, boundaries=BCs
-    )
+    algorithm = isnothing(reconstruction) ? Godunov(; flux, time_stepping) : Godunov(; flux, reconstruction, time_stepping)
+    config = Configuration(; algorithm, solvers, schemes=fields_schemes(gradient), boundaries=make_bcs(mesh_dev), initial)
 
     GC.gc(true)
-    initialise!(model.momentum.U, velocity)
-    initialise!(model.momentum.p, p_inf)
-    initialise!(model.energy.T,   T_inf)
 
-    residuals = run!(model, config; progress=false)
+    sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=30, dt=time_step), output = nothing,
+        workgroup = workgroup, overwrite = true, progress = false))
 
-    # Basic sanity: residuals returned, all finite
-    @test residuals isa NamedTuple
-    @test haskey(residuals, :rho)
-    @test all(isfinite, residuals.rho)
+    @test all(isfinite, sim.log.rho.initial_residual)
 
     rho_inf = p_inf/(R_gas*T_inf)
-    rho, p, T = model.fluid.rho.values, model.momentum.p.values, model.energy.T.values
+    rho, p, T = sim[:rho].values, sim[:p].values, sim[:T].values
     @test all(>(0), rho) && all(>(0), p) && all(>(0), T)
     @test maximum(p) < 6*p_inf # impulsive-start overshoot (observed ~4.2)
     @test maximum(rho) < 2.8*rho_inf
@@ -119,15 +103,15 @@ end
 # ── Unique scheme combinations ─────────────────────────────────────────────
 @testset "Scheme combinations" begin
     cases = [
-        ("Rusanov+Upwind",          Rusanov(), Upwind(),          FEuler(), 1e-7,    Gauss),
-        ("HLLC+Upwind",             HLLC(),    Upwind(),          FEuler(), 1e-7,    Gauss),
-        ("HLLC+default recon",      HLLC(),    nothing,           FEuler(), 1e-7,    Gauss),
-        ("HLLC+MUSCL{VanLeer}",     HLLC(),    MUSCL{VanLeer}(),  FEuler(), 1e-7,    Gauss),
-        ("HLLC+MUSCL{MinMod}",      HLLC(),    MUSCL{MinMod}(),   FEuler(), 1e-7,    Gauss),
-        ("HLLC+MUSCL{Superbee}",    HLLC(),    MUSCL{Superbee}(), FEuler(), 1e-7,    Gauss),
-        ("HLLC+MUSCL+LeastSquares", HLLC(),    MUSCL{VanLeer}(),  FEuler(), 1e-7,    LeastSquares),
-        ("HLLC+MUSCL+RK2",          HLLC(),    MUSCL{VanLeer}(),  RK2(),    1e-7,    Gauss),
-        ("HLLC+MUSCL+adaptive",     HLLC(),    MUSCL{VanLeer}(),  FEuler(), AdaptiveTimeStepping(dt=1e-7, maxCo=0.3), Gauss),
+        ("Rusanov+Upwind",          Rusanov(), Upwind(),          FEuler(), 1e-7,    Gauss()),
+        ("HLLC+Upwind",             HLLC(),    Upwind(),          FEuler(), 1e-7,    Gauss()),
+        ("HLLC+default recon",      HLLC(),    nothing,           FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL{VanLeer}",     HLLC(),    MUSCL{VanLeer}(),  FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL{MinMod}",      HLLC(),    MUSCL{MinMod}(),   FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL{Superbee}",    HLLC(),    MUSCL{Superbee}(), FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL+LeastSquares", HLLC(),    MUSCL{VanLeer}(),  FEuler(), 1e-7,    LeastSquares()),
+        ("HLLC+MUSCL+RK2",          HLLC(),    MUSCL{VanLeer}(),  RK2(),    1e-7,    Gauss()),
+        ("HLLC+MUSCL+adaptive",     HLLC(),    MUSCL{VanLeer}(),  FEuler(), Adaptive(initial=1e-7, max_courant=0.3), Gauss()),
     ]
     for (label, flux, recon, ts, time_step, gradient) in cases
         @testset "$label" begin
@@ -158,54 +142,38 @@ end
     end
 
     @testset "residuals and force history" begin
-        model = make_model(mesh_dev)
-        schemes = (
-            U = Schemes(gradient=Gauss), p = Schemes(gradient=Gauss), T = Schemes(gradient=Gauss),
-            flux = HLLC(), time_stepping = RK3(), reconstruction = Upwind(),
-        )
-        runtime = Runtime(iterations=40, write_interval=-1, time_step=LocalTimeStepping(maxCo=0.5))
-        config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime,
-                               hardware=hardware, boundaries=make_bcs(mesh_dev))
-        initialise!(model.momentum.U, velocity)
-        initialise!(model.momentum.p, p_inf)
-        initialise!(model.energy.T,   T_inf)
-        res = run!(model, config; progress=false,
-                   forces=(patches=[:cylinder], interval=10))
-        for k in (:rho, :rhoU, :rhoE, :rho_rel, :rhoU_rel, :rhoE_rel)
-            @test haskey(res, k)
-            @test length(res[k]) == 40
-            @test all(isfinite, res[k])
+        config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=RK3()), solvers,
+            schemes=fields_schemes(Gauss()), boundaries=make_bcs(mesh_dev), initial)
+        sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=40, dt=LocalTimeStepping(maxCo=0.5)),
+            output = nothing, workgroup = workgroup, overwrite = true, progress = false,
+            monitors = (Forces(:cylinder; every=Iterations(10)),)))
+        for k in (:rho, :rhoU, :rhoE)
+            r = sim.log.series[k].initial_residual
+            @test length(r) == 40 && all(isfinite, r)
         end
-        @test res.rho_rel[1] > 0 && res.rho[1] > 0
-        @test res.forces.cylinder.iteration == [10, 20, 30, 40]
-        @test all(f -> all(isfinite, f), res.forces.cylinder.pressure)
+        @test sim.log.rho.initial_residual[1] > 0
+        F = series("forces_cylinder")
+        @test length(F) == 4 && all(f -> all(isfinite, (f.Fpx, f.Fpy, f.Fpz)), F)
     end
 end
 
 # ── Robin BCs are rejected ──────────────────────────────────────────────────
 @testset "Robin BC unsupported" begin
-    BCs = assign(
-        region=mesh_dev,
-        (
+    BCs = (
             U = [Dirichlet(:inlet, velocity), Zerogradient(:outlet), Dirichlet(:cylinder, noflow), Slip(:top), Slip(:bottom)],
             p = [Dirichlet(:inlet, p_inf), Robin(:outlet, a=0.0, b=1.0), Zerogradient(:cylinder), Zerogradient(:top), Zerogradient(:bottom)],
             T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Zerogradient(:cylinder), Zerogradient(:top), Zerogradient(:bottom)],
             nut = [Extrapolated(:inlet), Extrapolated(:outlet), Zerogradient(:cylinder), Symmetry(:top), Symmetry(:bottom)]
         )
-    )
-    config = Configuration(
-        solvers=solvers, schemes=(U=Schemes(), p=Schemes(), T=Schemes()),
-        runtime=Runtime(iterations=1, write_interval=-1, time_step=1e-7),
-        hardware=hardware, boundaries=BCs
-    )
-    @test_throws "Robin boundary conditions on `p`" run!(make_model(mesh_dev), config)
+    config = Configuration(; algorithm=Godunov(), solvers, schemes=fields_schemes(Gauss()), boundaries=BCs, initial)
+    @test_throws "Robin boundary conditions on `p`" run!(Simulation(make_model(mesh_dev), config;
+        runtime = Runtime(iterations=1, dt=1e-7), output = nothing, workgroup = workgroup, overwrite = true))
 end
 
 # ── Characteristic far field (U, p, T all Dirichlet), subsonic free stream ──
 @testset "Characteristic far field" begin
     vel = [0.6 * a_inf, 0.0, 0.0]
-    model = make_model(mesh_dev)
-    BCs = assign(region=mesh_dev, (
+    BCs = (
         U = [Dirichlet(:inlet, vel), Dirichlet(:outlet, vel), Slip(:cylinder),
              Dirichlet(:top, vel), Dirichlet(:bottom, vel)],
         p = [Dirichlet(:inlet, p_inf), Dirichlet(:outlet, p_inf), Zerogradient(:cylinder),
@@ -213,19 +181,14 @@ end
         T = [Dirichlet(:inlet, T_inf), Dirichlet(:outlet, T_inf), Zerogradient(:cylinder),
              Dirichlet(:top, T_inf), Dirichlet(:bottom, T_inf)],
         nut = [Extrapolated(:inlet), Extrapolated(:outlet), Zerogradient(:cylinder),
-               Extrapolated(:top), Extrapolated(:bottom)]))
-    schemes = (U=Schemes(gradient=Gauss), p=Schemes(gradient=Gauss), T=Schemes(gradient=Gauss),
-               flux=HLLC(), time_stepping=RK2(), reconstruction=Upwind())
-    runtime = Runtime(iterations=150, write_interval=-1, time_step=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=50))
-    config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime,
-                           hardware=hardware, boundaries=BCs)
-    initialise!(model.momentum.U, vel)
-    initialise!(model.momentum.p, p_inf)
-    initialise!(model.energy.T, T_inf)
-    res = run!(model, config; progress=false)
-    @test all(isfinite, res.rho)
-    @test res.rho[end] < res.rho[1]
-    p = model.momentum.p.values
+               Extrapolated(:top), Extrapolated(:bottom)])
+    config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=RK2()), solvers,
+        schemes=fields_schemes(Gauss()), boundaries=BCs, initial=(U = vel, p = p_inf, T = T_inf))
+    runtime = Runtime(iterations=150, dt=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=50))
+    sim = run!(Simulation(make_model(mesh_dev), config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
+    @test all(isfinite, sim.log.rho.initial_residual)
+    @test sim.log.rho.initial_residual[end] < sim.log.rho.initial_residual[1]
+    p = sim[:p].values
     @test 0.2 * p_inf < minimum(p) && maximum(p) < 2.5 * p_inf
 end
 
@@ -233,24 +196,18 @@ end
 @testset "Viscous force on Slip and Symmetry patches" begin
     for (label, SlipBC) in [("Slip", Slip), ("Symmetry", Symmetry)]
         @testset "$label" begin
-            model = make_model(mesh_dev)
-            BCs = make_bcs(mesh_dev; slip=SlipBC)
-            schemes = (U=Schemes(), p=Schemes(), T=Schemes(), flux=HLLC(),
-                       time_stepping=FEuler(), reconstruction=Upwind())
-            runtime = Runtime(iterations=10, write_interval=-1, time_step=1e-7)
-            config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime,
-                                   hardware=hardware, boundaries=BCs)
-            initialise!(model.momentum.U, velocity)
-            initialise!(model.momentum.p, p_inf)
-            initialise!(model.energy.T, T_inf)
-            res = run!(model, config; progress=false,
-                       forces=(patches=[:cylinder, :top], interval=5))
-            @test res.forces.top.iteration == [5, 10]
-            @test all(f -> all(iszero, f), res.forces.top.viscous) # no shear on a slip patch
-            @test all(f -> all(isfinite, f) && f[2] != 0, res.forces.top.pressure) # pressure force kept
-            @test all(f -> all(isfinite, f), res.forces.cylinder.viscous)
-            @test viscous_force(:top, model, config) == zeros(3)
-            @test pressure_force(:top, model, config) == res.forces.top.pressure[end]
+            config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=FEuler()), solvers,
+                schemes=fields_schemes(Gauss()), boundaries=make_bcs(mesh_dev; slip=SlipBC), initial)
+            sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=10, dt=1e-7), output = nothing,
+                workgroup = workgroup, overwrite = true, progress = false,
+                monitors = (Forces(:cylinder; every=Iterations(5)), Forces(:top; every=Iterations(5)))))
+            top, cylinder = series("forces_top"), series("forces_cylinder")
+            @test length(top) == 2
+            @test all(f -> (f.Fvx, f.Fvy, f.Fvz) == (0, 0, 0), top) # no shear on a slip patch
+            @test all(f -> all(isfinite, (f.Fpx, f.Fpy, f.Fpz)) && f.Fpy != 0, top) # pressure force kept
+            @test all(f -> all(isfinite, (f.Fvx, f.Fvy, f.Fvz)), cylinder)
+            @test forces(sim, :top).viscous == zeros(3)
+            @test forces(sim, :top).pressure ≈ [top[end].Fpx, top[end].Fpy, top[end].Fpz]
         end
     end
 end
